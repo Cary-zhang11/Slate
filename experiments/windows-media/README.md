@@ -50,6 +50,14 @@ npm run test:media
 - 宽高必须是正整数；旋转必须是 `0`、`90`、`180` 或 `270`。
 - 这不解析线上字节、不复制私有协议假设，也不代表真实 scrcpy 流已经验证；它只在本实验里固定输入边界。
 
+### 编码包有界队列
+
+`src/scrcpy/encoded-packet-queue.mjs` 的 `EncodedPacketQueue` 用固定容量保存编码包，并按入队顺序交付。
+
+- 容量必须是正整数。
+- 队列满时 `offer()` 抛出 `QUEUE_FULL`，由调用方施加回压；不自动丢弃可能破坏参考帧链的编码包。
+- 这不解析 H.264/H.265 参考依赖，也不验证真实解码器；它只固定“不无限增长、不任意丢包”的队列边界。
+
 ## 工具和上游状态
 
 本机只读检查发现 Android SDK、Android 35 x86_64 镜像和 MSVC 19.29 编译器文件；Windows SDK、Rust/Cargo、CMake 和 scrcpy 当前不可用或未在检查位置/PATH 找到。MSVC 文件不构成完整可用的原生构建环境。未运行原生构建。
