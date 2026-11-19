@@ -94,6 +94,15 @@ npm run test:media
 - `cancel()` / `disconnect()` 同时终止会话接收并释放活动输入，返回可发送给设备侧的一次性释放事件。
 - 会话本身不再保存编码包；真实进程、socket、解码器和设备输入仍由后续 adapter 实现和验证。
 
+### 编码包分片与关键帧
+
+`src/scrcpy/packet-stream.mjs` 的 `PacketStream` 用显式事件把分片组装成完整编码包。
+
+- 只有 `packet-end` 才交付编码包；孤立的 payload 或 end 会失败关闭。
+- 首个可解码包必须是关键帧，否则抛 `KEYFRAME_REQUIRED`。
+- 关键帧之后允许 delta 包；该契约不解析真实线上字节，也不判断 H.264/H.265 参考依赖。
+- 它用于固定“未完成包不提交、无关键帧不提交”的输入边界。
+
 ## 工具和上游状态
 
 本机只读检查发现 Android SDK、Android 35 x86_64 镜像和 MSVC 19.29 编译器文件；Windows SDK、Rust/Cargo、CMake 和 scrcpy 当前不可用或未在检查位置/PATH 找到。MSVC 文件不构成完整可用的原生构建环境。未运行原生构建。
