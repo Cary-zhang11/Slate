@@ -65,7 +65,7 @@ docs/compatibility/             实测支持矩阵
 
 **详细计划写入条件：** 阶段 00 CLI/工具版本完成独立检查；Gate 使用真实设备/发行包直接测量，不把预检报告当 Gate 通过条件。
 
-**当前进度：** 已创建 `experiments/windows-media/` 的点击坐标、最新解码帧缓冲离线契约及真机/AVD 场景矩阵，执行计划见 `2026-11-19-windows-media-offline-contracts.md`。只读 readiness 已记录于 git-ignored `evidence/local/windows-media/host-readiness.json`；因缺 Windows SDK/build system 及可检查的 scrcpy client/server artifacts，Native Media Gate 为 `BLOCKED`。原生视频、设备输入、窗口嵌入和安装包均未运行，设备子 Gate 仍为 `NOT_RUN`。
+**当前进度：** 已创建 `experiments/windows-media/` 的点击坐标、最新解码帧缓冲、scrcpy 版本资产、流元数据、有界编码包队列、会话生命周期、输入释放、诊断时间线及管线集成离线契约，并补充真机/AVD 场景矩阵，执行计划见 `2026-11-19-windows-media-offline-contracts.md`。全量测试 316/316 通过；这些只是 Node 离线契约，不代表真实媒体或设备验证。只读 readiness 已记录于 git-ignored `evidence/local/windows-media/host-readiness.json`；因缺 Windows SDK/build system 及可检查的 scrcpy client/server artifacts，Native Media Gate 仍为 `BLOCKED`。原生视频、设备输入、窗口嵌入和安装包均未运行，设备子 Gate 仍为 `NOT_RUN`。
 
 - [ ] 在 `experiments/windows-media/` 验证 scrcpy 编码流到原生 decode/render；锁定 client/server 源码 commit、二进制 SHA-256。
 - [ ] 真机与官方 AVD 先测 scrcpy 共享链路；记录源/接收/解码/呈现帧率、丢帧、重复帧、长帧、队列、硬解/软解，在静态、动画、滚动、输入、旋转、抖动连接场景复现“卡顿”反馈。FPS/帧时间/延迟是诊断数据，不设固定合格线；不能用 `max_fps=60` 或重复静帧宣称流畅。

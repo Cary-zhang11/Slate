@@ -28,6 +28,7 @@ DeviceMCP documents are reference material only. Their commands, observed versio
 ### Known current state
 
 - The workspace contains the planning baseline, validation CLI, and offline Windows media/input contracts. See `experiments/windows-media/README.md`; these contracts do not implement a live native media path.
+- On 2026-11-19, deterministic Node contracts were added for scrcpy version assets, stream metadata, bounded encoded packets, session lifecycle, input release, diagnostic timeline, and session/queue/input pipeline integration. Full suite: 316/316 passing. They only fix offline input and state boundaries; no live stream, decoder, device, window, or package result is implied.
 - Foundation checks have Node, ADB, and Java version evidence. They did not enumerate devices, start ADB, start an AVD, install tools, or build a product.
 - A later read-only inventory confirmed Android Studio, Android SDK platform-tools, Android 34, build-tools 34.0.0/35.0.1, Android Emulator, and an Android 35 x86_64 Google APIs Play Store system image are present.
 - MSVC `cl.exe` 19.29.30157 and MSVC 14.29 headers/libraries are present under the VS 2019 BuildTools directory, despite `vswhere` returning no registered installation. Windows SDK headers/libraries, CMake, Rust, and `scrcpy` were not found. Re-check tool presence read-only when execution begins; do not install them by default.
