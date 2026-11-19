@@ -25,6 +25,15 @@ npm run test:media
 - 不对视频再次逆旋转，不将 CSS 坐标单独乘上 DPI。
 - 这不是原生设备坐标或真实 DPI 验证；scrcpy 控制报文仍需对选定源码版本单独实现和验证。
 
+### 输入生命周期
+
+`src/input/lifecycle.mjs` 的 `InputLifecycle` 跟踪当前按下的键和触点，并在焦点丢失、断连、取消或人工接管时生成一次性的释放事件。
+
+- 同一个键重复 `keyDown` 只产生一个 `keyup`。
+- `touchMove` 必须对应已存在的触点，否则抛 `UNKNOWN_TOUCH`。
+- `focusLost()` / `disconnect()` / `cancel()` / `takeover()` 分别带原因释放全部活动输入，重复调用返回空数组。
+- 这里只固定状态机与释放事件，不发送真实设备输入，也不验证 IME/中文输入结果。
+
 ### 最新解码帧
 
 `src/media/latest-frame.mjs` 的 `LatestFrameMailbox` 只持有一个已解码帧。`offer(frame)` 将帧所有权交给缓冲；替换时释放旧帧，`take()` 将所有权交给呈现者，`close()` 释放未呈现帧并拒收后续帧（立即释放）。
