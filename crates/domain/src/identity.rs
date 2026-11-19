@@ -22,6 +22,8 @@ macro_rules! string_id {
 string_id!(DeviceId, "device id");
 string_id!(EndpointId, "endpoint id");
 string_id!(SessionId, "session id");
+string_id!(TaskId, "task id");
+string_id!(HostId, "host id");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SnapshotGeneration(u64);
