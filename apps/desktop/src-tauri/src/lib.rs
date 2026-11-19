@@ -1,3 +1,4 @@
+use device_console_domain::capability::CapabilityState;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -14,6 +15,65 @@ struct FeatureStatus {
     mcp_enabled: bool,
     trusted_projects: usize,
     active_sessions: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CapabilityView {
+    name: String,
+    state: String,
+    reason: String,
+}
+
+fn capability_view(name: &str, capability: &CapabilityState) -> CapabilityView {
+    let state = match capability {
+        CapabilityState::Unknown { .. } => "unknown",
+        CapabilityState::Supported => "supported",
+        CapabilityState::Ready => "ready",
+        CapabilityState::Unsupported { .. } => "unsupported",
+        CapabilityState::PermissionRequired { .. } => "permissionRequired",
+        CapabilityState::VersionLimited { .. } => "versionLimited",
+    };
+    CapabilityView {
+        name: name.to_string(),
+        state: state.to_string(),
+        reason: capability.reason().unwrap_or("").to_string(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn host_capability_views() -> Vec<CapabilityView> {
+    let readiness = device_console_host_windows::readiness::WindowsHostReadiness::not_run();
+    vec![
+        capability_view("mediaEmbed", &readiness.media_embed),
+        capability_view("input", &readiness.input),
+        capability_view("ime", &readiness.ime),
+        capability_view("adbCoexistence", &readiness.adb_coexistence),
+        capability_view("packageInstall", &readiness.package_install),
+    ]
+}
+
+#[cfg(target_os = "macos")]
+fn host_capability_views() -> Vec<CapabilityView> {
+    let readiness = device_console_host_macos::readiness::MacHostReadiness::blind_development();
+    vec![
+        capability_view("androidDevice", &readiness.android_device),
+        capability_view("androidSimulator", &readiness.android_simulator),
+        capability_view("iosDevice", &readiness.ios_device),
+        capability_view("iosSimulator", &readiness.ios_simulator),
+        capability_view("media", &readiness.media),
+        capability_view("input", &readiness.input),
+        capability_view("packageInstall", &readiness.package_install),
+    ]
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn host_capability_views() -> Vec<CapabilityView> {
+    vec![CapabilityView {
+        name: "host".to_string(),
+        state: "unknown".to_string(),
+        reason: "unsupported host platform".to_string(),
+    }]
 }
 
 #[tauri::command]
@@ -34,12 +94,18 @@ fn device_console_features() -> FeatureStatus {
     }
 }
 
+#[tauri::command]
+fn device_console_capabilities() -> Vec<CapabilityView> {
+    host_capability_views()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             device_console_status,
-            device_console_features
+            device_console_features,
+            device_console_capabilities
         ])
         .run(tauri::generate_context!())
         .expect("error while running Device Console");

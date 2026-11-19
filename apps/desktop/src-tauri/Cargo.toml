@@ -11,3 +11,5 @@ serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
 device-console-domain = { path = "../../../crates/domain" }
 device-console-session = { path = "../../../crates/session" }
+device-console-host-windows = { path = "../../../crates/host-windows" }
+device-console-host-macos = { path = "../../../crates/host-macos" }
