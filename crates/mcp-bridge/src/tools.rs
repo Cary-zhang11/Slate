@@ -49,7 +49,12 @@ impl ToolRegistry {
         if self.tools.iter().any(|existing| existing.name() == tool.name()) {
             return Err("tool name already registered");
         }
-        self.tools.push(tool);
+        let position = self
+            .tools
+            .iter()
+            .position(|existing| existing.name() > tool.name())
+            .unwrap_or(self.tools.len());
+        self.tools.insert(position, tool);
         Ok(())
     }
 
