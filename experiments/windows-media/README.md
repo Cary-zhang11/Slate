@@ -42,6 +42,15 @@ npm run test:media
 
 **不能将这一淘汰策略用于编码包。** 编码帧可能依赖前帧，任意丢包会破坏解码链；编码包处理尚未实现。
 
+### 诊断时间线
+
+`src/media/diagnostic-timeline.mjs` 的 `DiagnosticTimeline` 只用宿主单调时钟记录事件序号和场景标记。
+
+- `mark()` 生成冻结事件，宿主时钟倒退时抛 `NON_MONOTONIC_CLOCK`。
+- `duration()` 只用宿主时间计算区间，不把未同步的设备时间戳相减。
+- `segment()` 按序号返回闭区间事件，便于把卡顿观感与捕获/解码/呈现/输入阶段对齐。
+- 这里不采集真实设备时间、日志或帧数据；数值不设通过门槛，只作为诊断证据。
+
 ### scrcpy 版本资产
 
 `src/scrcpy/version-assets.mjs` 的 `pinScrcpyAssets` 只接受 `status: "PINNED"` 的清单，并要求 client/server 版本与 `selectedVersion` 完全一致、两者都有 64 位 SHA-256，然后返回可追踪的版本身份。
