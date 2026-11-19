@@ -1,0 +1,208 @@
+<div id="device-console-wireframe">
+  <style>
+    #device-console-wireframe { color-scheme: light dark; font-family: system-ui, sans-serif; color: light-dark(#242832,#e4e7ee); }
+    #device-console-wireframe .studio-window {
+      --studio-bg: light-dark(#ffffff,#1c2028);
+      --studio-subtle: light-dark(#f4f5f8,#232934);
+      --studio-line: light-dark(#dce0e8,#384253);
+      --studio-text: light-dark(#242832,#e4e7ee);
+      --studio-secondary: light-dark(#566277,#b7c2d3);
+      --studio-accent: light-dark(#245bd6,#85adff);
+      --studio-selected: light-dark(#eaf0ff,#293957);
+      --studio-positive: light-dark(#16644e,#99d5bd);
+      font-size: 14px; line-height: 1.5; background: var(--studio-bg);
+      border: 1px solid var(--studio-line); border-radius: 12px; overflow: hidden;
+    }
+    #device-console-wireframe .studio-note { margin-bottom: 12px; font-size: 13px; }
+    #device-console-wireframe .studio-titlebar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; background: var(--studio-subtle); border-bottom: 1px solid var(--studio-line); }
+    #device-console-wireframe .studio-titlebar strong { font-weight: 500; margin-right: auto; }
+    #device-console-wireframe .studio-titlebar label { display: flex; align-items: center; gap: 8px; }
+    #device-console-wireframe select { border: 1px solid var(--studio-line); border-radius: 6px; padding: 6px; background: var(--studio-bg); color: var(--studio-text); font: inherit; }
+    #device-console-wireframe button { font: inherit; color: var(--studio-text); background: var(--studio-bg); border: 1px solid var(--studio-line); border-radius: 6px; padding: 6px 10px; }
+    #device-console-wireframe button:focus-visible, #device-console-wireframe select:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+    #device-console-wireframe .studio-body { display: grid; grid-template-columns: minmax(170px,.85fr) minmax(260px,1.6fr) minmax(210px,1.1fr); }
+    #device-console-wireframe .studio-sidebar { padding: 14px 12px; background: var(--studio-subtle); border-right: 1px solid var(--studio-line); }
+    #device-console-wireframe .studio-section-label { margin-bottom: 12px; color: var(--studio-secondary); font-size: 13px; }
+    #device-console-wireframe .studio-devices { display: grid; gap: 8px; }
+    #device-console-wireframe .studio-device { width: 100%; text-align: left; display: grid; gap: 3px; padding: 10px; background: transparent; }
+    #device-console-wireframe .studio-device[aria-pressed="true"] { background: var(--studio-selected); border-color: var(--studio-accent); }
+    #device-console-wireframe .studio-device small { font-size: 12px; color: var(--studio-secondary); }
+    #device-console-wireframe .studio-sidebar-footer { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--studio-line); display: grid; gap: 8px; }
+    #device-console-wireframe .studio-main { padding: 14px; display: grid; align-content: start; gap: 12px; }
+    #device-console-wireframe .studio-device-heading { font-weight: 500; }
+    #device-console-wireframe .studio-toolbar { display: flex; gap: 7px; flex-wrap: wrap; }
+    #device-console-wireframe .studio-phone-stage { display: flex; justify-content: center; padding: 8px 0; }
+    #device-console-wireframe .studio-phone { width: 228px; max-width: 100%; border: 2px solid var(--studio-line); border-radius: 24px; padding: 14px 10px 18px; background: var(--studio-subtle); }
+    #device-console-wireframe .studio-phone-status { display: flex; justify-content: space-between; font-size: 12px; padding: 0 6px 12px; }
+    #device-console-wireframe .studio-screen-title { font-size: 20px; font-weight: 500; padding: 6px 10px 16px; }
+    #device-console-wireframe .studio-screen-group { background: var(--studio-bg); border-radius: 10px; overflow: hidden; }
+    #device-console-wireframe .studio-screen-row { padding: 13px 10px; border-bottom: 1px solid var(--studio-line); display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+    #device-console-wireframe .studio-screen-row:last-child { border: 0; }
+    #device-console-wireframe .studio-screen-row[data-active="true"] { outline: 2px solid var(--studio-accent); outline-offset: -2px; background: var(--studio-selected); }
+    #device-console-wireframe .studio-screen-row span:last-child { color: var(--studio-secondary); }
+    #device-console-wireframe .studio-phone-footer { padding-top: 20px; text-align: center; font-size: 12px; color: var(--studio-secondary); }
+    #device-console-wireframe .studio-main-caption { font-size: 12px; color: var(--studio-secondary); }
+    #device-console-wireframe .studio-inspector { padding: 14px 12px; border-left: 1px solid var(--studio-line); }
+    #device-console-wireframe .studio-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+    #device-console-wireframe .studio-tabs button[aria-selected="true"] { background: var(--studio-selected); color: var(--studio-accent); border-color: var(--studio-accent); }
+    #device-console-wireframe .studio-element-list { display: grid; gap: 7px; margin: 12px 0; }
+    #device-console-wireframe .studio-element { text-align: left; }
+    #device-console-wireframe .studio-element[aria-pressed="true"] { border-color: var(--studio-accent); background: var(--studio-selected); }
+    #device-console-wireframe .studio-properties { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--studio-line); font-size: 13px; }
+    #device-console-wireframe .studio-properties div { display: flex; justify-content: space-between; gap: 10px; }
+    #device-console-wireframe .studio-properties span:first-child { color: var(--studio-secondary); }
+    #device-console-wireframe .studio-app-list, #device-console-wireframe .studio-log-list { display: grid; gap: 12px; }
+    #device-console-wireframe .studio-activity { padding: 12px 16px; border-top: 1px solid var(--studio-line); display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--studio-secondary); }
+    #device-console-wireframe .studio-message { padding: 10px 16px; background: var(--studio-subtle); color: var(--studio-secondary); font-size: 12px; border-top: 1px solid var(--studio-line); min-height: 38px; }
+    #device-console-wireframe .studio-right-hidden .studio-body { grid-template-columns: minmax(170px,.85fr) minmax(260px,2.7fr); }
+    #device-console-wireframe .studio-right-hidden .studio-inspector { display: none; }
+    @media (max-width: 760px) {
+      #device-console-wireframe .studio-body { grid-template-columns: minmax(140px,.8fr) minmax(230px,1.3fr); }
+      #device-console-wireframe .studio-inspector { grid-column: 1/-1; border-left: 0; border-top: 1px solid var(--studio-line); }
+      #device-console-wireframe .studio-element-list { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    }
+    @media (max-width: 460px) {
+      #device-console-wireframe .studio-body, #device-console-wireframe .studio-right-hidden .studio-body { grid-template-columns: 1fr; }
+      #device-console-wireframe .studio-sidebar { border-right: 0; border-bottom: 1px solid var(--studio-line); }
+      #device-console-wireframe .studio-devices { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      #device-console-wireframe .studio-sidebar-footer { margin-top: 12px; }
+      #device-console-wireframe .studio-element-list { grid-template-columns: 1fr; }
+      #device-console-wireframe select, #device-console-wireframe button { min-height: 44px; }
+    }
+  </style>
+  <div class="studio-note">主界面设计草图 · 所有设备、画面和活动均为示例，不进行真实操作</div>
+  <div class="studio-window" aria-label="设备控制台主界面草图">
+    <header class="studio-titlebar">
+      <strong>设备控制台</strong>
+      <label>运行平台 <select id="studio-platform"><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
+      <button type="button" data-demo="打开 MCP 接入向导">MCP 接入</button>
+    </header>
+    <div class="studio-body">
+      <aside class="studio-sidebar">
+        <div class="studio-section-label">设备与模拟器 · 示例</div>
+        <div class="studio-devices" id="studio-devices"></div>
+        <div class="studio-sidebar-footer">
+          <button type="button" data-demo="打开 USB / Wi-Fi 连接向导">连接设备</button>
+          <button type="button" data-demo="打开模拟器与工具链管理">模拟器管理</button>
+          <button type="button" data-demo="打开审批、安全与日志设置">设置与诊断</button>
+        </div>
+      </aside>
+      <main class="studio-main">
+        <div class="studio-device-heading" id="studio-selected-device">Android 手机 · 示例</div>
+        <div class="studio-toolbar">
+          <button type="button" data-demo="保存设备截图">截图</button>
+          <button type="button" data-demo="开始 / 停止设备录屏">录屏</button>
+          <button type="button" data-demo="停止 Agent 输入并交由用户控制">人工接管</button>
+        </div>
+        <div class="studio-phone-stage">
+          <div class="studio-phone" aria-label="设置页面示例镜像">
+            <div class="studio-phone-status"><span>示例画面</span><span>已连接</span></div>
+            <div class="studio-screen-title">设置</div>
+            <div class="studio-screen-group">
+              <div class="studio-screen-row" data-element="e1"><span>Wi-Fi</span><span>已连接 ›</span></div>
+              <div class="studio-screen-row" data-element="e2"><span>蓝牙</span><span>开启 ›</span></div>
+              <div class="studio-screen-row" data-element="e3" data-active="true"><span>显示</span><span>›</span></div>
+              <div class="studio-screen-row"><span>声音</span><span>›</span></div>
+              <div class="studio-screen-row"><span>应用</span><span>›</span></div>
+            </div>
+            <div class="studio-phone-footer">镜像 · 手动操作 · 元素定位</div>
+          </div>
+        </div>
+        <div class="studio-main-caption">手动操作与 Agent 操作共享当前设备，人工接管优先</div>
+      </main>
+      <aside class="studio-inspector">
+        <div class="studio-tabs" role="tablist" aria-label="设备检查器">
+          <button type="button" role="tab" id="studio-tab-elements" aria-controls="studio-elements" aria-selected="true" data-panel="studio-elements">元素</button>
+          <button type="button" role="tab" id="studio-tab-apps" aria-controls="studio-apps" aria-selected="false" data-panel="studio-apps">应用</button>
+          <button type="button" role="tab" id="studio-tab-logs" aria-controls="studio-logs" aria-selected="false" data-panel="studio-logs">日志</button>
+        </div>
+        <div id="studio-elements" role="tabpanel" aria-labelledby="studio-tab-elements">
+          <div class="studio-section-label">元素树 / OCR · 示例快照</div>
+          <div class="studio-element-list">
+            <button type="button" class="studio-element" data-ref="e1" aria-pressed="false">e1 · Wi-Fi</button>
+            <button type="button" class="studio-element" data-ref="e2" aria-pressed="false">e2 · 蓝牙</button>
+            <button type="button" class="studio-element" data-ref="e3" aria-pressed="true">e3 · 显示</button>
+          </div>
+          <div class="studio-properties">
+            <div><span>ref</span><span id="studio-ref">e3</span></div>
+            <div><span>文本</span><span id="studio-label">显示</span></div>
+            <div><span>可点击</span><span>是</span></div>
+            <div><span>快照</span><span>当前 · 示例</span></div>
+          </div>
+          <button type="button" data-demo="定位并点击选中元素">点击选中元素</button>
+        </div>
+        <div id="studio-apps" role="tabpanel" aria-labelledby="studio-tab-apps" hidden>
+          <div class="studio-app-list"><span>设置 · 前台应用</span><span>浏览器 · 示例应用</span><button type="button" data-demo="浏览本地安装包，安装前审批">安装应用</button><button type="button" data-demo="启动选定应用">启动应用</button></div>
+        </div>
+        <div id="studio-logs" role="tabpanel" aria-labelledby="studio-tab-logs" hidden>
+          <div class="studio-log-list"><span>示例：设备会话已建立</span><span>示例：元素快照已更新</span><span>示例：暂无待审批动作</span><button type="button" data-demo="导出脱敏诊断包">导出诊断</button></div>
+        </div>
+      </aside>
+    </div>
+    <div class="studio-activity"><span>活动与审批 · 示例</span><span>list_elements → 完成</span><span>等待下一步操作</span></div>
+    <div class="studio-message" id="studio-message" aria-live="polite">可以切换平台、设备和检查器标签；点击元素可以查看定位联动。</div>
+  </div>
+  <script>
+    (() => {
+      const root = document.getElementById('device-console-wireframe');
+      const platform = root.querySelector('#studio-platform');
+      const devices = root.querySelector('#studio-devices');
+      const message = root.querySelector('#studio-message');
+      const labels = { e1: 'Wi-Fi', e2: '蓝牙', e3: '显示' };
+      const state = { platform: 'macos', selectedDevice: 'android-phone', element: 'e3', panel: 'studio-elements', inspector: true };
+      const saved = window.openai?.widgetState?.modelContent;
+      if (saved?.platform === 'macos' || saved?.platform === 'windows') state.platform = saved.platform;
+      function save() {
+        if (window.openai?.setWidgetState) window.openai.setWidgetState({ modelContent: state, privateContent: null }).catch(() => {});
+      }
+      function renderDevices() {
+        platform.value = state.platform;
+        const list = [
+          { id: 'android-phone', name: 'Android 手机', detail: 'USB · 样例设备' },
+          { id: 'android-emulator', name: 'Android 模拟器', detail: 'AVD · 样例设备' }
+        ];
+        if (state.platform === 'macos') list.push(
+          { id: 'ios-phone', name: 'iPhone / iPad', detail: 'USB · 样例设备' },
+          { id: 'ios-simulator', name: 'iOS 模拟器', detail: 'Simulator · 样例设备' }
+        );
+        if (!list.some(d => d.id === state.selectedDevice)) state.selectedDevice = list[0].id;
+        devices.replaceChildren();
+        list.forEach(device => {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'studio-device';
+          button.setAttribute('aria-pressed', String(state.selectedDevice === device.id));
+          const name = document.createElement('span'); name.textContent = device.name;
+          const detail = document.createElement('small'); detail.textContent = device.detail;
+          button.append(name, detail);
+          button.addEventListener('click', () => { state.selectedDevice = device.id; renderDevices(); save(); });
+          devices.append(button);
+        });
+        root.querySelector('#studio-selected-device').textContent = list.find(d => d.id === state.selectedDevice).name + ' · 示例';
+      }
+      platform.addEventListener('change', () => { state.platform = platform.value; renderDevices(); save(); });
+      root.querySelectorAll('[data-ref]').forEach(button => button.addEventListener('click', () => {
+        state.element = button.dataset.ref;
+        root.querySelectorAll('[data-ref]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.ref === state.element)));
+        root.querySelectorAll('[data-element]').forEach(el => { el.dataset.active = String(el.dataset.element === state.element); });
+        root.querySelector('#studio-ref').textContent = state.element;
+        root.querySelector('#studio-label').textContent = labels[state.element];
+        message.textContent = '示例定位：' + labels[state.element] + '，不会触发真实设备输入。';
+        save();
+      }));
+      root.querySelectorAll('[data-panel]').forEach(button => button.addEventListener('click', () => {
+        state.panel = button.dataset.panel;
+        root.querySelectorAll('[data-panel]').forEach(el => {
+          el.setAttribute('aria-selected', String(el.dataset.panel === state.panel));
+          root.querySelector('#' + el.dataset.panel).hidden = el.dataset.panel !== state.panel;
+        });
+        save();
+      }));
+      root.querySelectorAll('[data-demo]').forEach(button => button.addEventListener('click', () => { message.textContent = '草图入口：' + button.dataset.demo + '。本页不会执行真实操作。'; }));
+      renderDevices();
+      if (globalThis.Tweak) {
+        const tweak = new Tweak({ container: root.querySelector('.studio-window'), onChange: () => root.querySelector('.studio-window').classList.toggle('studio-right-hidden', !state.inspector) });
+        tweak.addToggle(state, 'inspector', { label: '显示设备检查器' });
+      }
+    })();
+  </script>
+</div>

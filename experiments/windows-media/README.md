@@ -1,0 +1,61 @@
+# Windows 原生媒体实验
+
+本目录实现阶段 01W 的离线契约和验收场景。当前没有真实视频采集、解码器、原生呈现、设备输入或桌面应用；离线测试成功不代表投屏 Gate 通过。Node 仅用于可运行的行为契约，生产媒体后端仍需在原生实验中选择。
+
+Gate 总状态目前为 `BLOCKED`：本机 Windows SDK 和 CMake 未在检查位置/PATH 找到，scrcpy 不在 PATH，且尚无可检查的匹配 client/server artifacts。物理 Android、官方 AVD、ADB 共存、媒体呈现和打包子项仍为 `NOT_RUN`，没有通过任何真实设备门槛。只读主机记录位于 git-ignored `evidence/local/windows-media/host-readiness.json`。
+
+## 运行测试
+
+在仓库根目录运行，使用现有 Node >=22，无需安装依赖：
+
+```powershell
+npm run test:media
+```
+
+`npm test` 同时运行阶段 00 预检测试和本目录测试。测试不会启动 ADB、模拟器，或调用 scrcpy。
+
+## 已实现的契约
+
+### 点击坐标
+
+`src/input/viewport.mjs` 的 `mapViewportPoint` 接收同一 CSS 像素空间中的指针与视口、当前编码方向的视频尺寸及布局代数，按 contain 等比例映射到视频整数像素。
+
+- 黑边和视口外点返回 `null`。
+- 拒绝过期布局代数，旋转、尺寸和布局变化时由调用方推进代数。
+- 不对视频再次逆旋转，不将 CSS 坐标单独乘上 DPI。
+- 这不是原生设备坐标或真实 DPI 验证；scrcpy 控制报文仍需对选定源码版本单独实现和验证。
+
+### 最新解码帧
+
+`src/media/latest-frame.mjs` 的 `LatestFrameMailbox` 只持有一个已解码帧。`offer(frame)` 将帧所有权交给缓冲；替换时释放旧帧，`take()` 将所有权交给呈现者，`close()` 释放未呈现帧并拒收后续帧（立即释放）。
+
+调用方须提供具有 `release()` 的唯一所有权帧，取走的帧由呈现者释放。释放函数应同步完成且不抛出异常。本实验不绑定 GPU 资源；原生 adapter 需验证线程与 GPU 同步要求。
+
+**不能将这一淘汰策略用于编码包。** 编码帧可能依赖前帧，任意丢包会破坏解码链；编码包处理尚未实现。
+
+## 工具和上游状态
+
+本机只读检查发现 Android SDK、Android 35 x86_64 镜像和 MSVC 19.29 编译器文件；Windows SDK、Rust/Cargo、CMake 和 scrcpy 当前不可用或未在检查位置/PATH 找到。MSVC 文件不构成完整可用的原生构建环境。未运行原生构建。
+
+2026-11-19 使用 `git ls-remote` 解析上游候选 `Genymobile/scrcpy` 的 `v5.0.1`：
+
+- tag object: `a0c27ff382c411af1301dcc1cd8205c9aeb81996`
+- peeled source commit: `a60891aea193d92e7e5c3942700eca63f9d19a5f`
+
+这只是候选来源记录，并未选择产品发行版本。随后 raw 源码读取与浅克隆超时，尚未完成源码审查、client/server 匹配、产物 SHA-256 或协议兼容验证。因此本轮没有依据该版本编写视频解析器，也没有下载或运行 scrcpy 二进制。
+
+## 真实 Gate 状态
+
+| 项目 | 状态 |
+|---|---|
+| Windows Native Media 总 Gate | `BLOCKED`：缺 SDK/build system 与可审查的匹配 scrcpy client/server artifacts |
+| Android 真机实时视频与输入 | `NOT_RUN` |
+| 官方 AVD 实时视频与输入 | `NOT_RUN` |
+| 视频协议、硬解及原生主窗口呈现 | `NOT_RUN` |
+| 中文输入、焦点释放、真实 DPI/多屏 | `NOT_RUN` |
+| ADB 共存、断连/睡眠恢复 | `NOT_RUN` |
+| 实际安装包与发行依赖 | `NOT_RUN` |
+
+投屏目标是画面连续、操作跟手；FPS、帧间隔、队列与资源趋势只作诊断，不设固定帧率门槛。
+
+后续按 [Windows Gate](../../docs/superpowers/plans/2026-11-19-windows-media-gate.md) 和 [场景矩阵](scenarios/mirror-stutter-matrix.md) 推进。Mac/iOS 使用 [独立矩阵](../macos-device/README.md)，不能从 Windows 离线测试推定通过。

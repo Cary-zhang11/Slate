@@ -1,0 +1,448 @@
+<div id="device-console-preview">
+  <style>
+    #device-console-preview {
+      --app-bg: light-dark(#f3f5f7, #191c20);
+      --app-panel: light-dark(#ffffff, #22262b);
+      --app-subtle: light-dark(#f6f7f9, #292e34);
+      --app-text: light-dark(#20252b, #edf0f2);
+      --app-muted: light-dark(#737b84, #a5adb5);
+      --app-border: light-dark(#e1e5e9, #383e45);
+      --app-accent: light-dark(#276b54, #70c49e);
+      --app-accent-soft: light-dark(#e5f3ec, #263b32);
+      --app-blue: light-dark(#326e9b, #7bb5df);
+      --app-orange: light-dark(#a96518, #efb66e);
+      color: var(--app-text);
+      font: 400 13px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif;
+      width: 100%;
+      min-width: 0;
+    }
+    #device-console-preview * { box-sizing: border-box; }
+    #device-console-preview button,
+    #device-console-preview input,
+    #device-console-preview select { font: inherit; color: inherit; }
+    #device-console-preview button { cursor: pointer; }
+    #device-console-preview .window {
+      background: var(--app-bg);
+      border: 1px solid var(--app-border);
+      border-radius: 9px;
+      overflow: hidden;
+      min-height: 590px;
+      box-shadow: 0 14px 42px color-mix(in srgb, var(--app-text) 12%, transparent);
+    }
+    #device-console-preview .titlebar {
+      height: 42px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 13px;
+      background: var(--app-panel);
+      border-bottom: 1px solid var(--app-border);
+      color: var(--app-muted);
+      font-size: 12px;
+    }
+    #device-console-preview .title-left,
+    #device-console-preview .title-right,
+    #device-console-preview .top-tools,
+    #device-console-preview .device-line,
+    #device-console-preview .inspector-tabs,
+    #device-console-preview .toolbar,
+    #device-console-preview .toolbar-group,
+    #device-console-preview .inline,
+    #device-console-preview .platform-row,
+    #device-console-preview .section-head,
+    #device-console-preview .info-row,
+    #device-console-preview .activity-row,
+    #device-console-preview .project-row {
+      display: flex;
+      align-items: center;
+    }
+    #device-console-preview .title-left { gap: 8px; }
+    #device-console-preview .title-right { gap: 6px; }
+    #device-console-preview .window-dot { width: 9px; height: 9px; border-radius: 50%; background: #87919b; }
+    #device-console-preview .window-dot:nth-child(1) { background: #d8736d; }
+    #device-console-preview .window-dot:nth-child(2) { background: #d9b451; }
+    #device-console-preview .window-dot:nth-child(3) { background: #62a77c; }
+    #device-console-preview .shell {
+      display: grid;
+      grid-template-columns: 220px minmax(300px, 1fr) 290px;
+      min-height: 548px;
+    }
+    #device-console-preview .sidebar {
+      background: var(--app-panel);
+      border-right: 1px solid var(--app-border);
+      padding: 12px 9px 10px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    #device-console-preview .side-head,
+    #device-console-preview .section-head { justify-content: space-between; }
+    #device-console-preview .section-label {
+      font-size: 11px;
+      color: var(--app-muted);
+      font-weight: 500;
+      margin: 13px 8px 6px;
+    }
+    #device-console-preview .device-line {
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 8px;
+      gap: 9px;
+      min-width: 0;
+      cursor: pointer;
+      margin-bottom: 3px;
+    }
+    #device-console-preview .device-line:hover { background: var(--app-subtle); }
+    #device-console-preview .device-line.selected {
+      background: var(--app-accent-soft);
+      border-color: color-mix(in srgb, var(--app-accent) 28%, transparent);
+    }
+    #device-console-preview .device-icon {
+      width: 29px; height: 34px; flex: 0 0 auto;
+      border: 1px solid var(--app-border); border-radius: 7px;
+      display: grid; place-items: center; color: var(--app-muted);
+      font-size: 12px;
+    }
+    #device-console-preview .device-meta { min-width: 0; flex: 1; }
+    #device-console-preview .device-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #device-console-preview .device-sub { color: var(--app-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #device-console-preview .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--app-accent); flex: 0 0 auto; }
+    #device-console-preview .status-dot.warn { background: var(--app-orange); }
+    #device-console-preview .sidebar-spacer { flex: 1; min-height: 14px; }
+    #device-console-preview .sidebar-bottom {
+      border-top: 1px solid var(--app-border); padding: 9px 4px 0;
+      color: var(--app-muted); font-size: 11px;
+    }
+    #device-console-preview .main {
+      min-width: 0; display: flex; flex-direction: column; background: var(--app-bg);
+    }
+    #device-console-preview .device-header {
+      height: 52px; flex: 0 0 auto; display: flex; align-items: center;
+      justify-content: space-between; gap: 12px; padding: 0 15px;
+      background: var(--app-panel); border-bottom: 1px solid var(--app-border);
+    }
+    #device-console-preview .device-heading { min-width: 0; }
+    #device-console-preview .device-heading strong { display: block; font-weight: 500; }
+    #device-console-preview .device-heading span { color: var(--app-muted); font-size: 11px; }
+    #device-console-preview .top-tools { gap: 6px; }
+    #device-console-preview .platform-select {
+      padding: 4px 7px; background: var(--app-subtle); border: 1px solid var(--app-border);
+      border-radius: 5px; font-size: 11px;
+    }
+    #device-console-preview .icon-btn,
+    #device-console-preview .text-btn,
+    #device-console-preview .primary-btn {
+      border: 1px solid var(--app-border); background: var(--app-panel);
+      border-radius: 5px; min-height: 28px; padding: 4px 8px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    #device-console-preview .icon-btn { min-width: 29px; padding: 4px; color: var(--app-muted); }
+    #device-console-preview .text-btn:hover, #device-console-preview .icon-btn:hover { background: var(--app-subtle); }
+    #device-console-preview .primary-btn {
+      background: var(--app-accent); color: light-dark(#fff, #102319);
+      border-color: var(--app-accent); font-weight: 500;
+    }
+    #device-console-preview .screen-stage {
+      flex: 1 1 auto; min-height: 350px; padding: 18px;
+      display: grid; place-items: center; overflow: hidden;
+      background:
+        radial-gradient(ellipse at center, color-mix(in srgb, var(--app-panel) 90%, transparent), transparent 72%),
+        var(--app-bg);
+    }
+    #device-console-preview .phone {
+      width: min(230px, 62%); aspect-ratio: 9 / 19.3;
+      max-height: 100%; border: 5px solid light-dark(#626a72, #666d74);
+      border-radius: 28px; padding: 5px; background: #101316;
+      box-shadow: 0 14px 36px color-mix(in srgb, #000 28%, transparent);
+      display: flex; flex-direction: column;
+    }
+    #device-console-preview .phone-top {
+      height: 28px; border-radius: 19px 19px 0 0; flex: 0 0 auto;
+      color: #222; background: #e9f0ef; font-size: 9px; padding: 5px 11px;
+      display: flex; justify-content: space-between;
+    }
+    #device-console-preview .phone-screen {
+      flex: 1 1 auto; min-height: 0; overflow: hidden;
+      background: #e8eeec; color: #26322e; border-radius: 0 0 20px 20px;
+      padding: 8px; display: flex; flex-direction: column; gap: 7px;
+    }
+    #device-console-preview .phone-appbar { font-size: 11px; font-weight: 600; padding: 2px 3px; }
+    #device-console-preview .phone-search {
+      background: #fff; border: 1px solid #d3ded8; border-radius: 5px;
+      padding: 5px 7px; font-size: 8px; color: #7b8982;
+    }
+    #device-console-preview .phone-hero {
+      min-height: 82px; border-radius: 7px; padding: 9px;
+      background: linear-gradient(145deg, #bfd8cc, #e5ead7 58%, #dfc9a8);
+      display: flex; flex-direction: column; justify-content: flex-end;
+    }
+    #device-console-preview .phone-hero b { font-size: 12px; }
+    #device-console-preview .phone-hero span { font-size: 8px; color: #57665d; }
+    #device-console-preview .phone-row { display: grid; grid-template-columns: repeat(3,1fr); gap: 5px; }
+    #device-console-preview .phone-tile { background: #fff; border: 1px solid #d9e0dc; border-radius: 5px; min-height: 43px; padding: 5px; font-size: 7px; }
+    #device-console-preview .phone-tile b { display: block; font-size: 10px; margin-bottom: 3px; }
+    #device-console-preview .phone-list { background: #fff; border-radius: 6px; padding: 7px; display: grid; gap: 6px; }
+    #device-console-preview .phone-list div { height: 23px; background: #f1f4f2; border-radius: 3px; }
+    #device-console-preview .phone-nav { margin-top: auto; background: #fff; border-radius: 5px; padding: 5px; display: flex; justify-content: space-around; font-size: 7px; }
+    #device-console-preview .bottom-bar {
+      min-height: 46px; flex: 0 0 auto; background: var(--app-panel);
+      border-top: 1px solid var(--app-border); display: flex; align-items: center;
+      justify-content: center; gap: 6px; padding: 7px 10px; flex-wrap: wrap;
+    }
+    #device-console-preview .toolbar-group { gap: 4px; padding: 0 5px; border-right: 1px solid var(--app-border); }
+    #device-console-preview .toolbar-group:last-child { border-right: 0; }
+    #device-console-preview .live-state { color: var(--app-accent); font-size: 11px; padding: 0 7px; }
+    #device-console-preview .inspector {
+      min-width: 0; background: var(--app-panel); border-left: 1px solid var(--app-border);
+      display: flex; flex-direction: column;
+    }
+    #device-console-preview .inspector-tabs {
+      height: 46px; flex: 0 0 auto; justify-content: space-around; gap: 2px;
+      border-bottom: 1px solid var(--app-border); padding: 4px;
+    }
+    #device-console-preview .tab-btn {
+      height: 32px; min-width: 33px; padding: 4px 7px; border: 0; border-radius: 5px;
+      background: transparent; color: var(--app-muted); display: inline-flex;
+      align-items: center; justify-content: center; gap: 5px; font-size: 11px;
+    }
+    #device-console-preview .tab-btn[aria-selected="true"] { color: var(--app-accent); background: var(--app-accent-soft); }
+    #device-console-preview .pane { padding: 13px; overflow: auto; min-height: 0; }
+    #device-console-preview .pane h3 { margin: 0 0 10px; font-size: 13px; font-weight: 500; }
+    #device-console-preview .info-row {
+      justify-content: space-between; gap: 10px; padding: 8px 0;
+      border-bottom: 1px solid var(--app-border); font-size: 11px;
+    }
+    #device-console-preview .info-row span:first-child { color: var(--app-muted); }
+    #device-console-preview .info-row span:last-child { text-align: right; overflow-wrap: anywhere; }
+    #device-console-preview .health {
+      margin: 12px 0; padding: 9px; background: var(--app-subtle);
+      border-radius: 5px; font-size: 11px; color: var(--app-muted);
+    }
+    #device-console-preview .health strong { color: var(--app-accent); font-weight: 500; }
+    #device-console-preview .project-row {
+      justify-content: space-between; gap: 8px; padding: 10px 0;
+      border-bottom: 1px solid var(--app-border);
+    }
+    #device-console-preview .project-name { min-width: 0; }
+    #device-console-preview .project-name b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+    #device-console-preview .project-name span { color: var(--app-muted); font-size: 10px; }
+    #device-console-preview .activity-row {
+      align-items: flex-start; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--app-border);
+    }
+    #device-console-preview .activity-mark { color: var(--app-accent); }
+    #device-console-preview .activity-row b { display: block; font-size: 11px; font-weight: 500; }
+    #device-console-preview .activity-row span { display: block; color: var(--app-muted); font-size: 10px; overflow-wrap: anywhere; }
+    #device-console-preview .notice {
+      border-left: 2px solid var(--app-orange); padding: 7px 8px; margin: 10px 0;
+      background: var(--app-subtle); color: var(--app-muted); font-size: 10px;
+    }
+    #device-console-preview .empty { padding: 24px 5px; text-align: center; color: var(--app-muted); }
+    #device-console-preview [hidden] { display: none !important; }
+    @media (max-width: 880px) {
+      #device-console-preview .shell { grid-template-columns: 190px minmax(260px,1fr); }
+      #device-console-preview .inspector { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--app-border); }
+      #device-console-preview .pane { max-height: 255px; }
+    }
+    @media (max-width: 560px) {
+      #device-console-preview .shell { grid-template-columns: 1fr; }
+      #device-console-preview .sidebar { border-right: 0; border-bottom: 1px solid var(--app-border); max-height: 160px; overflow: auto; }
+      #device-console-preview .screen-stage { min-height: 340px; }
+      #device-console-preview .inspector { grid-column: auto; }
+      #device-console-preview .device-header { padding: 0 9px; }
+      #device-console-preview .platform-select { max-width: 105px; }
+    }
+  </style>
+
+  <section class="window" aria-label="Device Console interactive desktop mockup">
+    <header class="titlebar">
+      <div class="title-left">
+        <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+        <span style="margin-left:8px">Device Console</span>
+      </div>
+      <div class="title-right">
+        <label for="platform-choice">预览平台</label>
+        <select id="platform-choice" class="platform-select" aria-label="选择平台">
+          <option value="windows">Windows</option>
+          <option value="macos">macOS</option>
+        </select>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="sidebar" aria-label="设备列表">
+        <div class="side-head"><strong id="device-group-title">Android 设备</strong><button class="icon-btn" type="button" aria-label="添加或连接设备" data-tooltip="添加或连接设备">+</button></div>
+        <div class="section-label">已连接</div>
+        <div class="device-line selected" role="button" tabindex="0" data-device="phone">
+          <div class="device-icon">A</div><div class="device-meta"><div class="device-name">Pixel 9 Pro</div><div class="device-sub">Android 16 · USB</div></div><span class="status-dot"></span>
+        </div>
+        <div class="device-line" role="button" tabindex="0" data-device="avd">
+          <div class="device-icon">▣</div><div class="device-meta"><div class="device-name">Pixel 8 API 35</div><div class="device-sub">Android Emulator</div></div><span class="status-dot"></span>
+        </div>
+        <div id="ios-devices" hidden>
+          <div class="section-label">iOS 设备</div>
+          <div class="device-line" role="button" tabindex="0" data-device="iphone">
+            <div class="device-icon">i</div><div class="device-meta"><div class="device-name">iPhone 16</div><div class="device-sub">iOS · USB</div></div><span class="status-dot"></span>
+          </div>
+          <div class="device-line" role="button" tabindex="0" data-device="simulator">
+            <div class="device-icon">▣</div><div class="device-meta"><div class="device-name">iPhone Simulator</div><div class="device-sub">iOS Simulator</div></div><span class="status-dot"></span>
+          </div>
+        </div>
+        <div class="sidebar-spacer"></div>
+        <div class="sidebar-bottom">USB 与无线设备状态会在此显示</div>
+      </aside>
+
+      <main class="main">
+        <div class="device-header">
+          <div class="device-heading"><strong id="active-device-title">Pixel 9 Pro</strong><span id="active-device-subtitle">Android 16 · USB · 输入就绪</span></div>
+          <div class="top-tools">
+            <button class="icon-btn" type="button" aria-label="重新连接" data-tooltip="重新连接">↻</button>
+            <button class="icon-btn" type="button" aria-label="设备菜单" data-tooltip="设备菜单">⋯</button>
+          </div>
+        </div>
+        <div class="screen-stage">
+          <div class="phone" aria-label="设备实时镜像预览">
+            <div class="phone-top"><span>9:41</span><span>● 5G ▰</span></div>
+            <div class="phone-screen">
+              <div class="phone-appbar">今日 · 设备工作台</div>
+              <div class="phone-search">⌕　搜索应用或操作</div>
+              <div class="phone-hero"><b>开发与调试</b><span>应用状态 · 测试环境</span></div>
+              <div class="phone-row"><div class="phone-tile"><b>▣</b>最近项目</div><div class="phone-tile"><b>⌘</b>设备管理</div><div class="phone-tile"><b>◉</b>测试记录</div></div>
+              <div class="phone-list"><div></div><div></div><div></div></div>
+              <div class="phone-nav"><span>首页</span><span>项目</span><span>我的</span></div>
+            </div>
+          </div>
+        </div>
+        <footer class="bottom-bar">
+          <span class="live-state">● Live</span>
+          <div class="toolbar-group">
+            <button class="icon-btn" type="button" aria-label="返回" data-tooltip="返回">←</button>
+            <button class="icon-btn" type="button" aria-label="主页" data-tooltip="主页">⌂</button>
+            <button class="icon-btn" type="button" aria-label="最近任务" data-tooltip="最近任务">▣</button>
+          </div>
+          <div class="toolbar-group">
+            <button class="icon-btn" type="button" aria-label="截图" data-tooltip="截图">▧</button>
+            <button class="icon-btn" type="button" aria-label="开始录制" data-tooltip="开始录制">●</button>
+            <button class="icon-btn" type="button" aria-label="键盘输入" data-tooltip="键盘输入">⌨</button>
+          </div>
+          <div class="toolbar-group"><button class="text-btn" type="button">控制设备</button></div>
+        </footer>
+      </main>
+
+      <aside class="inspector" aria-label="设备检查器">
+        <div class="inspector-tabs" role="tablist" aria-label="检查器页面">
+          <button class="tab-btn" id="tab-settings" role="tab" aria-selected="true" aria-controls="panel-settings" type="button" data-panel="settings">⚙<span>设置</span></button>
+          <button class="tab-btn" id="tab-info" role="tab" aria-selected="false" aria-controls="panel-info" type="button" data-panel="info">ⓘ<span>信息</span></button>
+          <button class="tab-btn" id="tab-apps" role="tab" aria-selected="false" aria-controls="panel-apps" type="button" data-panel="apps">▦<span>应用</span></button>
+          <button class="tab-btn" id="tab-crashes" role="tab" aria-selected="false" aria-controls="panel-crashes" type="button" data-panel="crashes">▤<span>诊断</span></button>
+          <button class="tab-btn" id="tab-projects" role="tab" aria-selected="false" aria-controls="panel-projects" type="button" data-panel="projects">⌁<span>项目</span></button>
+          <button class="tab-btn" id="tab-mcp" role="tab" aria-selected="false" aria-controls="panel-mcp" type="button" data-panel="mcp">◇<span>MCP</span></button>
+        </div>
+        <section class="pane" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings">
+          <h3>设备设置</h3>
+          <div class="info-row"><span>外观</span><span>跟随设备　⌄</span></div>
+          <div class="info-row"><span>文字大小</span><span>────────●──</span></div>
+          <div class="info-row"><span>减少动态效果</span><span>○</span></div>
+          <div class="info-row"><span>提高对比度</span><span>○</span></div>
+          <div class="health"><strong>输入就绪</strong> · 设备连接正常</div>
+          <button class="text-btn" type="button">重新连接设备</button>
+        </section>
+        <section class="pane" id="panel-info" role="tabpanel" aria-labelledby="tab-info" hidden>
+          <h3>设备与会话</h3>
+          <div class="info-row"><span>设备</span><span class="info-device">Pixel 9 Pro</span></div>
+          <div class="info-row"><span>平台</span><span class="info-platform">Android 16</span></div>
+          <div class="info-row"><span>连接</span><span>USB</span></div>
+          <div class="info-row"><span>引擎</span><span>ADB + scrcpy</span></div>
+          <div class="info-row"><span>画面</span><span>H.264 · 1080 × 2400</span></div>
+          <div class="info-row"><span>输入</span><span>Ready</span></div>
+          <div class="info-row"><span>感知</span><span>Ready</span></div>
+        </section>
+        <section class="pane" id="panel-apps" role="tabpanel" aria-labelledby="tab-apps" hidden>
+          <h3>已安装应用</h3>
+          <div class="info-row"><span>示例应用</span><span>com.example.app</span></div>
+          <div class="info-row"><span>开发调试</span><span>com.example.debug</span></div>
+          <div class="info-row"><span>系统设置</span><span>com.android.settings</span></div>
+          <div class="health">安装与启动操作将绑定当前所选设备。</div>
+        </section>
+        <section class="pane" id="panel-crashes" role="tabpanel" aria-labelledby="tab-crashes" hidden>
+          <h3>诊断与崩溃</h3>
+          <div class="empty">当前没有可展示的崩溃报告<br><br><button class="text-btn" type="button">查看设备日志</button></div>
+        </section>
+        <section class="pane" id="panel-projects" role="tabpanel" aria-labelledby="tab-projects" hidden>
+          <h3>项目 · Build &amp; Run</h3>
+          <div class="project-row"><div class="project-name"><b>Sample Android</b><span>Gradle · debug</span></div><button class="primary-btn" type="button">运行</button></div>
+          <div class="project-row"><div class="project-name"><b>iOS Sample</b><span class="ios-project-note">Xcode · Simulator</span></div><button class="text-btn" type="button">选择</button></div>
+          <div class="notice">构建脚本会在本机运行。执行前需信任项目并确认目标设备。</div>
+          <button class="text-btn" type="button">添加项目文件夹</button>
+        </section>
+        <section class="pane" id="panel-mcp" role="tabpanel" aria-labelledby="tab-mcp" hidden>
+          <h3>MCP 服务</h3>
+          <div class="health"><strong>● 本机服务已启用</strong><br>仅当前设备会话可操作</div>
+          <div class="inline" style="gap:7px;flex-wrap:wrap;margin-bottom:10px">
+            <button class="text-btn" type="button">Codex 配置</button><button class="text-btn" type="button">复制配置</button>
+          </div>
+          <div class="section-head"><span style="font-weight:500">活动</span><button class="text-btn" type="button">清除</button></div>
+          <div class="activity-row"><span class="activity-mark">✓</span><div><b>take_screenshot</b><span>Pixel 9 Pro · 240 ms</span></div></div>
+          <div class="activity-row"><span class="activity-mark">✓</span><div><b>list_devices</b><span>2 devices · 108 ms</span></div></div>
+          <div class="activity-row"><span class="activity-mark">◷</span><div><b>tap</b><span>等待人工批准</span></div></div>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <script>
+    (() => {
+      const root = document.getElementById("device-console-preview");
+      if (!root) return;
+      const platform = root.querySelector("#platform-choice");
+      const iosDevices = root.querySelector("#ios-devices");
+      const title = root.querySelector("#active-device-title");
+      const subtitle = root.querySelector("#active-device-subtitle");
+      const groupTitle = root.querySelector("#device-group-title");
+      const infoDevice = root.querySelector(".info-device");
+      const infoPlatform = root.querySelector(".info-platform");
+      const iosProjectNote = root.querySelector(".ios-project-note");
+      const deviceLines = [...root.querySelectorAll(".device-line")];
+      const tabs = [...root.querySelectorAll(".tab-btn")];
+      let current = "phone";
+      const devices = {
+        phone: { title: "Pixel 9 Pro", subtitle: "Android 16 · USB · 输入就绪", platform: "Android 16" },
+        avd: { title: "Pixel 8 API 35", subtitle: "Android Emulator · Live", platform: "Android 15" },
+        iphone: { title: "iPhone 16", subtitle: "iOS · USB · 输入就绪", platform: "iOS" },
+        simulator: { title: "iPhone Simulator", subtitle: "iOS Simulator · Live", platform: "iOS Simulator" }
+      };
+      function setDevice(id) {
+        const entry = devices[id];
+        if (!entry) return;
+        current = id;
+        title.textContent = entry.title;
+        subtitle.textContent = entry.subtitle;
+        infoDevice.textContent = entry.title;
+        infoPlatform.textContent = entry.platform;
+        deviceLines.forEach(line => line.classList.toggle("selected", line.dataset.device === id));
+      }
+      deviceLines.forEach(line => {
+        line.addEventListener("click", () => setDevice(line.dataset.device));
+        line.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setDevice(line.dataset.device);
+          }
+        });
+      });
+      tabs.forEach(tab => tab.addEventListener("click", () => {
+        tabs.forEach(candidate => {
+          const active = candidate === tab;
+          candidate.setAttribute("aria-selected", String(active));
+          root.querySelector(`#panel-${candidate.dataset.panel}`).hidden = !active;
+        });
+      }));
+      platform.addEventListener("change", () => {
+        const mac = platform.value === "macos";
+        iosDevices.hidden = !mac;
+        groupTitle.textContent = mac ? "设备" : "Android 设备";
+        iosProjectNote.textContent = mac ? "Xcode · iOS Simulator" : "仅 macOS 可构建 iOS 项目";
+        if (!mac && (current === "iphone" || current === "simulator")) setDevice("phone");
+      });
+    })();
+  </script>
+</div>

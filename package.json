@@ -1,0 +1,14 @@
+{
+  "name": "device-console-validation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/validation/*.test.mjs experiments/*/tests/*.test.mjs",
+    "test:media": "node --test experiments/windows-media/tests/*.test.mjs",
+    "test:validation": "node --test tests/validation/*.test.mjs",
+    "preflight": "node tools/validation/device-console-preflight.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

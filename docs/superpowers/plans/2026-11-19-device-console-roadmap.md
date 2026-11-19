@@ -1,0 +1,244 @@
+# Device Console 全产品实施路线
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 交付以 Windows 为主要使用平台、macOS 完整覆盖 Android/iOS 真机及模拟器的桌面设备控制台与本地 MCP。
+
+**Architecture:** GUI 与 MCP 通过统一命令服务进入有权限、取消和所有权约束的设备会话。Android 协议共享，宿主媒体与进程适配分离，iOS 真机与 Simulator 各自实现适配。Windows 原生媒体 Gate 仍是扩大产品实现的前置条件；Mac/iOS 按用户明确决定在无实机环境下盲开发，相关行为和兼容性不得标记为实测通过。
+
+**Tech Stack:** 候选 Tauri、React、TypeScript、Rust；Android ADB/scrcpy/官方 SDK；macOS Xcode 工具及独立原生 adapter。阶段 00 的诊断 CLI 使用 Node.js 内置模块，不因此将产品后端改成 Node。
+
+---
+
+## 如何使用这份路线
+
+这是多子系统的顺序、边界和验收映射，不是假装已经展开的全产品逐行代码计划。
+
+首个具备完整文件、代码、测试和命令的执行计划：
+`D:\Slate\docs\superpowers\plans\2026-11-19-device-console-foundation.md`。
+
+规划基线：
+`D:\Slate\docs\superpowers\specs\2026-11-19-device-console-planning-baseline.md`。
+
+投屏流畅度与 DeviceMCP 完整性复核：
+`D:\Slate\docs\reviews\2026-11-19-mirroring-mcp-review.md`。FPS/帧时间只作诊断，不是固定产品指标。
+
+以下路径相对仓库根 `D:\Slate`；它们定义各模块责任边界。阶段 00 与 01W 的离线实验已开始落地，其余路径按阶段创建。Gate 是实施顺序和风险边界，不是每轮停下来等待用户确认的关卡。Windows 原生媒体 Gate 未通过前，不扩大桌面产品实现；共享离线契约可持续推进。Mac/iOS 因用户没有测试环境，用户明确授权不等待实测并继续盲开发；版本兼容、私有接口和发行风险持续标记未验证。用户已授权持续分任务实施，常规代码、测试、复核和进度更新无需逐项确认。
+
+## 目录责任图
+
+```text
+tools/validation/                阶段 00 诊断与证据检查工具
+evidence/local/                  本机生成的原始报告，不进入 Git
+evidence/manifests/              可分享的脱敏清单、版本、校验值
+experiments/windows-media/       Windows 原生视频与窗口实验
+experiments/macos-device/        Mac/iOS 真机、Simulator 实验
+apps/desktop/src/features/       设备、镜像、Inspector、项目、MCP UI
+apps/desktop/src-tauri/          桌面壳和命令/事件桥
+crates/domain/                   设备/能力/会话/快照/错误模型
+crates/session/                  输入队列、lease、取消和接管
+crates/android/                  ADB、scrcpy、应用、UIAutomator
+crates/host-windows/             媒体、进程所有权、IPC、IME、OCR
+crates/host-macos/                对应 Mac 宿主能力
+crates/ios-device/               真机发现、信任、媒体、输入、感知
+crates/ios-simulator/            Simulator 生命周期、部署和控制
+crates/projects/                 项目信任、Gradle/Xcode、准确产物
+crates/mcp-bridge/               MCP transport 与命令服务桥接
+tests/contract/                 跨 adapter 契约用例
+tests/desktop/                  窗口集成、UI 和失败状态
+tests/hardware/                 明确设备、OS、执行步骤及结果
+docs/adr/                       Gate 结论与架构决策
+docs/compatibility/             实测支持矩阵
+```
+
+## 阶段 00：可复现诊断与证据地基
+
+- [x] 按 foundation 计划交付独立 CLI：版本白名单探测、有限输出/超时、安全脱敏报告；18 项测试通过，Gate 状态仍需真实设备和安装包单独验证。
+- [x] 在 Windows 实机运行版本探测并记录依赖就绪情况，见 `docs/validation/2026-11-19-foundation-results.md`。未从 PATH 缺失推断全机不存在；MSVC 文件存在，完整原生构建环境尚未验证。该诊断未连接/刷新设备状态。
+- [ ] 在真实 Mac 执行同一诊断；没有 Mac 结果时阶段 00 的软件可以验收，Mac 证据保持未执行。
+- [x] Gate 报告只说明证据是否齐全，不将诊断成功等同媒体/iOS 通过；见 `docs/adr/0001-foundation-gates.md`。
+
+**独立产物：** 可测试的开发诊断工具。  
+**后续输入：** 工具路径、实际版本、受限状态、Windows/Mac 原始测量记录位置。
+
+## 阶段 01W：Windows 原生媒体与发行验证
+
+**详细计划写入条件：** 阶段 00 CLI/工具版本完成独立检查；Gate 使用真实设备/发行包直接测量，不把预检报告当 Gate 通过条件。
+
+**当前进度：** 已创建 `experiments/windows-media/` 的点击坐标、最新解码帧缓冲离线契约及真机/AVD 场景矩阵，执行计划见 `2026-11-19-windows-media-offline-contracts.md`。只读 readiness 已记录于 git-ignored `evidence/local/windows-media/host-readiness.json`；因缺 Windows SDK/build system 及可检查的 scrcpy client/server artifacts，Native Media Gate 为 `BLOCKED`。原生视频、设备输入、窗口嵌入和安装包均未运行，设备子 Gate 仍为 `NOT_RUN`。
+
+- [ ] 在 `experiments/windows-media/` 验证 scrcpy 编码流到原生 decode/render；锁定 client/server 源码 commit、二进制 SHA-256。
+- [ ] 真机与官方 AVD 先测 scrcpy 共享链路；记录源/接收/解码/呈现帧率、丢帧、重复帧、长帧、队列、硬解/软解，在静态、动画、滚动、输入、旋转、抖动连接场景复现“卡顿”反馈。FPS/帧时间/延迟是诊断数据，不设固定合格线；不能用 `max_fps=60` 或重复静帧宣称流畅。
+- [ ] 与录屏、日志、OCR/树读取并行运行，排查任务争用、累积队列、GPU/网络/温控问题；记录问题复现步骤和修复前后观感。
+- [ ] Tauri 主窗口中嵌入真实画面，React 面板与原生表面的遮挡、焦点、窗口缩放行为正确。
+- [ ] 100/125/150/200% DPI、多屏、旋转后坐标一致；失焦释放按键和触点。
+- [ ] 中文 IME/组合输入/emoji/剪贴板有实际回读结果，不以发送成功代替文本正确。
+- [ ] Android Studio 已有 ADB、转发和设备会话不被重置。
+- [ ] 标准用户安装包成功；最小化恢复、拔线、GPU 重建、退出清理可重复。
+- [ ] `docs/adr/0001-windows-media.md` 记录采用/修改 Tauri 的证据与代价；不以外挂窗口冒充嵌入。
+
+**独立产物：** 可安装的单设备真实镜像/输入实验应用。  
+**通过条件：** 上述体验诊断、问题复现和安装包验证有真实证据；能解释并修复已复现的卡顿原因或明确设备/连接限制，不以固定 FPS 数值决定通过；未通过则重新规划媒体/壳，禁止大规模 UI 投入。
+
+## 阶段 01M：Mac / iOS 风险验证
+
+**顺序：** 尽早启动，不能排在 Windows 全部完成之后。当前用户没有 Mac 和 iOS 实测环境，并已明确授权无环境盲开发；实现不等待该 Gate，但不得把未验证能力记为通过。
+
+**当前决定：** iOS 真机与 Simulator adapter 按路线继续设计和实现，避免未知私有协议编造为已知接口；将平台命令封装在可替换 adapter 中，能力 readiness 在运行时返回未知/不可用原因。实机、发行和 OS 兼容结论保持 `NOT_RUN`，不作为要求用户确认或暂停其他可执行工作的理由。
+
+Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通过前不扩大共用桌面产品实现；Mac/iOS 实机 Gate 无环境时由用户接受盲开发风险，继续实现且保留未验证标记。若将来取得设备证据且发现架构不成立，再调整 adapter，不反向宣称先前已验证。
+
+- [ ] `experiments/macos-device/` 分别验证 iOS 真机与 Simulator，记录 macOS/Xcode/iOS/runtime 版本。
+- [ ] 建立信任、Developer Mode、配对、锁定、DDI/runtime 等阻塞状态表；逐项验证 UI 原因与恢复提示。未实测的私有服务/API 标未知。
+- [ ] 真机：发现、信任/Developer Mode、配对/会话、安装启动、镜像、输入、AX；每项独立结果。
+- [ ] Simulator：发现、创建、启动、部署、镜像、输入、AX；不与真机共用未经证明的实现。
+- [ ] AX 失败时验证 OCR 降级，报告来源和限制；镜像失败不得用截图轮询标成通过。
+- [ ] Mac 主窗原生媒体、中文输入、休眠恢复、退出所有权通过。
+- [ ] Android 真机/AVD、iOS 真机/Simulator 分别执行复核文档 §2 的卡顿诊断与观感回归；iPhone/iPad 记录能力限制。截图轮询不计实时媒体通过。
+- [ ] 逐依赖核对分发路径，区分公开 CLI 与私有接口；明确签名/公证可运行性。
+- [ ] `docs/adr/0002-ios-feasibility.md` 保存路线选择和版本矩阵，不复制参考报告报文当完成实现。
+
+**独立产物：** Mac 真机和 Simulator 各一个端到端实验。  
+**通过条件：** 必需链路可运行且能打包；AX 等感知路线按能力准确报告。不通过时架构复议，Mac/iOS 要求仍保留。
+
+## 阶段 02：共享域、命令服务与控制权
+
+**文件：** `crates/domain/`、`crates/session/`、`tests/contract/`。
+**进度口径：** Node 离线契约实验已封口，不再追加探索性边界；产品阶段 02 尚未完成，Rust domain/session、IPC 身份与授权、跨进程并发及产品 adapter 契约仍未实现。下一步按阶段 01W Gate 处理主机/上游阻塞，同时只在形成有界实施计划后推进产品实现。
+
+- [ ] 定义 `DeviceId`、`EndpointId`、`SessionId`、`TaskId`、`SnapshotGeneration`，不用字符串 serial 兼任所有身份。`experiments/device-domain/src/identity.mjs` 的 6 项离线契约测试覆盖身份种类不可混用、非空值、严格 wire 往返/接收方类型校验与 generation 范围；快照身份分离也有离线验证。Rust newtype、持久存储、IPC 与产品 Session/Task ID 尚未实现。
+- [ ] 设备发现状态、各能力 readiness、权限与错误类型完整；USB/无线只在证据足够时合并。已有 `experiments/device-domain/` 的离线快照契约（身份分离、端点唯一性、能力原因及不可变快照），尚非 Rust 产品域、设备发现实现或 Gate 证据。
+- [ ] 坐标定义到设备像素、显示、旋转、letterbox、DPI，测试四方向和旧快照失效。`experiments/windows-media/src/input/viewport.mjs` 有离线 CSS/编码像素映射、横竖方向边缘、letterbox、布局 generation 失效与缩放测试；尚无 Rust/原生 DPI 和真实输入验证。
+- [ ] 单设备输入队列、取消、人工 lease、Agent lease；接管后排队动作失效。`experiments/device-domain/src/control-session.mjs` 有离线 FIFO 单飞与 lease/取消策略测试；已派发操作结果未知时占用执行槽直到底层 executor 结束。Rust 服务、IPC/跨进程并发及真实按键/触点释放仍未实现/验证。
+- [ ] 明确 timeout、cancelled、unsupported、permission-required、unknown-result；禁止盲重放非幂等动作。`control-session.mjs` 已有离线 timeout/cancelled/unknown-result 及不重放契约；timeout 结果不释放未完成的 adapter FIFO 槽，且等待共享 adapter 时超时或取消的旧请求不会迟到派发（42 项 control-session 测试通过）。Adapter 对 `unsupported` / `permission-required` 强制非空原因，明确 unsupported 不降级传输状态；畸形结果 fail-closed，异常原文不外泄。`errors.mjs` 和 `command-service.mjs` 有离线共享错误 schema、显式目标、grant scope 检查及 GUI/MCP 共用 dispatcher；所有写命令强制接入 lease/operationId/FIFO，取消按 caller/session 授权。产品 Rust 服务集成、IPC grant 认证、GUI/MCP 实际 transport 集成和真实执行 deadline 仍未实现。
+- [ ] caller grant、operationId 与参数摘要绑定；`experiments/device-domain/src/control-session.mjs` 已扩展离线内存契约：相同 grant/ID/JSON 参数复用结果、同 ID 改参拒绝、接管/取消的 dispatched 与 queued 区分、unknown-result 不重放、容量上限及 FIFO 输入执行；42 项 control-session 测试通过。新增 `host-context.mjs` 用 6 项测试验证每 Host 独立默认 SessionId、显式目标优先且不向其他 Host 回退；新增 `task-registry.mjs` 用 9 项测试验证内存 taskId 所有权、原子状态迁移、不可变参数/结果、恶意对象拒绝与 caller 隔离；新增 `permission-grants.mjs` 以 opaque token 解析 scope/session allowlist，并覆盖过期、撤销、碰撞及伪造 caller 拒绝。以上只是 Node 单进程离线策略契约，不是 OS 身份认证/IPC：产品 Rust 服务、持久摘要、真实 grant 签发绑定、跨进程竞争与双 Host 安全隔离仍未实现。详见 `2026-11-19-operation-lifecycle-contracts.md`。
+- [x] 以假设备 adapter 验证时序和恢复；`experiments/device-domain/src/adapter-session.mjs` 与对应测试已验证 control-session 与共享 adapter 双层 FIFO、失败后的不确定结果不重放、恢复前不继续派发、恢复失败时共享 fail-closed、接管/超时/取消后不迟到派发或恢复、重入错误不误触发恢复，以及能力拒绝原因/异常信息处理（15 项 adapter / 42 项 control-session 测试通过）。这是离线 fake adapter 契约，不是 Rust/IPC/真实 adapter 或硬件验收。详见 `2026-11-19-operation-lifecycle-contracts.md`。
+
+**独立产物：** 可自动测试的设备会话库与契约 runner。
+
+## 阶段 03：Windows Android 纵向产品闭环
+
+**文件：** `crates/android/`、`crates/host-windows/`、`apps/desktop/`、`tests/desktop/`、`tests/hardware/`。
+
+- [ ] 仅在 Windows/Mac 原生媒体 Gate 有方案结论后，将已确认的三栏壳及六页 Inspector 落为真实状态 UI；保留 Windows 与 macOS 原生窗口行为。
+- [ ] USB 物理枚举与 ADB 协议状态分层；覆盖 offline、unauthorized、无 USB 数据/仅充电、无权限、缺工具、ADB 冲突，并给出有证据的修复提示；USB/无线配对、mDNS 发现、连接、记忆和断开分开建模，诊断来源和重试条件可见。
+- [ ] Android 设备信息使用白名单字段并标明来源/权限；型号、API/系统、屏幕方向/尺寸/density、电量等读取失败不猜值。
+- [ ] 镜像、触摸/手势/按键/文本、剪贴板；可输入/不可输入原因可见。
+- [ ] 应用发现、明确目标设备安装/启动/结束；卸载另设权限。
+- [ ] 区分低延迟预览、按需全分辨率截图与录制产物；视频封装/方向变化分段策略实测，磁盘满、权限拒绝、拔线准确收尾并报告产物状态。
+- [ ] 媒体/录制/日志/感知分别背压；渲染队列有界且不任意丢编码参考包。记录各阶段实际 FPS、帧间隔/丢帧、排队、降级原因，FPS 只用于诊断；静态内容不制造重复帧。
+- [ ] UIAutomator XML 有大小限制并拒绝外部实体；空树、拒绝、超时、不支持分别处理；OCR helper/进程内 fallback 由 Gate 验证，结果标来源/时间/坐标/generation。
+- [ ] 日志过滤/轮转/背压；崩溃线索显示权限及采集状态。
+- [ ] 分清应用异常、logcat/crash buffer、系统 crash report 与导入报告；日志清空等破坏性能力单独审批，未采集不得显示“无崩溃”。
+- [ ] Android launcher app 列表与完整包列表语义明确；输入能力按 OEM USB/键盘/UHID/中文 IME/剪贴板限制显示；安装错误码能给出平台相关恢复步骤。
+- [ ] 每个功能与 GUI 命令服务一同交付，不先堆演示按钮。
+- [ ] MCP 能力响应包含设备/会话状态与能力原因；权限拒绝、离线和不支持提供可恢复提示，不能把失败统一伪装为“无设备”。
+
+**独立产物：** 可安装的 Windows Android 真机控制台。
+
+## 阶段 04：Android 模拟器与 macOS Android
+
+**文件：** `crates/android/src/avd/`、`crates/host-macos/`、`tests/hardware/`。
+
+- [ ] 官方 SDK/AVD 查询、按需下载、创建/启动/停止；SDK license 仅在产品 UI 告知范围、逐项展示并由用户明确接受后执行；诊断和只读查询不得接受 license。
+- [ ] 分别探测控制 ADB、AVD/emulator+system image、Gradle 构建 JDK/SDK；复用已有 SDK/用户路径，不覆写全局配置。下载校验、代理/离线、磁盘空间、暂停/取消、失败回滚、License 告知和同意状态完整。
+- [ ] Windows 虚拟化可用/不可用诊断，真实 AVD 镜像输入。
+- [ ] 不终止其他工具启动的 AVD；导入现有实例须明确会话所有权。
+- [ ] 追踪 AVD/emulator 进程、锁、端口/token 和所有权；只管理本产品启动或用户明确接管的实例。优先复用官方 SDK Manager/AVD CLI。
+- [ ] macOS 复用 Android 协议、补齐宿主媒体/OCR/进程/输入/打包。
+- [ ] 双平台 USB/无线/AVD 同一能力契约回归；分别记录不同内容/负载下的投屏体验，不作固定 FPS 承诺。
+- [ ] 官方 AVD 两宿主执行流畅度场景；出现卡顿或输入限制时测 gRPC 对照，记录复制/GPU 上传成本再决策。Wi-Fi 与各画质档记录实际体验，不设固定 FPS 门槛。
+
+**独立产物：** Windows AVD 和 Mac Android 可运行版本。
+
+## 阶段 05：Mac iOS 真机和 Simulator 产品化
+
+**文件：** `crates/ios-device/`、`crates/ios-simulator/`、`crates/host-macos/`。
+
+- [ ] 将 Gate 验证链路迁入独立 adapter，公开/私有依赖各自隔离和版本固定。
+- [ ] 真机信任/权限/会话/媒体/输入/应用与安装错误可恢复。
+- [ ] Simulator runtime/boot/启动失败/停止/删除有准确目标和所有权。
+- [ ] 原生 AX、OCR 降级与旧快照拒绝遵守共享契约。
+- [ ] iPhone/iPad、真机/Simulator 坐标和横竖屏分别验证。
+- [ ] 真实安装包与休眠、断连、升级回归。
+- [ ] 记录站外发行所需私有/公开依赖、平台条款、许可和最低 OS 风险；不通过 Gate 删减 Mac/iOS 产品要求。
+- [ ] macOS 主窗口有已通过 Gate 的原生媒体呈现方案和平台焦点/输入实现；iOS 真机与 Simulator 各自验证，不用 Windows 测试推定通过。
+
+**独立产物：** Mac 上全部必需设备类型可用。
+
+## 阶段 06：原生项目 Build & Run
+
+**文件：** `crates/projects/`、`apps/desktop/src/features/projects/`、`tests/fixtures/projects/`。
+
+**产品行为：** 这是将用户本机源码构建为可运行 App，并安装到所选设备供测试的开发工作流，不是连接设备/操控既有 App 的前提。入口提供“添加项目文件夹 → 查看模块/Scheme 与变体 → 预览将执行的构建任务、目标和副作用 → 用户信任并启动 → 观察构建 → 解析准确产物 → 确认/应用到目标设备 → 启动镜像”。项目页可以独立使用；设备页也不得因未加载项目而失效。原型阶段的演示按钮不代表实际会执行项目脚本。
+
+- [ ] 项目导入只静态解析；明确显示 Gradle/Xcode 脚本可在宿主机执行。每次新的或身份改变的项目，在运行外部构建脚本前取得明确用户信任；默认拒绝。
+- [ ] Gradle Wrapper/JDK/SDK 解析，多模块/flavor，任务来自受验证元数据。
+- [ ] Windows `.bat` 使用专用参数约束 runner；中文、空格、特殊字符路径有失败/成功样例。
+- [ ] 产物按 metadata 精确匹配；单 APK、split APK、AAB 分开处理，不能取最新 APK。
+- [ ] Xcode project/workspace/scheme/configuration/destination；真机签名与 Simulator 产物区分。
+- [ ] 通过结果 bundle/build settings 等明确产物身份，再安装到指定会话。
+- [ ] 取消只终止自有进程树；不全局杀 Java/Gradle；日志流有上限和脱敏。
+- [ ] UI 展示任务阶段、失败出口和产物；构建成功但安装失败不能显示完整成功。
+
+**独立产物：** Windows/macOS Gradle 和 Mac Xcode 构建部署闭环。Flutter/RN 专属构建另立扩展计划。
+
+## 阶段 07：本地 MCP 与人工接管
+
+**文件：** `crates/mcp-bridge/`、命令服务策略模块、`apps/desktop/src/features/mcp/`、`tests/contract/mcp/`。
+
+- [ ] 先 stdio；以复核文档 §4.2 为代际边界，目标测试 2025-11-25 与 2026-07-28。记录 Codex/Claude Code 实际版本及兼容结果；先核验 SDK 的新旧生命周期、元数据、resultType 和取消实现，再锁定 SDK，不能假设候选 Rust 库已支持。
+- [ ] Windows named pipe ACL / macOS 当前用户 socket；防止任意本地用户连接设备服务。
+- [ ] tools/list、tools/call、取消和结果 schema；工具与 GUI 指向同一会话。现代代际提供 server/discover 和逐请求元数据；旧代际遵守 initialize，分别验证 stdout/EOF/错误/通知。
+- [ ] 按复核文档 8 类工具建立版本化 manifest，逐项定义输入/输出 Schema、权限、能力、取消与可重试条件；参考 59+1 逐项映射，不复制许可工具或重复计数 batch_commands。
+- [ ] 工具清单稳定排序、分页/缓存和代际通知准确；设备连接差异由能力查询与执行前检查处理，不用会话默认选中项改变全局工具列表。
+- [ ] MCP 开关与按设备授权；安装、构建等审批；凭据输入交人工。
+- [ ] 接管/断连/取消后无幽灵动作；审计不记录密码和完整敏感文本。
+- [ ] 当前用户 IPC + 可撤销 scope grant；不信任 clientInfo 认证。覆盖两 Host 竞争、错误目标、过期快照/lease、审批后改参、重复 operationId 和 unknown-result 不重放。
+- [ ] 构建/安装等耗时任务返回应用 taskId，用 get_task/cancel_task 管理并验证所有权；双方支持时才映射标准 Tasks 扩展。MCP 视频不逐帧传输，大产物走授权引用。
+- [ ] 批量逐步校验权限/lease，禁止嵌套，失败或人工步骤停止；RPC 取消不等于撤回已执行输入，也不等于关闭 GUI 镜像。
+- [ ] Codex、Claude Code 配置从真实安装路径生成，stdout 无诊断污染。
+- [ ] 在至少一个真实 Host 上核对各 OS/device capability 的 `tools/list`、完整输入/输出 Schema、授权拒绝与工具变化；schema/能力 manifest 自动生成覆盖报告，未实现能力不可发布空壳工具。
+- [ ] HTTP 只作为单独扩展计划，不默认开放 LAN。
+
+**独立产物：** 外部 Agent 可控制已授权设备，人工随时接管。
+
+## 阶段 08：发布可靠性
+
+**文件：** `docs/compatibility/`、安装/更新配置、`tests/hardware/`、SBOM/许可清单。
+
+- [ ] 最终宿主/OS/OEM/CPU/Agent 版本矩阵，有逐项结果。
+- [ ] Windows 安装后验证 WebView2、签名、标准用户、缺工具链、离线恢复。
+- [ ] Mac 打包/签名/公证路径实测，辅助程序可启动。
+- [ ] 两小时投屏、100 次连接循环、多屏 DPI、睡眠、网络变化、GPU 重建；时长是稳定性样本，不是固定 FPS 或时延合同。
+- [ ] 两小时运行保留开始/中间/结束场景、资源趋势和卡顿复现；帧率/帧时间/延迟只作诊断，按基线 §7.1 结合观感回归，不要求固定数值或只报告平均 FPS。
+- [ ] 录制中断/磁盘满、构建取消、日志洪峰、退出资源清理。
+- [ ] 更新验签、失败回滚、保留配置、活跃会话更新策略。
+- [ ] 自带二进制/模型/SDK 分发清单有版本、散列和许可依据。
+- [ ] 发布签名、SBOM/notices、隐私文档(Android/iOS)、可选脱敏诊断导出与遥测 opt-out 可核对。
+
+**独立产物：** 满足完整设备范围的发布候选。Windows 阶段版本不等于整个产品已完成。
+
+## 扩展能力的边界
+
+定位/传感器、广泛系统设置、完整崩溃符号化、第三方模拟器生命周期、音频、多设备高级批量、HTTP MCP、Flutter/RN 构建适配分别立扩展计划。设置页只显示 adapter 实际支持的操作。
+
+不加入内置 Chat/模型账户、云设备池、付费墙或 Windows iOS 桥接。
+
+## 需求覆盖自查
+
+| 规划基线 | 实施归属 |
+|---|---|
+| Windows 为主要平台 | 00、01W、03、04、06、08 |
+| Mac Android/iOS 真机与模拟器 | 01M、04、05、06、08 |
+| 参考样式、六页、原生窗口 | 03，Mac 适配在 04/05 |
+| 设备身份/能力/错误/恢复 | 02，全 adapter 契约 |
+| 镜像/输入/中文/DPI | 01W/01M、03/04/05、08 |
+| 无明显卡顿/流畅度诊断 | 01W/01M、03/04/05、08；FPS 仅为诊断数据，见专项复核 §2 |
+| 截图/视频/应用/感知/日志/崩溃 | 03–05、08 |
+| 模拟器生命周期 | 04、05 |
+| Build & Run 保留 | 06 |
+| MCP 8 类工具/两代 stdio/权限/取消/接管 | 02、07；参考功能映射及机制见专项复核 §3–5 |
+| 共存/清理/安装/升级 | 01W/01M、02、06、08 |
+
+阶段 02 的 Node 离线共享契约里程碑已封口；产品 Rust/IPC 阶段仍未完成。尚无原生媒体或 Mac/iOS 实测。Mac/iOS 按用户决定可盲开发，但任何离线契约都不替代硬件与发行验收。Windows 原生媒体 Gate 是扩大桌面产品实现的前置条件；Gate 顺序不要求每轮停下等待用户继续指令。当前 Windows Gate 因只读检查发现缺 SDK/build system 与可审查的 scrcpy 配对产物而标记 `BLOCKED`，不安装工具或操作设备。

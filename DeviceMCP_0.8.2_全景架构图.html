@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Device MCP 0.8.2 · 全景架构图</title>
+<style>
+:root{
+  --bg:#070b11; --bg2:#0c121b; --panel:#101823; --panel2:#131d2a;
+  --line:#1f2d40; --line2:#2b3d55; --txt:#dfe9f6; --txt2:#9fb2c9; --txt3:#6d8299;
+  --violet:#a78bfa; --blue:#5aa9ff; --green:#3ddc97; --cyan:#38d6d6; --amber:#ffc453; --red:#ff6b6b;
+  --mono:ui-monospace,"SFMono-Regular","JetBrains Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:
+  radial-gradient(1200px 600px at 85% -10%, rgba(90,169,255,.10), transparent 60%),
+  radial-gradient(900px 500px at 0% 0%, rgba(61,220,151,.08), transparent 55%),
+  var(--bg); color:var(--txt); font-family:var(--sans); font-size:14px; line-height:1.6;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1500px;margin:0 auto;padding:26px 26px 120px}
+header.top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between;
+  border-bottom:1px solid var(--line);padding-bottom:16px}
+h1{font-size:25px;margin:0;letter-spacing:-.01em}
+h1 .ver{color:var(--cyan);font-family:var(--mono);font-size:.62em;vertical-align:middle;margin-left:8px}
+.sub{color:var(--txt2);font-size:13.4px;margin-top:6px;max-width:900px}
+.target{color:var(--txt3);font-family:var(--mono);font-size:11.6px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line2);background:rgba(16,24,35,.8);color:var(--txt2);border-radius:10px;
+  padding:8px 12px;font-size:12.6px;cursor:pointer;font-family:var(--sans);transition:.15s}
+.btn:hover{color:var(--txt);border-color:var(--cyan)}
+.btn.on{color:#0a1017;background:var(--cyan);border-color:var(--cyan);font-weight:600}
+.legend{display:flex;gap:16px;flex-wrap:wrap;color:var(--txt3);font-size:12.2px;margin:14px 0 4px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.legend .star{color:var(--amber)}
+.hint{color:var(--txt3);font-size:12px;margin-left:auto}
+#board{position:relative;margin-top:18px;padding:2px 0}
+#edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.layer{position:relative;z-index:2;border:1px solid var(--line);border-radius:18px;padding:16px 18px 18px;margin-bottom:20px;
+  background:linear-gradient(180deg,rgba(16,24,35,.60),rgba(10,15,22,.60));box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.layer:before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--lc)}
+.layer-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.layer-tag{font-family:var(--mono);font-size:11px;color:#0a1017;background:var(--lc);padding:2px 8px;border-radius:6px;font-weight:700}
+.layer-head h2{font-size:17px;margin:0;letter-spacing:.01em}
+.layer-role{color:var(--txt3);font-size:12.4px}
+.layer-count{margin-left:auto;color:var(--txt3);font-size:11.8px;font-family:var(--mono)}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(266px,1fr));gap:12px}
+.group{border:1px solid var(--line);border-radius:12px;background:rgba(19,29,42,.42);padding:10px 10px 11px}
+.group h3{margin:0 0 2px;font-size:12.8px;color:var(--txt)}
+.group p{margin:0 0 8px;color:var(--txt3);font-size:11.4px;line-height:1.45}
+.nodes{display:flex;flex-direction:column;gap:7px}
+.node{position:relative;border:1px solid var(--line2);border-radius:10px;padding:8px 10px;cursor:pointer;
+  background:linear-gradient(180deg,rgba(24,35,50,.85),rgba(14,20,29,.85));transition:.15s;outline:none}
+.node:hover,.node:focus-visible{border-color:var(--lc);transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.35)}
+.node .nt{font-size:13.2px;font-weight:600;display:flex;align-items:center;gap:7px}
+.node .ns{color:var(--txt3);font-size:11.2px;margin-top:2px;line-height:1.4}
+.node .badges{position:absolute;right:8px;top:8px;display:flex;gap:4px}
+.bdg{font-size:10px;padding:0 5px;border-radius:5px;line-height:16px;border:1px solid transparent}
+.bdg.core{color:#0a1017;background:var(--amber);font-weight:700}
+.bdg.risk{color:var(--red);border-color:rgba(255,107,107,.45);background:rgba(255,107,107,.08)}
+.node.core{border-color:rgba(255,196,83,.35)}
+.node.active{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 8px 22px rgba(56,214,214,.12)}
+.node.dim{opacity:.16;pointer-events:none}
+.edge{stroke:rgba(140,170,205,.26);stroke-width:1.25;fill:none;transition:.15s}
+.edge.hot{stroke:rgba(56,214,214,.95);stroke-width:2}
+.edge.on{stroke:rgba(90,169,255,.55);stroke-width:1.4}
+.edge.hide{display:none}
+body.hovering .node:not(.rel):not(.active){opacity:.28}
+/* drawer */
+#backdrop{position:fixed;inset:0;background:rgba(3,6,10,.55);backdrop-filter:blur(2px);opacity:0;pointer-events:none;transition:.2s;z-index:40}
+#backdrop.open{opacity:1;pointer-events:auto}
+#drawer{position:fixed;top:0;right:0;height:100%;width:440px;max-width:92vw;z-index:50;
+  background:linear-gradient(180deg,#0f1823,#0a1119);border-left:1px solid var(--line2);
+  box-shadow:-20px 0 60px rgba(0,0,0,.5);transform:translateX(102%);transition:transform .22s ease;display:flex;flex-direction:column}
+#drawer.open{transform:translateX(0)}
+.dh{padding:16px 18px 12px;border-bottom:1px solid var(--line);position:relative}
+.dh .kicker{display:flex;gap:8px;align-items:center;color:var(--txt3);font-size:11.4px;font-family:var(--mono)}
+.kicker .lay{color:#0a1017;background:var(--lc);padding:1px 7px;border-radius:5px;font-weight:700}
+.dh h2{margin:8px 24px 3px 0;font-size:19px;line-height:1.3}
+.dh .dsub{color:var(--txt2);font-size:12.5px}
+#close{position:absolute;right:12px;top:12px;width:30px;height:30px;border-radius:8px;border:1px solid var(--line2);
+  background:rgba(19,29,42,.8);color:var(--txt2);cursor:pointer;font-size:16px;line-height:1}
+#close:hover{color:var(--txt);border-color:var(--cyan)}
+.db{overflow:auto;padding:14px 18px 40px;flex:1}
+.db .brief{color:var(--txt2);font-size:13px;margin:0 0 14px;padding:10px 12px;border-left:2px solid var(--lc);
+  background:rgba(19,29,42,.5);border-radius:0 8px 8px 0}
+.db h4{margin:16px 0 7px;font-size:12.4px;letter-spacing:.08em;color:var(--txt3);text-transform:uppercase}
+.db ul{margin:0;padding-left:18px}
+.db li{font-size:12.7px;color:var(--txt2);margin:3px 0;line-height:1.62}
+.db ul.tech li{color:var(--txt);border-left:0}
+.db ul.tech li:before{content:"";}
+.db li .hl{color:var(--amber)}
+.riskbox{border:1px solid rgba(255,107,107,.4);background:rgba(255,107,107,.07);color:#ffb3b3;
+  border-radius:8px;padding:9px 11px;font-size:12.2px;margin:0 0 14px;line-height:1.55}
+.riskbox b{color:#ff8f8f}
+.ev{background:#08101a;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-family:var(--mono);
+  font-size:11.2px;color:#a9c3e2;white-space:pre-wrap;word-break:break-word;line-height:1.65}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line2);border-radius:999px;padding:3px 9px;font-size:11.4px;color:var(--txt2);cursor:pointer;background:rgba(19,29,42,.6)}
+.chip:hover{border-color:var(--cyan);color:var(--txt)}
+.reportlink{display:inline-block;margin-top:12px;color:var(--cyan);font-size:12.6px;text-decoration:none;border-bottom:1px dashed rgba(56,214,214,.5)}
+.reportlink:hover{border-bottom-style:solid}
+@media(max-width:760px){
+  .wrap{padding:18px 12px 90px}
+  .layer-count{display:none}
+  #edges{display:none}
+  #drawer{width:100%}
+  h1{font-size:21px}
+}
+@media print{
+  #drawer,#backdrop,.toolbar{display:none!important}
+  body{background:#fff;color:#111}
+  .layer,.group,.node{box-shadow:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div>
+    <h1>Device MCP 0.8.2 · 全景架构图<span class="ver">0.8.2 (82)</span></h1>
+    <div class="sub">底层能力 → 中间桥接 → 上层应用：点击任一卡片展开关键实现；悬停高亮关联链路</div>
+    <div class="target">DeviceMCP 0.8.2 (82) · DMG sha256 fa4e471d… · 分析日期 2026-11-09</div>
+  </div>
+  <div class="toolbar">
+    <button class="btn" id="focus">聚焦核心技术点</button>
+    <button class="btn" id="reset">重置视图</button>
+    <button class="btn" id="expandAll" title="逐个打开核心技术点（循环）">核心点速览 ↓</button>
+  </div>
+</header>
+<div class="legend" id="legend"></div>
+<div style="color:var(--txt3);font-size:12px;margin-top:6px">
+  说明：箭头表示“能力被桥接层实现、再供上层消费”；<span style="color:var(--amber)">★</span> 标记核心技术点；点击卡片展开实现明细，悬停高亮关联节点与链路，Esc 关闭。
+  <span class="hint" id="metrics"></span>
+</div>
+<div id="board"><svg id="edges"></svg></div>
+</div>
+
+<div id="backdrop"></div>
+<aside id="drawer" aria-hidden="true">
+  <div class="dh"><div class="kicker" id="dkicker"></div><h2 id="dtitle"></h2><div class="dsub" id="dsub"></div>
+    <button id="close" title="关闭 (Esc)">×</button></div>
+  <div class="db" id="dbody"></div>
+</aside>
+
+<script>
+const DATA = {"layers":[{"id":"app","tag":"L3","title":"上层 · 应用面","role":"谁在使用这些能力：Agent 工具面 / GUI / CLI / 自动化与产物","color":"#a78bfa","groups":[{"title":"Agent 工具面（MCP）","desc":"外部 AI Agent 通过 MCP 协议驱动的 59 个设备工具","nodes":["A1"]},{"title":"GUI 应用面","desc":"Device MCP 主程序：镜像窗口、Inspector、设备菜单、设置","nodes":["A2"]},{"title":"CLI / 传输面","desc":"device-mcp stdio 桥 + 端点/token 发现 + 自动拉起 App","nodes":["A3"]},{"title":"自动化与交付面","desc":"构建、录制、截图落盘、诊断/报告、许可管理","nodes":["A4"]},{"title":"外部集成 / 生态","desc":"MCP Host 接入方式、协议版本、配置分发","nodes":["A5"]}]},{"id":"bridge","tag":"L2","title":"中间 · 桥接层","role":"把底层能力接到平台协议与产品语义上：服务桥 / 引擎桥 / 平台桥 / 进程桥 / 数据桥 / 供给桥","color":"#5aa9ff","groups":[{"title":"服务桥","desc":"MCP Server、工具注册、审批、会话与 tool list 缓存","nodes":["B1"]},{"title":"引擎抽象桥","desc":"平台无关的设备引擎模型与状态机（iOS / Android 双引擎）","nodes":["B2"]},{"title":"Android 平台桥","desc":"IOKit + adb + mDNS + scrcpy + UIAutomator + emulator gRPC","nodes":["B3"]},{"title":"iOS 平台桥","desc":"Rust CoreDevice 协议栈 + 媒体流 + Indigo HID + 远程 AX","nodes":["B4"]},{"title":"进程与生命周期桥","desc":"adb server、scrcpy server、emulator、OCR helper、CLI 拉起","nodes":["B5"]},{"title":"协议与数据桥","desc":"解码、树/截图/剪贴板归一、坐标与像素映射","nodes":["B6"]},{"title":"供给与治理桥","desc":"SDK/镜像/AVD 自举安装、许可、遥测、Bug 报告","nodes":["B7"]}]},{"id":"cap","tag":"L1","title":"底层 · 能力层","role":"产品对设备提供的原子能力：发现、画面、输入、感知、应用、系统、诊断、供给、治理","color":"#3ddc97","groups":[{"title":"接入与识别","desc":"USB / 无线 / 模拟器发现、授权状态与阻塞原因","nodes":["C1"]},{"title":"画面与媒体","desc":"实况镜像、截图、录屏、画面健康","nodes":["C2"]},{"title":"输入注入","desc":"触摸/手势/键盘/按键/滚轮/剪贴板","nodes":["C3"]},{"title":"语义与感知","desc":"元素树、OCR、前台应用、锁屏/键盘/旋转状态","nodes":["C4"]},{"title":"应用与系统","desc":"安装启动卸载、URL/设置页、系统设置/定位/旋转","nodes":["C5","C6"]},{"title":"文件与诊断","desc":"容器/文件、崩溃日志、诊断与 Bug 报告","nodes":["C7","C8"]},{"title":"工具链与治理","desc":"adb/SDK/系统镜像/AVD 自供给、审批/许可/遥测","nodes":["C9","C10"]}]}],"nodes":{"A1":{"layer":"app","title":"Agent 工具面","sub":"59 个设备工具 + batch_commands","core":true,"brief":"外部 Agent（Claude Code / Codex / 任意 MCP Host）通过 MCP 工具驱动 iOS/Android 设备；工具是同一套 API 的两个引擎实现。","details":[{"h":"工具注册与暴露","items":["DeviceMCPKit.DeviceMCPTools.register(on:host:) 内 59 次 MCPServer.register(MCPTool)（arm64 0x143f20–0x1504f8，bl 0x212abc）","工具名被 Swift 6.2 内联为立即数，需反汇编常量恢复（strings 抓不到）","工具按 host 能力动态暴露：Android emulators / Licenses / Reconnecting 等 unavailable 文案"]},{"h":"Agent 使用范式","items":["list_devices → list_elements/take_screenshot → act（tap ref=e12 / tap_text / swipe / type_text）→ 验证","batch_commands 合并多步；危险工具仍逐个审批","敏感提示（Face ID/密码/PIN/Allow VPN）走 request_human_action，Agent 不得代输"]}],"tech":["★ 59 工具 = 静态注册调用点 + 描述字符串 + Android 语义表","★ batch_commands 批处理与逐步审批的边界","★ instructions 把 Android 差异写进服务端提示（dp/包名/Back/Recents）"],"evidence":["kit register 函数：0x143f20（REA inspect-macho + otool）","工具目录：analysis-0.8.2/macho/app-kit-mcp-catalog.txt","协议版本：2025-11-25 / 2025-06-18 / 2025-03-26 / 2024-11-05"],"related":["B1","A5","B3","B4"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告第 8 章 · MCP 工具面"],"group":"Agent 工具面（MCP）"},"A2":{"layer":"app","title":"GUI 应用面","sub":"镜像窗口 / Inspector / 设备菜单 / Settings","core":false,"brief":"SwiftUI/AppKit 主程序：把引擎、进程、许可、审批串成用户可见的界面；Android 支持新增了安装/连接/建模拟器三组 UI。","details":[{"h":"界面构成","items":["镜像窗口：MirrorSurface/Metal 渲染 + 输入捕获（滚动/缩放）","Inspector：设备详情、Apps、Reports、Build、Agent；Android 的 Build 页给 Gradle 替代说明","设备菜单：start/stop_mirroring、reconnect、remove、unpair；Settings：MCP Server 开关/Token/许可/隐私","DeviceIssueView：Needs Android Tools / USB Debugging Off / USB 数据关闭 / 等待授权"]},{"h":"Android 专属 UI","items":["AndroidToolsInstall：一键下载 Platform-Tools + 同意 SDK License","AndroidWiFiButton：USB→Wi-Fi 迁移（mDNS 发现 + adb connect）","NewEmulatorSheet：fetchAndroidRepository → 选机型/镜像 → 后台下载并建 AVD","AndroidPhoneDetails：品牌/机型/Android 版本/API/USB-WiFi 链路状态"]}],"tech":["★ 镜像窗口直接消费 MirrorFrame（iOS HEVC / Android H.264 / emulator RGB 三条来源）","★ 审批 UI：2 分钟超时、always-allowed、敏感动作人工接管","★ DeviceIssueView 与 MCP 错误共用同一套文案与错误码"],"evidence":["主程序 strings：AndroidToolsInstall / androidRepository / showsNewEmulator","App 日志：~/Library/Logs/DeviceMCP/DeviceMCP.log","运行时：PID 4688（REA runtime 取证）"],"related":["B2","B3","B4","B7","C1","C2"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告 8.4 · Android UI 触发链"],"group":"GUI 应用面"},"A3":{"layer":"app","title":"CLI / 传输面","sub":"device-mcp: stdio ↔ HTTP 桥","core":false,"brief":"让不支持 HTTP MCP 的客户端通过 stdio 使用 App 的本地 MCP 服务；自身还能在 App 未启动时列出缓存工具并自动拉起。","details":[{"h":"桥职责","items":["读 mcp.json（url/port/token/pid/enabled）或 DEVICEMCP_MCP_ENDPOINT_FILE","stdio ↔ HTTP(SSE/streaming) 双向转发，重连 401/403/503","device_mcp_status 假工具：App 未启动时列出上次保存的 MCPToolList，调用时 NSWorkspace 拉起 App"]},{"h":"关键边界","items":["CLI 不 link DeviceMCPKit（平台无关）","App 内部直接 link MCP framework 并由 Kit 起 MCPServer","enabled=false 时 App 不监听 47823（实测）"]}],"tech":["★ 端点文件是 App/CLI/其它客户端的唯一契约（url/port/token/pid/enabled）","★ 冷启动自动拉起 + tool list 缓存"],"evidence":["mcp.json 实测字段与 enabled=false 不监听","CLI 字符串：device_mcp_status / a tool was called: starting Device MCP","MCPToolList.write/read/url（Kit 符号）"],"related":["B1","B5","A5","A1"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告 8.2 · 传输/缓存"],"group":"CLI / 传输面"},"A4":{"layer":"app","title":"自动化与交付面","sub":"构建 / 录制 / 截图 / 诊断 / 许可","core":false,"brief":"面向开发闭环的产物式输出：build_and_run、录制/截图落盘、诊断导出、bug report、许可管理。","details":[{"h":"产物","items":["build_and_run：xcodebuild 构建/安装/启动（Pro；Android 不可用，Gradle 替代）","save_screenshot：PNG/JPEG 全分辨率，默认 ~/Pictures/Device MCP","start/stop_recording：H.264 .mov 到 ~/Movies/Device MCP（ScreenRecorder + AVAssetWriter）","report_bug：GitHub New Issue 预填 + 环境信息脱敏；诊断导出"]},{"h":"许可/治理","items":["Free vs Pro：build_and_run/install_app/多设备镜像门控","get/activate/remove_license；Keychain 存储；收据验签；服务器时钟偏移校验","Sentry 崩溃上报（9.32，自建 DSN，可关）"]}],"tech":["★ 录制复用解码帧（Android H.264 / iOS HEVC 同一套 MirrorFrame→AVAssetWriter）","★ Free/Pro 能力门控 + 2 分钟审批超时","★ Bug 报告脱敏（设备名/UDID/路径/许可 key）"],"evidence":["ScreenRecorder 符号与 reflstr 字段（writer/adaptor/pixelBuffer/ciContext）","Kit 字符串：The movie couldn't be written / No picture came from the device while recording","许可 API：/api/devices/register|verify|revoke"],"related":["B2","B3","B4","B7","C2","C8"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s9","报告第 9 章 · OCR/许可/遥测"],"group":"自动化与交付面"},"A5":{"layer":"app","title":"外部集成 / 生态","sub":"MCP Host 接入与协议版本","core":false,"brief":"对外的接入协议与配置分发：HTTP/stdio 两种传输、MCP 协议版本、客户端配置文件生成。","details":[{"h":"接入形态","items":["HTTP：127.0.0.1 + Bearer + MCP-Protocol-Version/X-DeviceMCP-Client/X-DeviceMCP-Agent/Mcp-Session-Id","stdio：device-mcp CLI 转发；GUI 一键复制 Claude Code / Codex / JSON 配置","MCP 协议版本：2025-11-25（新增）、2025-06-18、2025-03-26、2024-11-05"]},{"h":"配置与缓存","items":["mcp.json 端点文件 + MCPToolList 缓存","Settings › MCP Server 开关/端口/Token 重生成","多客户端并存：连接数/活动流/会话存储"]}],"tech":["★ 本机回环 + Bearer 的信任边界（同用户进程可读 token）","★ 协议版本协商与 tool list 兼容缓存"],"evidence":["MCP SDK 0.12.1（swift-sdk.MCP framework）","mcp-framework strings 协议版本集合","Headers 字符串 X-DeviceMCP-*"],"related":["B1","A1","C10"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告 8.2 · MCP 协议/服务"],"group":"外部集成 / 生态"},"B1":{"layer":"bridge","title":"MCP 服务桥","sub":"MCPServer / AgentHost / 审批 / Session","core":true,"brief":"把 59 个工具注册为 MCP tools，并负责审批、会话、活动流、工具列表缓存与 host 能力裁剪。","details":[{"h":"服务对象","items":["MCPServer［tools: [String: MCPTool]］、MCPTool(name/description/inputSchema/secretArguments/handler)","AgentHost：审批、Pro 门控、UI 活动流、危险动作确认","SessionStore/HTTPConnection：SSE/streaming + 会话"]},{"h":"安全与策略","items":["危险动作审批：ask(tool:summary:timeout:) 默认 2 分钟；超时=不执行","alwaysAllowedTools 白名单；askBeforeRiskyActions","secretArguments 隐藏敏感参数；敏感提示转 request_human_action"]},{"h":"能力裁剪","items":["按 host 能力返回 unavailable 错误（Simulators/Android emulators/Licenses…）","MCPToolList 缓存：App 未启动时 CLI 仍可列工具"]}],"tech":["★ 59 工具注册点 + 工具名内联常量恢复（Swift 6.2）","★ 审批/白名单/敏感接管三层安全模型","★ tool list 缓存 + host 能力动态暴露"],"evidence":["DeviceMCPTools.register(on:host:) @ 0x143f20","MCPServer.register @ 0x212abc；MCPTool 符号","Kit 字符串：Nobody answered … within 2 minutes / The user declined"],"related":["A1","A3","A5","B2","B3","B4","C10"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告第 8 章 · MCP 工具面"],"group":"服务桥"},"B2":{"layer":"bridge","title":"引擎抽象桥","sub":"DeviceEngine / AndroidEngine / 状态机","core":true,"brief":"平台无关的设备引擎接口：把“设备动作”统一成输入/感知/应用/状态四组 API，iOS 与 Android 各实现一套。","details":[{"h":"模型与注册","items":["DeviceRecord(simulator/emulator/androidPhone/coreDevice) + DeviceRegistry（发现源汇聚）","EngineKind / EngineStatus / DeviceEngine 协议抽象","AndroidEngine 49 个方法；iOS 侧 CoreDevice engine 对应实现"]},{"h":"AndroidEngine 能力面","items":["输入：touch(phase:at:time:)/tap/swipe/drag/pinch/magnify/scroll/key(KeyInput)/type/press/perform(gesture)/goBack","感知：elements()/accessibilityTree/screenshotPNG/refreshPicture/screenSize/isLocked/isKeyboardShown","应用：launch/terminate/list/uninstall/openURL/openSystemSettings/processID","状态：settings/apply/rotate/setLocation/clearLocation/pasteboard/settle/released"]},{"h":"状态与接管","items":["镜像状态机：idle → preparing → connecting → streaming → needsAttention/failed/stopped","handOver()：用户在 GUI 接管镜像时移交会话","画面健康：lastFrame/refreshPicture/pictureCheckRunning/displayStale/lastVideoReset"]}],"tech":["★ AndroidEngine 49 方法统一 API（iOS 同构，差异在平台桥）","★ 状态机 + 失败重连 + 用户接管语义","★ 输入/感知/应用/状态四组职责切分"],"evidence":["REA demangle：AndroidEngine 49 方法符号","reflstr 字段：_status/backend/commands/screen/decoder/inputBlocked/heldMeta…","App 日志状态迁移 streaming → failed: The mirror's control channel closed"],"related":["B1","B3","B4","A2","A4","C1","C3","C5"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.9 · 引擎状态机"],"group":"引擎抽象桥"},"B3":{"layer":"bridge","title":"Android 平台桥","sub":"IOKit / adb / scrcpy / UIAutomator / emulator gRPC","core":true,"brief":"0.8.2 的最大新增桥：以 adb 为控制面、scrcpy 为媒体/输入面、UIAutomator 为树、自研 gRPC 为模拟器画面，拼出完整 Android 栈。","details":[{"h":"发现源","items":["IOKitAndroidUSBSource：IOUSBHostDevice/Interface + USB Product Name/Serial，ADB 接口 0xFF/0x42/0x01，产出 hasADB/dataOff","ADBAndroidSource：timer 轮询 + adb start-server + 重连状态；ADB.listDevices 直接对 5037 说 host:devices-l","AndroidWiFi：mDNS _adb-tls-connect._tcp + adb tcpip/connect + ip -4 addr show wlan0","AVD/模拟器扫描 + repository/系统镜像"]},{"h":"媒体与输入","items":["scrcpy-server 5.0.1 内嵌 jar（733,930 B，sha256 764eb6f7…）push 到 /data/local/tmp/devicemcp-<scid>.jar","app_process … Server 5.0.1 tunnel_forward=true audio=false control=true video_codec=h264 max_fps=60 video_bit_rate=16000000 clipboard_autosync=false keep_active=true","adb forward tcp:<port> localabstract:scrcpy_<scid> → video/control 双 socket；H.264 → VideoToolbox","输入走控制消息（无 adb shell input）；INJECT_EVENTS 被拒时报 android_input_blocked"]},{"h":"命令行与模拟器","items":["ADB.run/shell（NSTask）：am/pm/settings/cmd uimode/cmd locale/dumpsys/df","uiautomator dump /dev/tty → UIAutomatorTree(NSXMLParser)；exec-out screencap -p 截图","模拟器：自研 HTTP/2+gRPC+protobuf 调 streamScreenshot；JWT ES256（grpc.jwk/grpc.token）；RGBFrameConverter；失败回退 scrcpy"]}],"tech":["★ scrcpy 5.0.1 全链路（jar push → app_process → forward → 双 socket → H.264/控制）","★ IOKit 直读 + adb 线协议（不 spawn adb 列设备）","★ 模拟器 gRPC 手写 HTTP/2 + protobuf + JWT"],"evidence":["运行期实测 adb argv/forward/socket（runtime/adb-argv-timeline.txt）","scrcpy-server.jar sha256 与 version-control-info（scrcpy 5.0.1）","Kit 符号：ScrcpyBackend/ScrcpyConnection/ScrcpyProtocol/EmulatorJWT/GRPCMessages","运行期 ioreg ADB 接口 255/66/1"],"related":["C1","C2","C3","C4","C5","C6","C8","C9","B2","B5","B6","B7","A2","A4","A1"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s6","报告第 6 章 · 发现 Android"],"group":"Android 平台桥"},"B4":{"layer":"bridge","title":"iOS 平台桥","sub":"CoreDevice / 媒体流 / Indigo HID / 远程 AX","core":true,"brief":"0.4.1 已还原、0.8.2 继续沿用的 Apple 私有栈：Rust Bridge 直连 CoreDevice/RSD/RemoteXPC，HID 到字节级，媒体流到 RTP/RTCP。","details":[{"h":"协议栈","items":["Rust Bridge（98 crates，idevice 0.1.68）：usbmuxd → lockdown → CoreDeviceProxy/CDTunnel → RSD → RemoteXPC(HTTP/2)","tb_* C ABI：19 个函数（新增 tb_enable_wifi_connections）","服务：screencaptureservice / hid.indigo / hid.universal / appservice / configuration / diagnostics / DVT / AFC"]},{"h":"输入与媒体","items":["Indigo HID：touchscreen/multitouch 58 B、digitizer 19 B、MainKeyboard 39 B；触点 6 B、count 1..5","MainKeyboard 虚拟服务（ReportDescriptor/UsagePage/Manufacturer/ProductID…）","媒体流：getdisplayinfo → startmediastream → AVC 协商 → 自定义 protobuf/FLS → RTP/RTCP → HEVC → VideoToolbox","RTCP PLI 12 B / FIR 20 B 精确字节"]},{"h":"感知与模拟器","items":["远程 AX（axAuditDaemon.remoteAXService）+ Vision OCR fallback","私有 CoreSimulator：framebuffer/SimulatorHIDConnection/折叠工具 + 运行时 Metal shader","0.8.2 新增：Wi-Fi 连接、CoreDevice 设置 action（colorfilter/textsize/reducemotion…）"]}],"tech":["★ 私有 CoreDevice/RSD/RemoteXPC 全栈客户端（Rust，静态链接）","★ HID 报文 + 虚拟键盘服务字节级还原","★ AVC/FLS/RTCP 自定义媒体协商"],"evidence":["Kit Rust 符号 devicemcp_bridge::*（8,825 个）","旧报告 0.4.1 已还原 + 0.8.2 符号复核","REA inspect-macho：IOKit 之外新增依赖、tb_* 数量 19"],"related":["C1","C2","C3","C4","C5","C6","C7","C8","B2","B5","B6","A2","A4"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s10","报告第 10 章 · 旧基线继承"],"group":"iOS 平台桥"},"B5":{"layer":"bridge","title":"进程与生命周期桥","sub":"adb server / scrcpy server / emulator / OCR helper","core":true,"risk":"本机实测风险：adb 37.0.1 在 macOS 27.0.1 反复崩溃（26 份 .ips，24 份 mDNS panic）→ App 日志 36+ 次镜像控制通道中断","brief":"0.8.2 把设备控制拆成一串外部进程：adb server（共享 5037）、设备端 scrcpy server、emulator qemu、本地 OCR helper，并管理它们的启动/自愈/清理。","details":[{"h":"进程清单","items":["adb server：127.0.0.1:5037 单例；App kill-server 后 ~58.8 s 重建；流活跃崩溃时 <40 ms 立即重建","设备端：app_process com.genymobile.scrcpy.Server + CleanUp 子进程；结束时 adb forward --remove","模拟器：emulator/qemu 进程 + gRPC 端口 + grpc.token/grpc.jwk","devicemcp-ocr：stdin/stdout JSON 独立子进程；失败回退进程内 Vision"]},{"h":"调度/队列","items":["queue labels：devicemcp.android.usb / devicemcp.android.control / devicemcp.native.decode / devicemcp.recorder / devicemcp.mcp.http / devicemcp.readiness","进程归属校验：REA/native-macos 的 ownership helper（分析环境适配点）","会话结束清理：forward 删除 + CleanUp + socket close"]},{"h":"实测缺陷","items":["adb 37.0.1 在 macOS 27.0.1 崩溃：24/26 .ips 为 Rust mDNS panic，2 份 smartsocket 竞态","后果：日志 36+ 次 The mirror's control channel closed；App 靠重试自愈"]}],"tech":["★ adb server 共享单例 + 自愈策略（58.8 s / <40 ms）","★ scrcpy server 生命周期（push→app_process→forward→CleanUp→forward --remove）","★ 进程隔离 OCR / 设备端 jar 无安装"],"evidence":["runtime/adb-argv-timeline.txt、kill-server-experiment.txt、crash-reports-adb/","App 日志 23 次 starting the adb server、36 次 control channel closed","设备侧 ps -A /data/local/tmp/devicemcp-* 取证"],"related":["B3","B4","A3","A2","C1","C2"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s4","报告第 4 章 · 运行环境"],"group":"进程与生命周期桥"},"B6":{"layer":"bridge","title":"协议与数据桥","sub":"解码 / 树归一 / 截图 / 坐标映射","core":true,"brief":"把三平台不同的原始数据统一成 MirrorFrame / AccessibilityTree / JPEG / Data，让上层 API 与 UI 无平台感知。","details":[{"h":"画面归一","items":["iOS：HEVC + 参数集缓存 → VideoToolbox","Android：H.264 Annex-B → VideoDecoder（parameterSets/sessionBroken/rebuildFailedAt）","模拟器：gRPC RGB 帧 → RGBFrameConverter(pool) → EmulatorFrame","统一 MirrorFrame → MirrorSurface（Metal/CI）与 ScreenRecorder"]},{"h":"语义归一","items":["iOS：远程 AX 树 → AccessibilityTree（generation/asOf/truncated/interfaceOrientation）","Android：uiautomator dump XML → UIAutomatorTree → AccessibilityTree","兜底：截图 → devicemcp-ocr（Vision）→ 文本；take_screenshot JPEG、save_screenshot 全分辨率"]},{"h":"坐标/状态","items":["iOS 点坐标 vs Android dp vs 图像像素（@3x）；接口旋转（interfaceTurns/rotation）","键盘/锁屏/前台 App/设置项跨平台映射（DeviceSettings）","剪贴板：iOS pasteboard / Android scrcpy clipboard（autosync=false）"]}],"tech":["★ 同一 MirrorFrame 抽象承接 HEVC/H.264/RGB 三源","★ AX 树与 UIAutomator 树归一为 AccessibilityTree","★ 像素/点/dp 比例与旋转归一"],"evidence":["VideoDecoder/MirrorFrame/RGBFrameConverter 符号与 reflstr 字段","UIAutomatorTree.Reader:NSXMLParser（ObjC 方法 nm 可见）","工具描述：1 图像像素 = 1 屏幕点"],"related":["C2","C3","C4","B3","B4","A2","A1"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.3/7.6 · 视频与感知"],"group":"协议与数据桥"},"B7":{"layer":"bridge","title":"供给与治理桥","sub":"SDK 自举 / AVD / 许可 / 遥测 / Bug 报告","core":true,"brief":"让产品在没有 Android 工具链的 Mac 上自举可用，并把许可、遥测、Bug 报告、更新串成运营闭环。","details":[{"h":"SDK/模拟器自举","items":["AndroidRepository.fetch：repository2-3.xml + sys-img 清单（2 个）→ Package/Archive/licenseHash","RangeDownload：Range 断点续传 + sha1 校验 + 解压 + devicemcp-previous-* 回滚","AndroidSDKInstaller.install：Platform-Tools 37.0.1（实测）/ emulator / system images","AndroidLicenses：自动接受 SDK License；AVD：AndroidEmulatorSpec.write + AndroidHardware.recommended + Creator 任务化"]},{"h":"许可","items":["/api/devices/register|verify|revoke + X-License-Signature；Keychain 存储；收据字段 activationId/licenseType/seats/expiry…","Free vs Pro 门控；防时钟回拨（serverClockOffset）","Sparkle 2.10 更新（appcast/EdDSA/6h 检查）"]},{"h":"遥测/反馈","items":["Sentry 9.32 自建 sentry.proxyman.com/7；Analytics 匿名安装 ID；均可关","report_bug：GitHub issue 预填 + challenge API（api/bug-reports/challenge）+ 脱敏","隐私文档未同步 Android（0.8.2 已知不一致）"]}],"tech":["★ SDK 无感自举（仓库解析+Range+sha1+许可）","★ AVD 自动创建（机型表 defaultID=pixel_10_pro）","★ 许可 Keychain + 收据验签 + Free/Pro 门控"],"evidence":["Cache.db/fsCachedData 实测 3 个 repository XML（15:34:48）","~/Library/Android/sdk/platform-tools 37.0.1（App 15:35:46 安装）","许可/遥测端点与字段（旧报告 + 0.8.2 字符串）"],"related":["C9","C10","A4","A2","A3"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s6","报告 6.2 · SDK 自举"],"group":"供给与治理桥"},"C1":{"layer":"cap","title":"设备发现与接入","sub":"USB / Wi-Fi / 模拟器 · 授权与阻塞原因","core":true,"brief":"回答“现在有哪些设备可用、为什么某台设备不可用（锁定/未信任/未授权/仅充电/工具缺失）”。","details":[{"h":"接入方式","items":["iOS：USB（usbmuxd）、Wi-Fi（lockdown EnableWifiConnections）","Android：USB（IOKit + adb）、Wi-Fi（mDNS + adb connect）","模拟器：iOS Simulator、Android AVD"]},{"h":"状态与修复","items":["DeviceIssue：osTooOld/notTrusted/locked/developerModeOff/usbDebuggingOff/androidUSBDataOff/usbDebuggingNotAllowed/androidToolsMissing/androidOffline/androidInputBlocked…","每类阻塞带修复引导（7 套厂商 USB 调试路径、USB tethering、Install via USB 等）"]}],"tech":["★ 物理层（IOKit）与协议层（adb）解耦，才能精确报阻塞原因","★ 四路来源 + 统一 AndroidList/DeviceRecord","★ 授权状态机与厂商差异文案"],"evidence":["AndroidUSB.classify / IOKit 属性键","运行期 ioreg 255/66/1、needsADB→unauthorized→online","DeviceIssue 枚举 reflstr"],"related":["B3","B4","B2","B5"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s6","报告第 6 章 · 发现"],"group":"接入与识别"},"C2":{"layer":"cap","title":"画面与媒体","sub":"实况镜像 / 截图 / 录制 / 画面健康","core":true,"brief":"把设备屏幕实时呈现、单帧截取、录制为文件，并对慢/坏画面做健康检查与降级。","details":[{"h":"来源","items":["iOS：CoreDevice 媒体流（HEVC）","Android：scrcpy H.264","Android 模拟器：gRPC streamScreenshot RGB","截图：Android exec-out screencap -p / iOS capturescreenshot / gRPC frame"]},{"h":"处理","items":["解码 → MirrorFrame → MirrorSurface（Metal/CI）","录像：ScreenRecorder + AVAssetWriter（H.264 .mov）","健康：fps/码率统计、displayStale、refreshPicture、慢镜像降级（slowMirror/slowWiFi）"]}],"tech":["★ 三源画面统一到 MirrorFrame","★ H.264/HEVC 硬件解码与参数集重建","★ 截图像素/点比例（1 px = 1 pt，@3x）"],"evidence":["App 日志 quality H.264 · 1080×2376 / picture @3x / fps kbps 统计","MirrorFrame/MirrorSurface/ScreenRecorder/VideoDecoder 符号","scrcpy 视频头/错误字符串"],"related":["B3","B4","B6","B5","A4"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.3 · 视频通道"],"group":"画面与媒体"},"C3":{"layer":"cap","title":"输入注入","sub":"触摸 / 手势 / 键盘 / 按键 / 剪贴板","core":true,"brief":"跨平台的输入抽象：点击、双击、长按、滑动、拖拽、缩放、滚动、文本、按键、硬件按钮、系统手势与剪贴板。","details":[{"h":"Android","items":["scrcpy 控制通道（inject touch/key/text/scroll）——无 adb shell input","坐标 dp；手势=触点序列+时序；UHID 硬件键盘路径（uhidOutput）"]},{"h":"iOS","items":["Indigo HID 58 B 报文（多点 ≤5、触点 6 B）+ MainKeyboard 虚拟服务","HIDKeyMap/KeyInput；硬件按钮（home/lock/volume/mute/siri）"]},{"h":"公共","items":["type_text/fill（禁密码）、press_key+修饰键、hide_keyboard","剪贴板：iOS pasteboard / Android scrcpy get/set clipboard（autosync=false）","输入就绪：inputReady/inputBlocked/released(within:)/settle()"]}],"tech":["★ Android 弃用 adb input，改用 scrcpy 控制消息（含多指/时序）","★ iOS HID 字节级报文与虚拟键盘服务","★ 输入就绪/拦截状态机（INJECT_EVENTS 厂商限制）"],"evidence":["AndroidEngine touch/key/type/perform 方法符号","Indigo HID 报文布局（旧报告 + 0.8.2 符号）","Kit 字符串：INJECT_EVENTS / input dropped / Android shows its keyboard only for a text field"],"related":["B3","B4","B2","B6"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.4 · 控制通道"],"group":"输入注入"},"C4":{"layer":"cap","title":"语义与感知","sub":"元素树 / OCR / 前台应用 / 状态","core":true,"brief":"让 Agent“看懂”屏幕：无障碍树/ UIAutomator 树、OCR 兜底、前台应用、锁屏/键盘/旋转/设置状态。","details":[{"h":"树","items":["iOS 远程 AX（axAuditDaemon.remoteAXService），节点字段 type/label/value/identifier/traits/frame/ref…","Android uiautomator dump XML → UIAutomatorTree（NSXMLParser delegate）","统一 AccessibilityTree：generation/asOf/isFull/truncated/interfaceOrientation"]},{"h":"兜底与状态","items":["OCR：devicemcp-ocr helper（Vision；失败回退进程内）","前台应用：bundle id / 包名 + pid；无 App 时 “app: none”/SpringBoard 说明","状态：isLocked/isKeyboardShown/rotate/settings/appearance/accessibility"]}],"tech":["★ AX 与 UIAutomator 两套树归一化","★ OCR 进程外 helper 与 Vision 双路","★ 树预算/截断/新鲜度（generation/asOf）语义"],"evidence":["UIAutomatorTree.Reader ObjC 方法（nm）","AX 节点/Tree 字段（旧报告 spec + 0.8.2 reflstr）","OCR 协议字符串：OCRLine/OCRReply/devicemcp-ocr"],"related":["B3","B4","B6","C2"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.6 · 感知"],"group":"语义与感知"},"C5":{"layer":"cap","title":"应用管理","sub":"安装 / 启动 / 终止 / 列表 / URL / 设置页","core":false,"brief":"面向 App 生命周期的操作面：列表、启动（可带语言/locale）、终止、安装/卸载、URL/系统设置页。","details":[{"h":"Android","items":["pm list packages（仅 launcher icon）","resolve-activity → am start -f 0x10200000 -n <component>","adb install（流式）+ INSTALL_FAILED_* 映射；pm uninstall","openURL：am start -a android.intent.action.VIEW -d；open_settings：am start -f 0x10008000 -a <action>","launch 仅 language/locale 生效（无 arguments/env）"]},{"h":"iOS","items":["devicectl/DVT/AFC：安装/启动/终止/列表/URL","build_and_run（xcodebuild）与 app 容器导出"]}],"tech":["★ am start 组件解析 + 多用户/语言语义","★ install 流式与错误码→厂商引导映射","★ Android 无容器 → 引导 Android Studio"],"evidence":["Kit 字符串：am start 模板 / pm list packages / INSTALL_FAILED_*","工具描述：Android apps take no launch arguments；container 仅 iOS"],"related":["B3","B4","B2"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.7 · 应用/设置"],"group":"应用与系统"},"C6":{"layer":"cap","title":"系统与设置控制","sub":"旋转 / 明暗 / 无障碍 / 定位 / 键盘 / 音量","core":false,"brief":"设备级设置与硬件控制：旋转、深浅色、字体/动效/对比度、模拟定位、屏幕键盘、音量/静音、锁屏。","details":[{"h":"Android","items":["旋转：settings put system user_rotation + accelerometer_rotation + dumpsys window displays 校验","深色：cmd uimode night；字体：settings put system font_scale","动效/对比度：settings put global animator_duration_scale / secure high_text_contrast_enabled","定位：真机不支持（需 mock location app），模拟器支持；键盘/锁屏用 dumpsys 判定"]},{"h":"iOS","items":["CoreDevice configuration actions：appearance/text_size/reduce_motion/contrast/colorfilter/liquid glass…","定位：CoreDevice location；硬件按钮 HID"]}],"tech":["★ Android 设置项的双写+回读校验","★ 跨平台 DeviceSettings 语义映射","★ 定位能力按设备类型分级"],"evidence":["settings/cmd uimode/cmd locale 字符串","CoreDevice action 字符串（0.8.2 新增 colorfilter 等）","工具描述：没有 reduce_transparency / 真机无模拟定位"],"related":["B3","B4","B2"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s7","报告 7.7 · 设置"],"group":"应用与系统"},"C7":{"layer":"cap","title":"文件与容器","sub":"App 容器 / 截图落盘 / 录屏产物","core":false,"brief":"面向开发调试的文件类能力；Android 明确不提供 app 容器访问。","details":[{"h":"能力边界","items":["iOS：download_app_container（Documents/Library/tmp/SystemData → .xcappdata）、AFC/house_arrest","Android：无容器能力，引导用 Android Studio Device Explorer（data/data/<package>）","截图/录屏产物落盘（~/Pictures、~/Movies/Device MCP）"]}],"tech":["★ 平台能力差异显式化（工具描述与错误文案）","★ 开发构建（build_and_run）才能分享容器"],"evidence":["工具描述原文：App data containers are an iOS feature here","旧报告 AFC/house_arrest 基线"],"related":["B4"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告 8.1 · 工具语义"],"group":"文件与诊断"},"C8":{"layer":"cap","title":"诊断与崩溃","sub":"crash log / 诊断 / Bug 报告","core":false,"brief":"设备侧与 App 侧的诊断数据：崩溃列表/详情、日志/诊断、Bug 报告生成与脱敏。","details":[{"h":"设备侧","items":["list_crashes/get_crash：iOS crash report（可符号化）、Android crash log（app exception + native crash）","设备诊断/日志/转储（kind）；Android crash log 整体清空语义"]},{"h":"产品侧","items":["report_bug → GitHub New Issue 预填；challenge API 防滥用","Sentry 崩溃上报；Settings 可关；环境信息脱敏"]}],"tech":["★ 崩溃数据跨平台形态差异（ips vs Android crash log）","★ Bug 报告脱敏与公开 issue tracker 流程"],"evidence":["工具描述字符串：list_crashes/get_crash/report_bug","api/bug-reports/challenge、GitHub issue tracker URL"],"related":["B3","B4","A4"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s8","报告 8.1 · 工具语义"],"group":"文件与诊断"},"C9":{"layer":"cap","title":"工具链自供给","sub":"adb / SDK / 系统镜像 / AVD / 内置 scrcpy","core":true,"brief":"让没有 Android 工具链的 Mac 直接可用：自动下载 Platform-Tools、解析 Google SDK 仓库、建 AVD、内置 scrcpy server。","details":[{"h":"下载与安装","items":["repository2-3.xml + sys-img 清单（google_apis / playstore）","Range 断点续传 + sha1 校验 + 解压 + devicemcp-previous-* 回滚","Platform-Tools 37.0.1 实测（15:35:46 App 自动安装）；Android SDK License 自动接受","Android 模拟器二进制/系统镜像下载 + AVD ini 生成"]},{"h":"内置组件","items":["scrcpy-server.jar 5.0.1（733,930 B，sha256 764eb6f7…，未修改）","devicemcp-ocr（Vision OCR helper）","机型表（defaultID=pixel_10_pro）与 AndroidHardware 推荐值"]}],"tech":["★ Google SDK 仓库解析 + Range + sha1 + License 自动接受","★ 内嵌 scrcpy server 并动态 push（设备侧无需安装 App）","★ AVD 配置生成与系统镜像管理"],"evidence":["Cache.db 实测三个 repository XML","~/Library/Android/sdk/platform-tools 37.0.1","Kit Resources/scrcpy-server.jar + version-control-info"],"related":["B7","B3","B2"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s6","报告 6.2/6.6 · SDK 与模拟器"],"group":"工具链与治理"},"C10":{"layer":"cap","title":"治理与安全","sub":"审批 / 许可 / 遥测 / 隐私 / 更新","core":false,"brief":"让 Agent 自动化可控：危险动作审批、敏感动作人工接管、Free/Pro 门控、本机 Token 信任边界、遥测与更新。","details":[{"h":"Agent 安全","items":["审批 2 分钟超时、alwaysAllowed 白名单、secretArguments","敏感提示（Face ID/密码/PIN/Allow VPN/购买）→ request_human_action","MCP 仅 127.0.0.1 + Bearer；mcp.json 600 权限；enabled 开关"]},{"h":"产品治理","items":["许可：Keychain + 收据验签 + 服务器时钟偏移 + Free/Pro 门控","Sentry（自建 DSN）/Analytics（匿名 ID，可关）；隐私文档","Sparkle 2.10 自动更新（EdDSA/6h）；EULA/第三方 notices"]}],"tech":["★ 审批 + 人工接管两层防线","★ Token/回环的信任边界（同用户进程可读）","★ 许可/遥测/更新的运营闭环"],"evidence":["审批字符串：2 minutes / alwaysAllowedTools / secretArguments","mcp.json 权限与 enabled=false 行为","Sentry/Sparkle 版本与 DSN（0.8.2 实测）"],"related":["B7","B1","A5"],"report":["DeviceMCP_0.8.2_Android深度分析.html#s11","报告第 11 章 · 安全合规"],"group":"工具链与治理"}},"edges":[["C1","B3"],["C1","B4"],["C1","B2"],["C2","B3"],["C2","B4"],["C2","B6"],["C3","B3"],["C3","B4"],["C3","B2"],["C4","B3"],["C4","B4"],["C4","B6"],["C5","B3"],["C5","B4"],["C5","B2"],["C6","B3"],["C6","B4"],["C7","B4"],["C8","B3"],["C8","B4"],["C9","B7"],["C9","B3"],["C9","B2"],["C10","B7"],["C10","B1"],["B1","A1"],["B1","A3"],["B1","A5"],["B2","A2"],["B2","A4"],["B3","A2"],["B3","A4"],["B3","A1"],["B4","A2"],["B4","A4"],["B5","A3"],["B5","A2"],["B6","A2"],["B6","A1"],["B7","A4"],["B7","A2"]]};
+const LAYERS = DATA.layers, NODES = DATA.nodes, EDGES = DATA.edges;
+const board = document.getElementById('board');
+const svg = document.getElementById('edges');
+const nodeEls = new Map(), edgeEls = [];
+let activeId = null, hoverId = null;
+
+function el(tag, cls, text){const e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e;}
+
+function buildLayer(layer){
+  const sec = el('section','layer'); sec.dataset.layer = layer.id; sec.style.setProperty('--lc', layer.color);
+  sec.style.setProperty('--lc', layer.color);
+  const head = el('div','layer-head');
+  head.appendChild(el('span','layer-tag', layer.tag));
+  head.appendChild(el('h2','', layer.title));
+  head.appendChild(el('span','layer-role', layer.role));
+  const coreCount = Object.values(NODES).filter(n=>n.layer===layer.id && n.core).length;
+  const total = Object.values(NODES).filter(n=>n.layer===layer.id).length;
+  head.appendChild(el('span','layer-count', total+' 个节点 · '+coreCount+' 个核心技术点'));
+  sec.appendChild(head);
+  const groups = el('div','groups');
+  layer.groups.forEach(g=>{
+    const card = el('div','group');
+    card.appendChild(el('h3','', g.title));
+    card.appendChild(el('p','', g.desc));
+    const box = el('div','nodes');
+    g.nodes.forEach(id=>{
+      const n = NODES[id];
+      const b = el('div','node'); b.tabIndex=0; b.dataset.id=id; b.style.setProperty('--lc', layer.color);
+      if(n.core) b.classList.add('core');
+      const t = el('div','nt', n.title);
+      if(n.core){const bd=el('span','bdg core','★'); t.appendChild(bd);} 
+      b.appendChild(t);
+      b.appendChild(el('div','ns', n.sub));
+      if(n.risk){const r=el('span','bdg risk','⚠'); const bb=el('div','badges'); bb.appendChild(r); b.appendChild(bb);}
+      b.title = n.title + ' · ' + n.sub;
+      b.setAttribute('aria-label', n.title + '，点击展开实现明细');
+      b.addEventListener('click', ()=>{try{history.replaceState(null,'','#node='+id);}catch(e){} openDrawer(id);});
+      b.addEventListener('keydown', e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openDrawer(id);}});
+      b.addEventListener('mouseenter', ()=>setHover(id));
+      b.addEventListener('mouseleave', ()=>setHover(null));
+      box.appendChild(b); nodeEls.set(id,b);
+    });
+    card.appendChild(box); groups.appendChild(card);
+  });
+  sec.appendChild(groups);
+  board.appendChild(sec);
+}
+
+function buildLegend(){
+  const lg = document.getElementById('legend');
+  DATA.layers.forEach(l=>{
+    const s=el('span'); const i=el('i'); i.style.background=l.color; s.appendChild(i);
+    s.appendChild(document.createTextNode(l.title.replace('上层 · ','').replace('中间 · ','').replace('底层 · ','')+'（'+l.tag+'）'));
+    lg.appendChild(s);
+  });
+  const s2=el('span'); s2.innerHTML='<span style="color:var(--amber)">★</span> 核心技术点'; lg.appendChild(s2);
+  const s3=el('span'); s3.innerHTML='<span style="color:var(--red)">⚠</span> 已实测风险/卡点'; lg.appendChild(s3);
+  const s4=el('span'); s4.innerHTML='<span style="color:var(--cyan)">▸</span> 点击展开 / 悬停关联'; lg.appendChild(s4);
+  const nodes=Object.keys(NODES).length;
+  const core=Object.values(NODES).filter(n=>n.core).length;
+  const groups=DATA.layers.reduce((a,l)=>a+l.groups.length,0);
+  document.getElementById('metrics').textContent = nodes+' 节点 / '+groups+' 分组 / '+core+' 核心技术点 / '+EDGES.length+' 条桥接链路';
+}
+
+function nodeRect(id){
+  const n=nodeEls.get(id); if(!n) return null;
+  return n.getBoundingClientRect();
+}
+function redraw(){
+  const br = board.getBoundingClientRect();
+  svg.setAttribute('viewBox', '0 0 '+board.clientWidth+' '+board.clientHeight);
+  svg.innerHTML='';
+  EDGES.forEach(([a,b], idx)=>{
+    const ra=nodeRect(a), rb=nodeRect(b); if(!ra||!rb) return;
+    const isCapToBridge = NODES[a].layer==='cap';
+    let x1,y1,x2,y2;
+    if(isCapToBridge){ x1=ra.left-br.left+ra.width/2; y1=ra.top-br.top; x2=rb.left-br.left+rb.width/2; y2=rb.bottom-br.top; }
+    else { x1=ra.left-br.left+ra.width/2; y1=ra.top-br.top; x2=rb.left-br.left+rb.width/2; y2=rb.bottom-br.top; }
+    const dy=Math.max(28, Math.abs(y1-y2)*0.45);
+    const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+    p.setAttribute('class','edge'); p.dataset.from=a; p.dataset.to=b;
+    p.setAttribute('d', `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${(y1-dy).toFixed(1)}, ${x2.toFixed(1)} ${(y2+dy).toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`);
+    svg.appendChild(p); edgeEls.push(p);
+  });
+  applyEdgeState();
+}
+
+function setHover(id){
+  hoverId=id;
+  document.querySelectorAll('.node').forEach(n=>n.classList.remove('rel','dim'));
+  edgeEls.forEach(e=>e.classList.remove('hot'));
+  if(!id){document.body.classList.remove('hovering'); return;}
+  document.body.classList.add('hovering');
+  const rel=new Set([id]); (NODES[id].related||[]).forEach(r=>rel.add(r));
+  nodeEls.forEach((node,nid)=>{ if(rel.has(nid)) node.classList.add('rel'); else node.classList.add('dim'); });
+  edgeEls.forEach(e=>{ if(e.dataset.from===id||e.dataset.to===id) e.classList.add('hot'); });
+}
+
+function openDrawer(id){
+  const n=NODES[id]; if(!n) return;
+  activeId=id;
+  document.querySelectorAll('.node').forEach(x=>x.classList.toggle('active', x.dataset.id===id));
+  edgeEls.forEach(e=>e.classList.toggle('on', e.dataset.from===id||e.dataset.to===id));
+  const layer=LAYERS.find(l=>l.id===n.layer);
+  const dk=document.getElementById('dkicker');
+  dk.innerHTML='';
+  const lay=el('span','lay',layer.tag); lay.style.setProperty('--lc',layer.color); lay.style.background=layer.color;
+  dk.appendChild(lay); dk.appendChild(document.createTextNode(layer.title+' · '+n.group));
+  document.getElementById('dtitle').textContent=n.title;
+  document.getElementById('dsub').textContent=n.sub;
+  const db=document.getElementById('dbody'); db.innerHTML='';
+  const brief=el('p','brief',n.brief); db.appendChild(brief);
+  if(n.risk){const rb=el('div','riskbox'); rb.innerHTML='<b>⚠ 风险/卡点</b>　'+n.risk; db.appendChild(rb);}
+  (n.details||[]).forEach(sec=>{
+    db.appendChild(el('h4','',sec.h));
+    const ul=el('ul');
+    sec.items.forEach(it=>{const li=el('li'); li.textContent=it; ul.appendChild(li);});
+    db.appendChild(ul);
+  });
+  if(n.tech&&n.tech.length){
+    db.appendChild(el('h4','','核心技术点'));
+    const ul=el('ul','tech');
+    n.tech.forEach(t=>{const li=el('li'); li.innerHTML=t.replace(/^★\s*/,'<span class="hl">★</span> '); ul.appendChild(li);});
+    db.appendChild(ul);
+  }
+  if(n.evidence&&n.evidence.length){
+    db.appendChild(el('h4','','证据（可追溯）'));
+    const pre=el('div','ev'); pre.textContent=n.evidence.map(x=>'· '+x).join('\n'); db.appendChild(pre);
+  }
+  if(n.related&&n.related.length){
+    db.appendChild(el('h4','','关联节点'));
+    const c=el('div','chips');
+    n.related.forEach(rid=>{
+      const rn=NODES[rid]; if(!rn) return;
+      const ch=el('span','chip', rn.title);
+      ch.addEventListener('click',()=>{openDrawer(rid); const nn=nodeEls.get(rid); if(nn) nn.scrollIntoView({behavior:'smooth',block:'center'});});
+      c.appendChild(ch);
+    });
+    db.appendChild(c);
+  }
+  if(n.report){
+    db.appendChild(el('h4','','报告章节'));
+    const a=document.createElement('a'); a.className='reportlink'; a.href=n.report[0]; a.textContent='→ '+n.report[1];
+    db.appendChild(a);
+  }
+  document.getElementById('drawer').classList.add('open');
+  document.getElementById('drawer').setAttribute('aria-hidden','false');
+  document.getElementById('backdrop').classList.add('open');
+  db.scrollTop=0;
+}
+
+function closeDrawer(){
+  activeId=null;
+  document.getElementById('drawer').classList.remove('open');
+  document.getElementById('drawer').setAttribute('aria-hidden','true');
+  document.getElementById('backdrop').classList.remove('open');
+  document.querySelectorAll('.node').forEach(x=>x.classList.remove('active'));
+  edgeEls.forEach(e=>e.classList.remove('on'));
+}
+
+let focusOn=false;
+function applyEdgeState(){
+  edgeEls.forEach(e=>{
+    const c1=(NODES[e.dataset.from]||{}).core, c2=(NODES[e.dataset.to]||{}).core;
+    e.classList.toggle('hide', focusOn && !(c1&&c2));
+  });
+  nodeEls.forEach((el,nid)=>{
+    const n=NODES[nid];
+    el.classList.toggle('dim', focusOn && !n.core);
+  });
+}
+document.getElementById('focus').addEventListener('click',function(){
+  focusOn=!focusOn; this.classList.toggle('on',focusOn);
+  this.textContent = focusOn?'显示全部节点':'聚焦核心技术点';
+  applyEdgeState(); redraw();
+});
+document.getElementById('reset').addEventListener('click',()=>{
+  focusOn=false; document.getElementById('focus').classList.remove('on');
+  document.getElementById('focus').textContent='聚焦核心技术点';
+  closeDrawer(); setHover(null); applyEdgeState(); redraw();
+});
+let coreIdx=-1;
+document.getElementById('expandAll').addEventListener('click',()=>{
+  const coreNodes=Object.keys(NODES).filter(id=>NODES[id].core);
+  coreIdx=(coreIdx+1)%coreNodes.length;
+  const id=coreNodes[coreIdx];
+  openDrawer(id);
+  const nn=nodeEls.get(id); if(nn) nn.scrollIntoView({behavior:'smooth',block:'center'});
+});
+document.getElementById('close').addEventListener('click',closeDrawer);
+document.getElementById('backdrop').addEventListener('click',closeDrawer);
+document.addEventListener('keydown',e=>{if(e.key==='Escape') closeDrawer();});
+window.addEventListener('resize',()=>{clearTimeout(window.__rt); window.__rt=setTimeout(redraw,120);});
+
+dataInit();
+function dataInit(){
+  // render layers top(app) -> bridge -> cap, as DATA order
+  DATA.layers.forEach(buildLayer);
+  buildLegend();
+  requestAnimationFrame(()=>{redraw(); setTimeout(redraw,60);});
+  if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>setTimeout(redraw,80));
+  // deep link: #node=B3 opens that node (用于分享/截图验证)
+  if(/(?:\?|&)focus=1/.test(location.search)) document.getElementById('focus').click();
+  const m=location.hash.match(/node=([A-Za-z0-9]+)/);
+  if(m && NODES[m[1]]) setTimeout(()=>{openDrawer(m[1]); const nn=nodeEls.get(m[1]); if(nn) nn.scrollIntoView({block:'center'});},200);
+}
+</script>
+</body></html>

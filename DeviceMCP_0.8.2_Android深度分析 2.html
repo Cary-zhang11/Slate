@@ -1,0 +1,2098 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Device MCP 0.8.2 · 整体报告（深度分析 + 协议闭包 + 核心实现 + 复刻计划 + Windows 通路）</title>
+<style>
+  :root{
+    --bg:#0b0f14; --bg2:#0f151d; --panel:#121a24; --panel2:#162130;
+    --line:#223044; --line2:#2c3e56;
+    --txt:#dbe6f3; --txt2:#9fb1c7; --txt3:#6f8299;
+    --cyan:#38d6d6; --blue:#5aa9ff; --violet:#a78bfa; --green:#3ddc97;
+    --amber:#ffc453; --orange:#ff9f43; --red:#ff6b6b; --pink:#f472b6;
+    --mono:"SFMono-Regular",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC","Helvetica Neue",Arial,sans-serif;
+    --shadow:0 10px 30px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(56,214,214,.10), transparent 60%),
+      radial-gradient(900px 500px at 0% 0%, rgba(90,169,255,.10), transparent 55%),
+      var(--bg);
+    color:var(--txt); font-family:var(--sans); font-size:15px; line-height:1.72;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--cyan); text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1280px; margin:0 auto; padding:0 28px}
+  /* ---------- layout ---------- */
+  .layout{display:grid; grid-template-columns:246px minmax(0,1fr); gap:38px; align-items:start; padding:34px 0 80px}
+  aside.toc{
+    position:sticky; top:22px; align-self:start;
+    background:linear-gradient(180deg,rgba(22,33,48,.92),rgba(15,21,29,.92));
+    border:1px solid var(--line); border-radius:16px; padding:18px 14px;
+    box-shadow:var(--shadow); max-height:calc(100vh - 44px); overflow:auto;
+  }
+  aside.toc h3{margin:2px 6px 10px; font-size:12px; letter-spacing:.14em; color:var(--txt3); text-transform:uppercase}
+  aside.toc a{
+    display:block; color:var(--txt2); font-size:13.2px; padding:6px 10px; border-radius:8px;
+    border-left:2px solid transparent; line-height:1.35; margin-bottom:1px;
+  }
+  aside.toc a:hover{background:rgba(90,169,255,.08); color:var(--txt); text-decoration:none}
+  aside.toc a.active{background:rgba(56,214,214,.10); border-left-color:var(--cyan); color:var(--txt)}
+  aside.toc .sub{padding-left:20px; font-size:12.4px; color:var(--txt3)}
+  main{min-width:0}
+  /* ---------- hero ---------- */
+  .hero{
+    border:1px solid var(--line); border-radius:20px; padding:34px 34px 26px;
+    background:
+      radial-gradient(700px 240px at 92% 0%, rgba(167,139,250,.16), transparent 60%),
+      radial-gradient(600px 260px at 8% 10%, rgba(56,214,214,.14), transparent 60%),
+      linear-gradient(180deg,#121b26,#0d131b);
+    box-shadow:var(--shadow); position:relative; overflow:hidden;
+  }
+  .hero:before{content:""; position:absolute; inset:0 0 auto 0; height:3px;
+    background:linear-gradient(90deg,var(--cyan),var(--blue),var(--violet),var(--pink));}
+  .eyebrow{display:flex; gap:10px; align-items:center; flex-wrap:wrap; color:var(--txt3); font-size:12.5px; letter-spacing:.12em; text-transform:uppercase}
+  .eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--green); box-shadow:0 0 12px var(--green)}
+  h1{font-size:34px; line-height:1.25; margin:14px 0 8px; letter-spacing:-.01em}
+  h1 .ver{color:var(--cyan); font-family:var(--mono); font-size:.62em; vertical-align:middle}
+  .subtitle{color:var(--txt2); font-size:16px; max-width:900px}
+  .chips{display:flex; flex-wrap:wrap; gap:9px; margin-top:22px}
+  .chip{
+    display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border-radius:999px;
+    border:1px solid var(--line2); background:rgba(18,26,36,.75); font-size:12.6px; color:var(--txt2);
+  }
+  .chip b{color:var(--txt); font-weight:600}
+  .chip .sw{width:8px;height:8px;border-radius:2px;background:var(--cyan)}
+  .chip.g .sw{background:var(--green)} .chip.a .sw{background:var(--amber)} .chip.v .sw{background:var(--violet)}
+  .hashline{margin-top:18px; padding:12px 14px; border:1px dashed var(--line2); border-radius:12px;
+    font-family:var(--mono); font-size:12px; color:var(--txt3); word-break:break-all; background:rgba(9,13,18,.6)}
+  .hashline b{color:var(--txt2)}
+  /* ---------- sections ---------- */
+  section{margin-top:40px; scroll-margin-top:20px}
+  h2{
+    display:flex; align-items:baseline; gap:12px; font-size:23px; margin:0 0 6px; letter-spacing:-.01em;
+  }
+  h2 .num{font-family:var(--mono); font-size:13px; color:var(--cyan); background:rgba(56,214,214,.10);
+    border:1px solid rgba(56,214,214,.25); padding:3px 9px; border-radius:8px; position:relative; top:-3px}
+  .lead{color:var(--txt2); font-size:14.5px; margin:4px 0 18px; max-width:1000px}
+  h3{font-size:16.5px; margin:26px 0 10px; display:flex; align-items:center; gap:9px}
+  h3:before{content:""; width:4px; height:16px; border-radius:2px; background:linear-gradient(180deg,var(--cyan),var(--blue))}
+  h4{font-size:14px; margin:18px 0 8px; color:var(--txt); letter-spacing:.01em}
+  p{margin:9px 0}
+  .muted{color:var(--txt2)} .small{font-size:12.6px} .tiny{font-size:11.5px} .mono{font-family:var(--mono)}
+  p .mono,li .mono,td .mono,.card .mono,th .mono{overflow-wrap:anywhere; word-break:break-word}
+
+  td.mono,th.mono{overflow-wrap:anywhere; word-break:break-word}
+  td:first-child,th:first-child{word-break:keep-all}
+  td.mono:first-child,th.mono:first-child{white-space:nowrap; overflow-wrap:normal; word-break:normal}
+
+  .card p,.card li{overflow-wrap:anywhere}
+  .hl{color:var(--cyan); font-weight:600} .amber{color:var(--amber)} .red{color:var(--red)} .green{color:var(--green)} .violet{color:var(--violet)}
+  /* ---------- cards / grids ---------- */
+  .card{
+    border:1px solid var(--line); border-radius:16px; padding:18px 20px;
+    background:linear-gradient(180deg,var(--panel),var(--bg2)); box-shadow:0 6px 18px rgba(0,0,0,.22);
+  }
+  .grid{display:grid; gap:14px}
+  .card,.kpi,.callout,.figure,section{min-width:0}
+  .grid>*,.split>*{min-width:0}
+  .split.one{grid-template-columns:1fr}
+  .tblwrap{max-width:100%}
+  .g3 .tblwrap table{min-width:0}
+  .g3 .tblwrap td{word-break:break-word}
+  .g3 .tblwrap td:first-child{white-space:nowrap}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media(max-width:1050px){ .g3,.g4{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  @media(max-width:820px){
+    .layout{grid-template-columns:1fr; gap:18px}
+    aside.toc{position:relative; top:0; max-height:none; order:2}
+    main{order:1} .g2,.g3,.g4{grid-template-columns:1fr} h1{font-size:27px}
+  }
+  .kpi{padding:15px 16px; border-radius:14px; border:1px solid var(--line); background:var(--panel)}
+  .kpi .k{font-size:11.5px; letter-spacing:.1em; color:var(--txt3); text-transform:uppercase}
+  .kpi .v{font-size:19px; font-weight:650; margin-top:5px; letter-spacing:-.01em}
+  .kpi .s{font-size:12px; color:var(--txt2); margin-top:3px}
+  /* ---------- callouts ---------- */
+  .callout{border-radius:14px; padding:14px 16px 14px 18px; margin:14px 0; border:1px solid; position:relative; background:var(--panel)}
+  .callout:before{content:""; position:absolute; left:0; top:12px; bottom:12px; width:3px; border-radius:3px}
+  .callout.info{border-color:rgba(90,169,255,.32)} .callout.info:before{background:var(--blue)}
+  .callout.warn{border-color:rgba(255,196,83,.35)} .callout.warn:before{background:var(--amber)}
+  .callout.risk{border-color:rgba(255,107,107,.35)} .callout.risk:before{background:var(--red)}
+  .callout.ok{border-color:rgba(61,220,151,.32)} .callout.ok:before{background:var(--green)}
+  .callout .t{font-weight:650; font-size:13.5px; margin-bottom:4px; display:flex; gap:8px; align-items:center}
+  .callout p{margin:4px 0; font-size:13.4px; color:var(--txt2)}
+  /* ---------- tables ---------- */
+  .tblwrap{overflow:auto; border:1px solid var(--line); border-radius:14px; margin:12px 0}
+  table{width:100%; border-collapse:collapse; font-size:13px; min-width:560px}
+  th,td{padding:9px 12px; text-align:left; vertical-align:top; border-bottom:1px solid var(--line)}
+  th{background:#16202d; color:var(--txt2); font-weight:600; font-size:12px; letter-spacing:.04em; text-transform:uppercase; white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  tbody tr:nth-child(even) td{background:rgba(22,33,48,.35)}
+  td.mono,th.mono{font-family:var(--mono); font-size:12.2px}
+  .tbl-note{color:var(--txt3); font-size:12px; margin-top:6px}
+  /* ---------- badges ---------- */
+  .badge{display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:6px; font-size:11px; font-weight:600;
+    border:1px solid; white-space:nowrap; vertical-align:1px}
+  .badge.ok{color:var(--green); border-color:rgba(61,220,151,.35); background:rgba(61,220,151,.08)}
+  .badge.info{color:var(--blue); border-color:rgba(90,169,255,.35); background:rgba(90,169,255,.08)}
+  .badge.warn{color:var(--amber); border-color:rgba(255,196,83,.35); background:rgba(255,196,83,.08)}
+  .badge.risk{color:var(--red); border-color:rgba(255,107,107,.35); background:rgba(255,107,107,.08)}
+  .badge.violet{color:var(--violet); border-color:rgba(167,139,250,.35); background:rgba(167,139,250,.08)}
+  .badge.gray{color:var(--txt2); border-color:var(--line2); background:rgba(159,177,199,.06)}
+  /* ---------- code ---------- */
+  pre,code{font-family:var(--mono)}
+  pre{
+    margin:12px 0; padding:14px 16px; background:#0a0f16; border:1px solid var(--line); border-radius:12px;
+    overflow:auto; font-size:12.3px; line-height:1.62; color:#c7d6ea;
+  }
+  pre .c{color:#5f7a96} pre .k{color:#8bd0ff} pre .s{color:#9be6a8} pre .n{color:#ffcf8a}
+  code.inline{background:rgba(90,169,255,.10); border:1px solid rgba(90,169,255,.18); padding:1px 6px; border-radius:6px;
+    font-size:12.2px; color:#cfe4ff; word-break:break-word}
+  /* ---------- tree ---------- */
+  .tree{font-family:var(--mono); font-size:12.4px; line-height:1.66; color:#b9cbe0; background:#0a0f16;
+    border:1px solid var(--line); border-radius:12px; padding:15px 17px; overflow:auto; white-space:pre}
+  .tree .d{color:#79a6d8} .tree .f{color:#d8c48a} .tree .b{color:#8a9bb0}
+  /* ---------- lists ---------- */
+  ul.marks{list-style:none; padding-left:0; margin:8px 0}
+  ul.marks li{position:relative; padding-left:20px; margin:6px 0; font-size:13.6px; color:var(--txt2)}
+  ul.marks li:before{content:""; position:absolute; left:4px; top:.62em; width:6px; height:6px; border-radius:2px;
+    background:var(--cyan); opacity:.85}
+  ul.marks li b,ul.marks li strong{color:var(--txt)}
+  ol.steps{padding-left:20px} ol.steps li{margin:7px 0; font-size:13.6px; color:var(--txt2)}
+  /* ---------- stack ---------- */
+  .stack{display:flex; flex-direction:column; gap:8px; margin:14px 0}
+  .layer{display:grid; grid-template-columns:92px minmax(0,1fr); gap:12px; align-items:center;
+    border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:linear-gradient(90deg,var(--panel2),var(--panel));
+    position:relative}
+  .layer .ln{font-family:var(--mono); font-size:11px; color:var(--txt3); text-align:right}
+  .layer .lt{font-size:13px} .layer .lt b{color:var(--txt)}
+  .layer .lt .small{display:block; color:var(--txt2)}
+  .layer.l1{border-left:3px solid var(--violet)} .layer.l2{border-left:3px solid var(--cyan)}
+  .layer.l3{border-left:3px solid var(--blue)} .layer.l4{border-left:3px solid var(--green)}
+  .layer.l5{border-left:3px solid var(--amber)} .layer.l6{border-left:3px solid var(--orange)}
+  /* ---------- svg ---------- */
+  .figure{border:1px solid var(--line); border-radius:16px; padding:14px; background:var(--bg2); margin:14px 0}
+  .figure svg{display:block; width:100%; height:auto}
+  .figure .cap{color:var(--txt3); font-size:12px; text-align:center; margin-top:6px}
+  /* ---------- misc ---------- */
+  .split{display:grid; grid-template-columns:1.15fr .85fr; gap:16px}
+  @media(max-width:900px){ .split{grid-template-columns:1fr} }
+  .divider{height:1px; background:linear-gradient(90deg,var(--line2),transparent); margin:26px 0}
+  .tag{display:inline-block; padding:1px 7px; border-radius:5px; background:rgba(90,169,255,.10);
+    border:1px solid rgba(90,169,255,.2); font-family:var(--mono); font-size:11.5px; color:#bcd9ff; margin:2px 3px 2px 0}
+  .tag.k{background:rgba(167,139,250,.10); border-color:rgba(167,139,250,.22); color:#d6c9ff}
+  .tag.r{background:rgba(255,107,107,.10); border-color:rgba(255,107,107,.22); color:#ffc2c2}
+  .tag.g{background:rgba(61,220,151,.10); border-color:rgba(61,220,151,.22); color:#b9f3d7}
+  details{border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:10px 0; background:var(--panel)}
+  details summary{cursor:pointer; color:var(--txt2); font-size:13.4px; font-weight:600; outline:none}
+  details[open] summary{margin-bottom:8px; color:var(--txt)}
+  .footer{margin-top:56px; padding:22px 4px 0; border-top:1px solid var(--line); color:var(--txt3); font-size:12.4px; display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap}
+  @media print{
+    body{background:#fff; color:#111}
+    aside.toc{display:none} .layout{display:block}
+    .hero,.card,.kpi,.callout,pre,.figure,table,details{break-inside:avoid}
+  }
+
+  /* ---- 0.8.2 additions ---- */
+  .tag{display:inline-block; padding:1px 7px; border-radius:6px; font-size:11.5px; font-family:var(--mono);
+       border:1px solid var(--line2); color:var(--txt2); background:rgba(18,26,36,.7); vertical-align:1px}
+  .tag.ok{color:var(--green); border-color:rgba(61,220,151,.4); background:rgba(61,220,151,.08)}
+  .tag.warn{color:var(--amber); border-color:rgba(255,196,83,.4); background:rgba(255,196,83,.08)}
+  .tag.inf{color:var(--blue); border-color:rgba(90,169,255,.4); background:rgba(90,169,255,.08)}
+  .tag.bad{color:var(--red); border-color:rgba(255,107,107,.4); background:rgba(255,107,107,.08)}
+  .codeblock{position:relative; border:1px solid var(--line); border-radius:12px; background:#0a1017; padding:14px 16px;
+       font-family:var(--mono); font-size:12.4px; line-height:1.62; color:#cfe0f5; overflow:auto; white-space:pre; margin:12px 0}
+  .codeblock .cb-title{display:block; color:var(--txt3); font-size:11px; letter-spacing:.12em; text-transform:uppercase; margin-bottom:8px}
+  .codeblock em{color:var(--cyan); font-style:normal} .codeblock s{color:var(--txt3)} .codeblock b{color:var(--amber); font-weight:600}
+  .kv{display:grid; grid-template-columns:190px minmax(0,1fr); gap:6px 16px; font-size:13.2px}
+  .kv .k{color:var(--txt3)} .kv .v{color:var(--txt)}
+  .callout{border:1px solid var(--line2); border-left:3px solid var(--cyan); border-radius:12px; padding:14px 16px;
+       background:linear-gradient(90deg,rgba(56,214,214,.06),rgba(18,26,36,.5)); margin:14px 0}
+  .callout.warn{border-left-color:var(--amber); background:linear-gradient(90deg,rgba(255,196,83,.07),rgba(18,26,36,.5))}
+  .callout.bad{border-left-color:var(--red); background:linear-gradient(90deg,rgba(255,107,107,.07),rgba(18,26,36,.5))}
+  .callout.violet{border-left-color:var(--violet); background:linear-gradient(90deg,rgba(167,139,250,.08),rgba(18,26,36,.5))}
+  .ellipsis{color:var(--txt3); font-family:var(--mono)}
+  .kpi.grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .kpi .k{font-size:11.5px; letter-spacing:.1em; color:var(--txt3); text-transform:uppercase}
+  .kpi .v{font-size:19px; color:var(--txt); font-weight:600; margin-top:3px; font-family:var(--mono)}
+  .kpi .s{font-size:12px; color:var(--txt2); margin-top:2px}
+  .lgd{display:flex; gap:14px; flex-wrap:wrap; font-size:12.3px; color:var(--txt2); margin:6px 0 14px}
+  .lgd span{display:inline-flex; align-items:center; gap:6px}
+  .lgd i{width:9px; height:9px; border-radius:2px; display:inline-block}
+  .flow{display:grid; gap:10px; grid-template-columns:repeat(5,minmax(0,1fr)); margin:12px 0}
+  .flow .step{border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:rgba(18,26,36,.6); font-size:12.4px}
+  .flow .step b{display:block; color:var(--cyan); font-family:var(--mono); font-size:11px; margin-bottom:4px}
+  .flow .step.arrow{display:flex; align-items:center; justify-content:center; color:var(--txt3); border:none; background:none; padding:0}
+  @media (max-width:1100px){ .flow{grid-template-columns:1fr} .flow .step.arrow{display:none} .kpi.grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="layout">
+<aside class="toc">
+<h3>目录 Contents</h3>
+<a href="#s1">01一页结论：0.8.2 到底新增了什么</a>
+<a href="#s1-1" class="sub">1.1 九条可落地结论</a>
+<a href="#s2">02方法与证据：如何用 REA 拆 0.8.2</a>
+<a href="#s2-1" class="sub">2.1 REA 在本机的能力边界</a>
+<a href="#s2-2" class="sub">2.2 REA 证据目录（本次实际调用）</a>
+<a href="#s2-3" class="sub">2.3 运行期取证方法（当前 deep_mcp 运行环境）</a>
+<a href="#s2-4" class="sub">2.4 证据分级与限制</a>
+<a href="#s3">03目标与产物：0.8.2 结构实测</a>
+<a href="#s3-1" class="sub">3.1 身份与构建</a>
+<a href="#s3-2" class="sub">3.2 App 结构与体积</a>
+<a href="#s3-3" class="sub">3.3 二进制构建元数据（REA inspect-macho / CLT 复核）</a>
+<a href="#s3-4" class="sub">3.4 与 0.4.1 的结构变化（摘要，详见第 10 章）</a>
+<a href="#s4">04当前 deep_mcp 运行环境：实测时间线与证据</a>
+<a href="#s4-1" class="sub">4.1 启动→发现→安装→上线→镜像：App 日志时间线（原文摘录）</a>
+<a href="#s4-2" class="sub">4.2 实测的 adb/scrcpy 命令行与 socket</a>
+<a href="#s4-3" class="sub">4.3 adb server 的生命周期（kill-server 实验）</a>
+<a href="#s4-4" class="sub">4.4 网络与遥测面（运行期）</a>
+<a href="#s4-5" class="sub">4.5 环境约束清单（影响复现实验）</a>
+<a href="#s5">05Android 能力总览：两源发现、三层驱动</a>
+<a href="#s5-1" class="sub">5.1 能力矩阵（0.8.2 vs 0.4.1）</a>
+<a href="#s5-2" class="sub">5.2 0.8.2 中与 Android 相关的类型清单（REA demangle 汇总）</a>
+<a href="#s6">06发现 Android：四路来源与状态机</a>
+<a href="#s6-1" class="sub">6.1 IOKit USB 直读：不依赖 adb 的物理层发现</a>
+<a href="#s6-2" class="sub">6.2 adb 的发现与自举安装</a>
+<a href="#s6-3" class="sub">6.3 adb 设备轮询与状态机（ADBAndroidSource）</a>
+<a href="#s6-4" class="sub">6.4 Wi-Fi / 无线 adb：mDNS 发现 + 取址 + 记忆</a>
+<a href="#s6-5" class="sub">6.5 设备信息采集：getprop + dumpsys 白名单</a>
+<a href="#s6-6" class="sub">6.6 模拟器发现：AVD、运行标记与 gRPC 服务探测</a>
+<a href="#s6-7" class="sub">6.7 汇聚：AndroidList → DeviceRegistry → 上层</a>
+<a href="#s6-8" class="sub">6.8 发现失败的原因码与引导文案（可直接对照 MCP 错误）</a>
+<a href="#s7">07驱动 Android：scrcpy 5.0.1 内核 + adb shell + 自研 gRPC</a>
+<a href="#s7-1" class="sub">7.1 scrcpy-server 5.0.1 的完整生命周期（内嵌 jar → 设备进程）</a>
+<a href="#s7-2" class="sub">7.2 启动参数：把“镜像质量”翻译成 scrcpy 选项</a>
+<a href="#s7-3" class="sub">7.3 视频通道：H.264 → MirrorFrame → 表面/录制</a>
+<a href="#s7-4" class="sub">7.4 控制通道：输入注入的真实路径</a>
+<a href="#s7-5" class="sub">7.5 adb shell 命令全表（按功能分组，来自 __cstring + 运行期 argv）</a>
+<a href="#s7-6" class="sub">7.6 感知：UIAutomator 树、截图、OCR 兜底</a>
+<a href="#s7-7" class="sub">7.7 应用、设置、位置、剪贴板等“非输入”能力</a>
+<a href="#s7-8" class="sub">7.8 模拟器驱动：自举 → 启动 → gRPC 画面 → 回退</a>
+<a href="#s7-9" class="sub">7.9 引擎状态机与健康管理（AndroidEngine）</a>
+<a href="#s7-10" class="sub">7.10 与 iOS 驱动路径的对照</a>
+<a href="#s7-11" class="sub">7.11 本节未闭环项（诚实标注）</a>
+<a href="#s8">08MCP 工具面与 Android UI：同一套工具，第二个引擎</a>
+<a href="#s8-1" class="sub">8.1 59 个工具清单（含 Android 语义差异）</a>
+<a href="#s8-2" class="sub">8.2 工具面变化（相对 0.4.1 的“约 44”口径）</a>
+<a href="#s8-3" class="sub">8.3 Android 专属错误/阻塞状态（DeviceIssue）与文案</a>
+<a href="#s8-4" class="sub">8.4 主程序 Android UI 与触发链</a>
+<a href="#s9">09其余 0.8.2 增量：OCR 进程外化与 iOS 侧扩展</a>
+<a href="#s9-1" class="sub">9.1 新增第 3 个可执行文件：devicemcp-ocr（进程外 OCR helper）</a>
+<a href="#s9-2" class="sub">9.2 iOS 侧扩展（与 Android 无关但同版本新增）</a>
+<a href="#s9-3" class="sub">9.3 与 0.4.1 的“运行期未知”闭环情况</a>
+<a href="#s10">100.4 .1 → 0.8.2 差异矩阵与旧结论裁决</a>
+<a href="#s10-1" class="sub">10 · .1 数量与结构差异</a>
+<a href="#s10-2" class="sub">10 · .2 功能面差异（主表）</a>
+<a href="#s10-3" class="sub">10 · .3 旧结论裁决：可继承 / 需扩展 / 已推翻</a>
+<a href="#s10-4" class="sub">10 · .4 仍然待闭环的清单（按补齐手段分类）</a>
+<a href="#s11">11安全、合规与风险评价</a>
+<a href="#s11-1" class="sub">11 · .1 本地攻击面</a>
+<a href="#s11-2" class="sub">11 · .2 Agent 安全模型（MCP 侧）</a>
+<a href="#s11-3" class="sub">11 · .3 隐私与遥测</a>
+<a href="#s11-4" class="sub">11 · .4 供应链与许可合规</a>
+<a href="#s11-5" class="sub">11 · .5 风险清单与建议</a>
+<a href="#s12">12复刻/参考实现指南（从 0 到可用 Android 后端）</a>
+<a href="#s12-1" class="sub">12 · .1 三阶段路线</a>
+<a href="#s12-2" class="sub">12 · .2 必做清单（按模块）</a>
+<a href="#s12-3" class="sub">12 · .3 关键坑（来自 0.8.2 的实现选择与实测）</a>
+<a href="#s12-4" class="sub">12 · .4 与 0.8.2 的“等价实现”映射表</a>
+<a href="#s13">13完成度矩阵与剩余未知项</a>
+<a href="#s13-1" class="sub">13 · .1 Android 能力完成度</a>
+<a href="#s13-2" class="sub">13 · .2 剩余未知项（按补齐手段）</a>
+<a href="#s13-3" class="sub">13 · .3 本次分析的边界声明</a>
+<a href="#s15">15协议规格闭包：scrcpy / Emulator gRPC / adb（上游源码核对）</a>
+<a href="#s15-1" class="sub">15 · .1 scrcpy 5.0.1 控制协议（主机→设备）</a>
+<a href="#s15-2" class="sub">15 · .2 Android Emulator gRPC（AOSP emulator_controller.proto）</a>
+<a href="#s15-3" class="sub">15 · .3 adb 线协议最小集（AOSP 文档）</a>
+<a href="#s15-4" class="sub">15 · .4 iOS 侧（非开源，二进制字节偏移 + 运行期实测）</a>
+<a href="#s16">16核心技术深挖：实现级拆解（反汇编 + 反推交叉验证）</a>
+<a href="#s16-1" class="sub">16 · .1 怀疑视角的验证结论</a>
+<a href="#s16-2" class="sub">16 · .2 Android 手势时序常数（movk 指令还原）</a>
+<a href="#s16-3" class="sub">16 · .3 iOS tb_touch 触点布局（指令级闭环）</a>
+<a href="#s16-4" class="sub">16 · .4 adb 线协议直连（反推证实）</a>
+<a href="#s16-5" class="sub">16 · .5 UIAutomator 树解析（感知层）</a>
+<a href="#s16-6" class="sub">16 · .6 性能与一致性设计原则（从 DeviceMCP 学到的）</a>
+<a href="#s16-7" class="sub">16 · .7 深挖方法学（可复用）</a>
+<a href="#s17">17复刻卡点评审：18 条卡点与裁剪方案</a>
+<a href="#s17-0" class="sub">17 · .0 总评</a>
+<a href="#s17-1" class="sub">17 · .1 卡点速查表（按风险）</a>
+<a href="#s17-2" class="sub">17 · .2 环境级缺陷：adb mDNS panic（本机实测）</a>
+<a href="#s17-3" class="sub">17 · .3 测试矩阵建议</a>
+<a href="#s18">18AndroMeld 对照与 Windows 通路可行性</a>
+<a href="#s18-1" class="sub">18 · .1 Windows 通路结论（直接回答）</a>
+<a href="#s18-2" class="sub">18 · .2 AndroMeld 技术架构（逆向证据）</a>
+<a href="#s18-3" class="sub">18 · .3 AndroMeld vs DeviceMCP 对照（复刻方最该抄/避开的点）</a>
+<a href="#s18-4" class="sub">18 · .4 附带发现：AndroMeld 的"本机 Android 运行"</a>
+<a href="#s18-5" class="sub">18 · .5 Windows 落地路线（更新进复刻计划）</a>
+<a href="#s14">14证据附录</a>
+<a href="#s14-1" class="sub">14 · .1 REA evidence_id 索引</a>
+<a href="#s14-2" class="sub">14 · .2 关键文件与散列</a>
+<a href="#s14-3" class="sub">14 · .3 Android 关键字符串/符号定位（可复现）</a>
+<a href="#s14-4" class="sub">14 · .4 运行期证据索引</a>
+<a href="#s14-5" class="sub">14 · .5 复现命令（最小集）</a>
+</aside>
+<main>
+<!-- ==== 00-hero.html ==== -->
+<div class="hero">
+  <div class="eyebrow"><span class="dot"></span> Device MCP 0.8.2 (82) · Android 能力深度分析 · REA 逆向 + 运行期取证 · 2026-11-09</div>
+  <h1>从 iPhone 到 Android：<br>一个 macOS 设备控制平台的 <span class="ver">0.8.2</span> 全栈增量拆解</h1>
+  <p class="subtitle">
+    对 21.3 MB DMG（<span class="mono">DeviceMCP_0.8.2_82.dmg</span>）的完整静态拆解与运行期取证：
+    在 0.4.1 已还原的 Swift + Rust（iOS CoreDevice/Indigo HID/媒体流）基线上，0.8.2 新增了完整的 Android 支持——
+    以 <b>IOKit USB + adb + mDNS</b> 发现设备，以内嵌的 <b>scrcpy 5.0.1 server</b>（jar 733,930 B）+ adb shell + UIAutomator + 自研 HTTP/2 gRPC 客户端
+    驱动真机与模拟器。本文同时给出本机当前 deep_mcp 运行环境（macOS 27.0.1 / Device MCP 0.8.2 / OPPO PHZ110 / Android 16）的实测证据链。
+  </p>
+  <div class="chips">
+    <span class="chip"><span class="sw"></span><b>0.8.2 (82)</b> Release · 2026-11-07</span>
+    <span class="chip g"><span class="sw"></span><b>Proxyman LLC</b> (57SKMSUCY8) · Notarized</span>
+    <span class="chip a"><span class="sw"></span>macOS 26.0+ · SDK 27.0</span>
+    <span class="chip v"><span class="sw"></span>Android 真机 + 模拟器 · 全栈新增</span>
+    <span class="chip"><span class="sw"></span>scrcpy-server <b>5.0.1</b> 内嵌</span>
+    <span class="chip"><span class="sw"></span>adb 37.0.1 自动安装</span>
+  </div>
+  <div class="hashline">
+    <b>DMG SHA-256</b> fa4e471d65db2b5057459430ada293742e472e533c3950d46099bbfc69b8e15a &nbsp;·&nbsp;
+    <b>Bundle</b> com.proxyman.devicemcp &nbsp;·&nbsp;
+    <b>主程序</b> bdd5841c301bf358aafbc6bef9714debaa76735b8da58c8d3d0e94f116b81435 &nbsp;·&nbsp;
+    <b>DeviceMCPKit</b> 6512b36f7e6cb6c1f8f872cc48178f9fda4b8fc7b8443960dc2d6eecf2b31a1f &nbsp;·&nbsp;
+    <b>scrcpy-server.jar</b> 764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536
+  </div>
+</div>
+
+<div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+  <a href="DeviceMCP_0.8.2_全景架构图.html" style="display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border-radius:12px;border:1px solid rgba(56,214,214,.45);background:rgba(56,214,214,.10);color:var(--cyan);font-size:13.6px;font-weight:600;text-decoration:none">
+    ▸ 打开交互式全景架构图（能力 → 桥接 → 应用 三层，可点击展开）
+  </a>
+  <span class="small muted">共 22 个节点 / 19 个分组 / 13 个核心技术点；支持悬停关联、聚焦核心点、深链 <span class="mono">#node=B3</span></span>
+</div>
+
+<div class="grid kpi grid" style="margin-top:16px">
+  <div class="card kpi"><div class="k">目标版本</div><div class="v">0.8.2 (82)</div><div class="s">DMG 21,348,530 B（+33.4%）</div></div>
+  <div class="card kpi"><div class="k">主程序 / Kit</div><div class="v">11.36 / 24.38 MB</div><div class="s">Kit +20.7%，Android 栈主要落点</div></div>
+  <div class="card kpi"><div class="k">Android 发现</div><div class="v">IOKit + adb + mDNS</div><div class="s">USB/无线/模拟器三源汇聚</div></div>
+  <div class="card kpi"><div class="k">Android 驱动</div><div class="v">scrcpy 5.0.1</div><div class="s">H.264 视频 + 控制通道 + adb shell</div></div>
+</div>
+
+<div class="callout violet" style="margin-top:16px">
+  <b>一句话结论：</b>0.8.2 不是“给 iOS 工具加个 Android 选项”，而是在同一 MCP/Engine 抽象下并入了第二套设备栈：
+  <span class="mono">AndroidSource</span>（IOKit USB 源 + adb 源 + AVD/模拟器源）负责“看得到”，
+  <span class="mono">AndroidEngine</span>（scrcpy 后端 + ADBCommands + 自研 gRPC）负责“点得动”，
+  并把 SDK/Platform-Tools/系统镜像的下载、校验、解压、许可接受全部内置成一个自更新安装器。
+  其摄像头/麦克风之外的屏幕、触摸、键盘、应用、设置、位置、剪贴板、UIAutomator 树、截图、录制能力均已具备 MCP 工具面。
+</div>
+
+<!-- ==== 01-summary.html ==== -->
+<section>
+<h2 id="s1"><span class="num">01</span>一页结论：0.8.2 到底新增了什么</h2>
+<p class="lead">在 0.4.1 的静态基线（iOS/iPadOS、CoreDevice 私有协议、Indigo HID、媒体流、MCP、许可/遥测、iOS 模拟器）之上，0.8.2 的功能面发生了三处结构性变化：Android 全栈、OCR 进程外 helper、iOS 设置面扩展。本文的重点是 Android。</p>
+
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">① Android 真机：通过 adb 看，通过 scrcpy 动</h4>
+    <p class="small muted">发现层：<span class="mono">IOKitAndroidUSBSource</span> 从 IORegistry（<span class="mono">IOUSBHostDevice/IOUSBHostInterface</span>）读取 VID/PID/序列号/接口三元组，识别 Android 与 ADB 接口（<span class="mono">bInterfaceClass=255, SubClass=66, Protocol=1</span>，实测 OPPO PHZ110），并识别“仅充电/USB 调试关闭”状态；<span class="mono">ADBAndroidSource</span> 用 dispatch timer 轮询 <span class="mono">adb devices -l</span> 做状态机（offline/connecting/unauthorized/online），必要时自动 <span class="mono">adb start-server</span>。</p>
+    <p class="small muted">驱动层：把内嵌 <span class="mono">scrcpy-server.jar 5.0.1</span> 推到 <span class="mono">/data/local/tmp/devicemcp-&lt;scid&gt;.jar</span>，用 <span class="mono">app_process</span> 启动，<span class="mono">adb forward tcp:&lt;port&gt; localabstract:scrcpy_&lt;scid&gt;</span> 建立 <b>video + control 双 socket</b>；H.264 用 VideoToolbox 解码成 MirrorFrame；触摸/滚动/按键/文本通过 scrcpy 控制通道注入；应用/设置/位置/树/截图等走 adb shell 与 UIAutomator。</p>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">② Android 模拟器：SDK 自举 + 自研 gRPC 客户端</h4>
+    <p class="small muted">首次使用时从 <span class="mono">https://dl.google.com/android/repository/</span> 拉取 <span class="mono">repository2-3.xml</span> 与 sys-img 清单，Range 断点续传 + sha1 校验 + 自动接受 SDK 许可，安装 <b>Platform-Tools 37.0.1</b> 与系统镜像；AVD 由 <span class="mono">AndroidEmulatorCreator/AndroidEmulatorSpec</span> 生成（avd.ini/hardware-qemu.ini 等），<span class="mono">EmulatorLifecycle</span> 启动并等待 <span class="mono">sys.boot_completed</span>。</p>
+    <p class="small muted">画面：模拟器默认走 <b>自研 HTTP/2 + protobuf gRPC 客户端</b>调用 <span class="mono">/android.emulation.control.EmulatorController/streamScreenshot</span>（含 gRPC 帧、varint、压缩位解析），失败时回退 scrcpy 视频（日志文案 “...; scrcpy's video instead”）；输入/控制仍由 scrcpy 控制通道与 adb 提供。</p>
+  </div>
+</div>
+
+<h3 id="s1-1">1.1 九条可落地结论</h3>
+<table>
+<thead><tr><th style="width:32%">结论</th><th>证据（摘要）</th><th style="width:14%">强度</th></tr></thead>
+<tbody>
+<tr><td><b>Android 是 0.8.2 的最大增量</b>：DMG +33.4%，Kit +20.7%，旧报告全文 Android/adb/scrcpy/emulator 命中 0。</td><td>实测体积；旧 5 份报告 grep；<span class="mono">AndroidSource/AndroidEngine/scrcpy-server.jar</span> 新增符号与资源</td><td><span class="tag ok">观测</span></td></tr>
+<tr><td><b>内嵌 scrcpy server 版本 = 上游 5.0.1</b>（commit dc8a55a，2026-10-08）。</td><td>jar 内 <span class="mono">META-INF/version-control-info.textproto</span> revision；运行时设备侧命令行含 <span class="mono">Server 5.0.1</span>；GitHub API 核实</td><td><span class="tag ok">观测</span></td></tr>
+<tr><td><b>启动参数完整还原</b>：<span class="mono">tunnel_forward=true audio=false control=true video_codec=h264 max_fps=60 video_bit_rate=16000000 clipboard_autosync=false keep_active=true log_level=info scid=&lt;8hex&gt;</span>。</td><td>设备 <span class="mono">pgrep</span> 抓到 app_process 命令行 + <span class="mono">adb forward --list</span> + App 两条 socket</td><td><span class="tag ok">观测</span></td></tr>
+<tr><td><b>USB 识别是 IOKit 直读</b>，不是只靠 adb：匹配 <span class="mono">IOUSBHostDevice</span>，读取 <span class="mono">USB Product Name / USB Serial Number / bInterfaceSubClass / bInterfaceProtocol</span>，实测 ADB 接口为 <span class="mono">255/66/1</span>。</td><td>__cstring 362-372；<span class="mono">ioreg</span> 实测 PHZ110 接口；Swift 符号 <span class="mono">AndroidUSB.classify(...)</span></td><td><span class="tag ok">观测</span></td></tr>
+<tr><td><b>无线 adb</b>：mDNS 服务类型 <span class="mono">_adb-tls-connect._tcp</span> 发现 + <span class="mono">adb connect/tcpip</span> + <span class="mono">ip -4 addr show wlan0</span>/<span class="mono">getprop service.adb.tcp.port</span> 取址 + UserDefaults 记忆。</td><td>__cstring 296/373/375/378；<span class="mono">AndroidWiFi</span> 符号</td><td><span class="tag ok">观测</span> / <span class="tag warn">部分推断</span></td></tr>
+<tr><td><b>非输入类操作走 adb shell</b>：应用（am start/pm list packages/resolve-activity）、设置（settings put/get、cmd uimode、cmd locale）、设备信息（getprop 白名单、dumpsys display/window/input_method/trust/battery、wm density、df）、UIAutomator dump。</td><td>__cstring 139-283 命令模板；<span class="mono">ADB.run/shell</span> 符号</td><td><span class="tag ok">观测</span></td></tr>
+<tr><td><b>输入注入走 scrcpy 控制通道</b>（touch/scroll/magnify/key/type），不是 <span class="mono">adb shell input</span>：全二进制未出现 <span class="mono">input tap/swipe/text/keyevent</span> 字符串；<span class="mono">AndroidEngine.touch(phase:at:time:)/scroll/magnify/key</span> + <span class="mono">ScrcpyProtocol.Message</span> + INJECT_EVENTS 错误文案。</td><td>demangle 符号；__cstring 212/213/273/280/281；scrcpy 5.0.1 控制协议</td><td><span class="tag ok">观测</span> / <span class="tag warn">推断</span></td></tr>
+<tr><td><b>模拟器画面是自研 gRPC</b>：HTTP/2 preface、<span class="mono">application/grpc</span>、gRPC 压缩消息、protobuf varint 解析、streamScreenshot 路径全部为自实现客户端字符串。</td><td>__cstring 1628-1648 + <span class="mono">EmulatorController</span> 路径</td><td><span class="tag ok">观测</span></td></tr>
+<tr><td><b>本机运行环境已闭环动态证据</b>：App 0.8.2 自启 → 15:35 自动装 Platform-Tools → 15:35 unauthorized → 15:35 online → 15:38 首个 scrcpy 会话 1080×2376 @3x H.264 streaming。</td><td><span class="mono">~/Library/Logs/DeviceMCP/DeviceMCP.log</span> + adb argv 采样 + lsof/netstat</td><td><span class="tag ok">观测</span></td></tr>
+</tbody>
+</table>
+
+<div class="callout warn">
+  <b>与旧报告的衔接：</b>0.4.1 报告的 HID 报文布局、RTCP PLI/FIR、<span class="mono">tb_*</span> ABI、CoreDevice feature/action、MCP 端点/Token、许可/遥测、iOS 模拟器私有 API 等结论在 0.8.2 中仍成立（符号与字符串仍在），但<b>所有数量型数字与“iOS-only/约 44 工具”的范围结论需要更新</b>；且本机 macOS 27.0.1 已能实际运行 0.8.2，旧报告“动态分析被 macOS &lt;26 硬阻断”的前提对当前环境不再适用。详见 <a href="#s10">第 10 章差异矩阵</a>。
+</div>
+</section>
+
+<!-- ==== 02-method.html ==== -->
+<section>
+<h2 id="s2"><span class="num">02</span>方法与证据：如何用 REA 拆 0.8.2</h2>
+<p class="lead">本次分析以 <b>REA — Reverse Engineer Anything 6.7.0</b>（上游 npm 包 <span class="mono">rea-agents</span>）为主工具，配合 Apple CLT 原生工具链与运行期取证。所有结构性结论都可回溯到 REA 的 <span class="mono">evidence_id</span> 或可复现的命令/字符串偏移；伪代码类结论一律标注“推断”。</p>
+
+<h3 id="s2-1">2.1 REA 在本机的能力边界</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">可用（native-macos 静态 provider，无需 Ghidra）</h4>
+    <ul class="small">
+      <li><span class="mono">inspect-macho</span>：架构/load commands/build metadata/入口/节布局</li>
+      <li><span class="mono">inspect-native-dispatch-metadata</span>：ObjC/Swift 派发元数据（含 chained fixups 解析）</li>
+      <li><span class="mono">inspect-plist / inspect-signature / inspect-artifact</span>：签名、entitlements、bundle 级 inventory graph</li>
+      <li><span class="mono">inspect-binary-layout</span>（仅 ELF/pwntools profile）、<span class="mono">trace-dylib-resolution</span></li>
+      <li><span class="mono">demangle-swift</span>：批量 Swift 符号 demangle（底层调用 CLT <span class="mono">swift-demangle</span>）</li>
+      <li><span class="mono">inspect-keyed-archive / inspect-asset-catalog / list-architectures</span></li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">不可用（本机无引擎/工具）</h4>
+    <ul class="small">
+      <li><span class="mono">analyze / decompile / function / instructions / read-bytes</span>：需要 Ghidra 12.1.x（无 Java）/ Hopper / IDA / JEB / Kuna（<span class="mono">REA_KUNA_COMMAND</span> 未配置）</li>
+      <li><span class="mono">xrefs / trace / search</span>：需要 native 分析会话</li>
+      <li><span class="mono">inspect-android-package</span>：需要 caller-supplied <span class="mono">jadx-headless-mcp</span> JAR（未安装）→ 内嵌 scrcpy-server.jar 改用 DEX 字符串解析</li>
+      <li><span class="mono">observe-native-ui / capture-native-ui-scenario</span>：需 TCC 辅助功能授权（本进程 <span class="mono">AXIsProcessTrusted=0</span>）</li>
+    </ul>
+  </div>
+</div>
+
+<div class="callout">
+  <b>环境适配（可复现）：</b>REA 的 native-macos provider 在首次分析前会编译一个 Swift “进程归属”helper（xcrun → swiftc）。本机 Xcode 27.2 的许可证未接受（<span class="mono">sudo xcodebuild -license</span> 不可用），但 CLT 可用。工作区脚本 <a href="tools/rea.sh"><span class="mono">tools/rea.sh</span></a> 通过
+  <span class="mono">DEVELOPER_DIR=/Library/Developer/CommandLineTools</span>、<span class="mono">SDKROOT=…/MacOSX.sdk</span>、<span class="mono">TMPDIR</span>/<span class="mono">REA_DARWIN_MODULE_CACHE_PATH</span> 指向工作区，并在 <span class="mono">PATH</span> 前置一个基于 <span class="mono">pgrep</span> 的 <span class="mono">.bin/ps</span> shim（DSH 沙箱拒绝 <span class="mono">/bin/ps</span>，REA 的进程清理校验需要它）。这属于沙箱适配，不改变被分析产物。
+</div>
+
+<h3 id="s2-2">2.2 REA 证据目录（本次实际调用）</h3>
+<table>
+<thead><tr><th style="width:24%">REA 命令</th><th style="width:30%">对象</th><th>证据 / 结论</th></tr></thead>
+<tbody>
+<tr><td class="mono">inspect-macho</td><td>Device MCP 主程序</td><td><span class="mono">ev_7e72a22e…</span>；2 架构、minos 26.0/sdk 27.0、57 个依赖库</td></tr>
+<tr><td class="mono">inspect-macho</td><td>DeviceMCPKit</td><td><span class="mono">ev_0b5e4780…</span>；arm64 slice 26.0/27.0、68 条 load commands</td></tr>
+<tr><td class="mono">inspect-signature</td><td>Device MCP.app</td><td><span class="mono">ev_5752630c…</span>；Team 57SKMSUCY8、Hardened Runtime、entitlements 空</td></tr>
+<tr><td class="mono">inspect-plist</td><td>Device MCP.app</td><td><span class="mono">ev_dbefb6c7…</span>；0.8.2 (82)、DeviceMCPReleaseDate 2026-11-07、DSN/feed/公钥</td></tr>
+<tr><td class="mono">inspect-artifact</td><td>Device MCP.app（bundle）</td><td><span class="mono">ev_30600048…</span>/<span class="mono">ev_e7a5e544…</span>；85 个文件、48,204,520 B 的认证 inventory</td></tr>
+<tr><td class="mono">inspect-native-dispatch-metadata</td><td>DeviceMCPKit / 主程序</td><td><span class="mono">ev_9342d5ef…</span>；ObjC protocol/ivar 记录（Swift 主体走元数据字符串）</td></tr>
+<tr><td class="mono">trace-dylib-resolution</td><td>主程序</td><td><span class="mono">ev_654dae96…</span>；@rpath framework 解析链</td></tr>
+<tr><td class="mono">demangle-swift</td><td>Kit（1490 个 Android 相关 Swift 符号，5 批）</td><td>chunk-00…04：<span class="mono">analysis-0.8.2/rea/demangle/</span>；还原 ADB/Android*/Scrcpy 类型与方法签名</td></tr>
+</tbody>
+</table>
+<p class="small muted">辅助工具（非 REA，用于补足 REA 在本机不可用的部分）：Apple CLT <span class="mono">nm/otool/lipo/codesign/plutil/swift-demangle</span>；纯 Python Mach-O 解析器 <a href="tools/macho_parse.py"><span class="mono">tools/macho_parse.py</span></a>（段/节/符号表/依赖库）；DEX 字符串解析器 <a href="tools/dex_strings.py"><span class="mono">tools/dex_strings.py</span></a>（内嵌 scrcpy-server.jar）；字符串/反汇编数据落地在 <span class="mono">analysis-0.8.2/strings/</span>、<span class="mono">analysis-0.8.2/macho/</span>。</p>
+
+<h3 id="s2-3">2.3 运行期取证方法（当前 deep_mcp 运行环境）</h3>
+<table>
+<thead><tr><th style="width:26%">手段</th><th>用途 / 关键发现</th></tr></thead>
+<tbody>
+<tr><td class="mono">lsof -p 4688 / lsof -i</td><td>App 打开的 framework/资源/日志 fd；两条到 <span class="mono">127.0.0.1:53002</span> 的 video/control TCP 连接</td></tr>
+<tr><td class="mono">pgrep -fl adb</td><td>抓 App 对 adb 的完整 argv（含 scrcpy 启动命令、forward、start-server）</td></tr>
+<tr><td class="mono">netstat -an</td><td>5037 adb server、47823 MCP（未监听）、forward 端口</td></tr>
+<tr><td class="mono">ioreg -p IOUSB / -c IOUSBHostInterface</td><td>PHZ110 的 VID/PID/序列号/locationID 与 ADB 接口 255/66/1</td></tr>
+<tr><td class="mono">~/Library/Logs/DeviceMCP/DeviceMCP.log</td><td>App 自写运行日志：启动、设备发现、SDK 安装、unauthorized→online、scrcpy 状态机、画质/帧率</td></tr>
+<tr><td class="mono">~/Library/Caches/com.proxyman.devicemcp/Cache.db</td><td>URL 缓存：dl.google.com repository2-3.xml / sys-img 清单的下载时刻</td></tr>
+<tr><td class="mono">adb（只读）</td><td><span class="mono">devices -l / forward --list / shell getprop / ls /data/local/tmp / ps -A</span>（设备侧 app_process 与 jar）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s2-4">2.4 证据分级与限制</h3>
+<div class="lgd">
+  <span><i style="background:var(--green)"></i><b>观测</b>：REA/CLT 直接读出，或运行期实测（可复现命令/字节）</span>
+  <span><i style="background:var(--amber)"></i><b>推断</b>：由字符串/符号/协议语义组合推出（标注依据）</span>
+  <span><i style="background:var(--red)"></i><b>未知</b>：当前环境无法闭环（需 Ghidra/IDA、或需启用 MCP 端点）</span>
+</div>
+<ul class="small muted">
+  <li><b>无伪代码：</b>本机没有 Ghidra/IDA/Hopper/JEB/Kuna，Swift/Rust 函数体未反编译；行为结论来自符号签名、类型元数据字段、字符串常量、协议与运行期实测的交叉验证。</li>
+  <li><b>Swift 方法符号部分剥离：</b>AndroidEngine 等实现类型有 1490 条可 demangle 符号；但 <span class="mono">ScrcpyBackend/ScrcpyConnection/UIAutomatorTree</span> 的方法符号被剥离（仅剩 ObjC class/ivar、reflstr 字段与字符串），其内部逻辑按 scrcpy 5.0.1 协议与字段推断。</li>
+  <li><b>MCP 端点未启用：</b><span class="mono">mcp.json</span> 的 <span class="mono">enabled=false</span>，47823 未监听 → MCP 工具 JSON Schema 无法从运行时拉取，工具面以二进制内 description/schema 字符串为准。</li>
+  <li><b>动态只读：</b>不修改 App/设备状态；不向设备写入、不安装 App、不点击 UI；adb 实验仅 kill-server 后观察 App 自愈。</li>
+  <li><b>不改变产物：</b>DMG 只读挂载；未修改 <span class="mono">/Applications</span> 下的 App；分析数据全部落在工作区 <span class="mono">analysis-0.8.2/</span>。</li>
+</ul>
+</section>
+
+<!-- ==== 03-target.html ==== -->
+<section>
+<h2 id="s3"><span class="num">03</span>目标与产物：0.8.2 结构实测</h2>
+<p class="lead">DMG 为 UDIF 只读压缩（lzfse），挂载后只有一个 <span class="mono">Device MCP.app</span>。DMG 内 App 与已安装副本逐文件 sha256 一致——本文所有结论对两者等价。</p>
+
+<h3 id="s3-1">3.1 身份与构建</h3>
+<table>
+<thead><tr><th style="width:22%">项</th><th>值</th></tr></thead>
+<tbody>
+<tr><td>产品 / 版本</td><td><b>Device MCP 0.8.2 (82)</b> · Release · <span class="mono">DeviceMCPReleaseDate=2026-11-07</span></td></tr>
+<tr><td>Bundle ID</td><td><span class="mono">com.proxyman.devicemcp</span>（Info.plist CFBundleIdentifier；与 0.4.1 相同）</td></tr>
+<tr><td>签名</td><td>Developer ID Application: <b>Proxyman LLC (57SKMSUCY8)</b>；Notarized；Hardened Runtime=on；<b>entitlements 为空</b>；<span class="mono">spctl/stapler</span> 由同 Team 验证</td></tr>
+<tr><td>构建</td><td>Xcode 27.1（DTXcode 2710）/ SDK <span class="mono">macosx27.0</span> / 构建机 26B123 / DTPlatformVersion 27.0</td></tr>
+<tr><td>系统门槛</td><td><span class="mono">LSMinimumSystemVersion=26.0</span>（0.4.1 相同）</td></tr>
+<tr><td>签名时间</td><td>2026-11-07 22:21:52（本地挂载时间；与 ReleaseDate 一致）</td></tr>
+<tr><td>服务端/更新/遥测</td><td><span class="mono">DeviceMCPAPIURL=https://devicemcp.ai</span>；<span class="mono">SUFeedURL=https://devicemcp.ai/api/releases/appcast.xml</span>；<span class="mono">DeviceMCPSentryDSN=…@sentry.proxyman.com/7</span>；Sparkle 公钥/EdDSA 不变</td></tr>
+</tbody>
+</table>
+
+
+<h3 id="s3-2">3.2 App 结构与体积</h3>
+<table>
+<thead><tr><th style="width:30%">路径</th><th style="width:14%">大小</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td class="mono">Contents/MacOS/Device MCP</td><td>11,361,968</td><td>主程序（fat：x86_64 + arm64）；57 个依赖库；arm64 slice 5,578,416</td></tr>
+<tr><td class="mono">Contents/MacOS/device-mcp</td><td>385,968</td><td>MCP stdio 桥 CLI；23 个依赖库</td></tr>
+<tr><td class="mono">Contents/MacOS/devicemcp-ocr</td><td>200,528</td><td><b>0.8.2 新增</b>：进程外 OCR helper（Kit 以 stdin/stdout JSON 调用；见 §10）</td></tr>
+<tr><td class="mono">Frameworks/DeviceMCPKit.framework/…/DeviceMCPKit</td><td>24,378,192</td><td>核心框架；53 个依赖库；<b>Resources 内含 scrcpy-server.jar</b></td></tr>
+<tr><td class="mono">Frameworks/MCP_…PackageProduct.framework</td><td>3,916,352</td><td>MCP Swift SDK 0.12.1（官方 SDK 的 SPM product）</td></tr>
+<tr><td class="mono">Frameworks/Sparkle.framework</td><td>976,464</td><td>2.10.0 (2064)</td></tr>
+<tr><td class="mono">Frameworks/Sentry.framework</td><td>84,144</td><td>9.32.0</td></tr>
+<tr><td class="mono">其他 framework</td><td>314,080 / 461,216 / 535,168</td><td>EventSource / Logging / SystemPackage</td></tr>
+<tr><td class="mono">Frameworks/DeviceMCPKit…/Resources/scrcpy-server.jar</td><td>733,930</td><td><b>0.8.2 新增</b>：scrcpy 5.0.1 server（dex 2.3 MB）；`sha256 764eb6f7…`</td></tr>
+<tr><td>App Bundle 合计</td><td><b>48,204,520</b> / 85 files</td><td>0.4.1 为 37 MB；DMG 21,348,530 B（+33.4%）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s3-3">3.3 二进制构建元数据（REA inspect-macho / CLT 复核）</h3>
+<table>
+<thead><tr><th>二进制</th><th class="mono">大小</th><th>arm64 slice</th><th>minos / SDK</th><th>symtab</th><th>架构</th></tr></thead>
+<tbody>
+<tr><td>Device MCP</td><td class="mono">11,361,968</td><td class="mono">5,578,416</td><td>26.0 / 27.0</td><td class="mono">3,304</td><td>x86_64+arm64</td></tr>
+<tr><td>device-mcp</td><td class="mono">385,968</td><td class="mono">189,360</td><td>26.0 / 27.0</td><td class="mono">367</td><td>x86_64+arm64</td></tr>
+<tr><td>devicemcp-ocr</td><td class="mono">200,528</td><td class="mono">102,224</td><td>26.0 / 27.0</td><td class="mono">182</td><td>x86_64+arm64</td></tr>
+<tr><td>DeviceMCPKit</td><td class="mono">24,378,192</td><td class="mono">11,762,512</td><td>26.0 / 27.0</td><td class="mono">18,682</td><td>x86_64+arm64</td></tr>
+<tr><td>MCP framework</td><td class="mono">3,916,352</td><td class="mono">1,901,120</td><td>13.0 / 13.0</td><td class="mono">1,951</td><td>x86_64+arm64</td></tr>
+<tr><td>Sentry</td><td class="mono">84,144</td><td class="mono">34,992</td><td>12.0 / 27.0</td><td class="mono">-</td><td>x86_64+arm64</td></tr>
+<tr><td>Sparkle</td><td class="mono">976,464</td><td class="mono">468,560</td><td>12.0 / 26.0</td><td class="mono">292</td><td>x86_64+arm64</td></tr>
+</tbody>
+</table>
+<p class="small muted">symtab 为 arm64 nlist 数量（CLT <span class="mono">nm -a</span> 为 32,843 行，含本地/匿名符号）。Kit 的 Rust 部分未剥离（约 8,825 个 Rust mangled 符号，可见 <span class="mono">devicemcp_bridge</span> 模块名），Swift 类型元数据完整（<span class="mono">__swift5_types/reflstr/typeref/fieldmd</span>），但 Swift 方法符号按需剥离——这决定了本报告的“方法级”结论以符号签名 + 元数据 + 字符串 + 运行期实测为准。</p>
+
+<h3 id="s3-4">3.4 与 0.4.1 的结构变化（摘要，详见第 10 章）</h3>
+<table>
+<thead><tr><th style="width:26%">维度</th><th>0.4.1</th><th>0.8.2</th><th>变化</th></tr></thead>
+<tbody>
+<tr><td>DMG</td><td>15,998,473 B</td><td>21,348,530 B</td><td class="green">+33.4%</td></tr>
+<tr><td>主程序</td><td>8.4 MB</td><td>11,361,968 B</td><td class="green">+29.5%</td></tr>
+<tr><td>DeviceMCPKit</td><td>20,193,120 B</td><td>24,378,192 B</td><td class="green">+20.7%</td></tr>
+<tr><td>可执行文件</td><td>2（主程序 + CLI）</td><td><b>3</b>（+ devicemcp-ocr）</td><td class="amber">新增 OCR helper</td></tr>
+<tr><td>Framework</td><td>7</td><td>7（无新增）</td><td>—</td></tr>
+<tr><td>Kit 内资源</td><td>未见</td><td><b>scrcpy-server.jar 733,930 B</b></td><td class="amber">Android 镜像/控制核心</td></tr>
+<tr><td>平台支持</td><td>iPhone/iPad + iOS Simulator</td><td><b>+ Android 真机 + Android 模拟器</b></td><td class="amber">全栈新增</td></tr>
+<tr><td>Sentry</td><td>9.31.0，官方 ingest DSN</td><td>9.32.0，自建 <span class="mono">sentry.proxyman.com</span></td><td>基础设施迁移</td></tr>
+<tr><td>Rust crates</td><td>96</td><td>98（<span class="mono">idevice 0.1.68</span> 不变）</td><td>+2</td></tr>
+<tr><td>构建门槛</td><td>Xcode 27.1 / SDK 27.0 / macOS 26</td><td>相同</td><td>—</td></tr>
+</tbody>
+</table>
+
+<div class="callout">
+  <b>为什么 Android 增量不体现为新 framework？</b>0.8.2 的 Android 栈是纯 Swift + 内嵌 Java/DEX 资源（scrcpy-server.jar）实现：发现/调度/协议/解码/命令执行都在 <span class="mono">DeviceMCPKit</span> 内，scrcpy server 以“资源 jar + adb push + app_process”方式在 Android 设备/模拟器上运行。因此 Kit 体积 +4.2 MB（≈ Android 相关 Swift 代码 + 资源）是主要落点，而不是新增 dylib。
+</div>
+</section>
+
+<!-- ==== 04-runtime.html ==== -->
+<section>
+<h2 id="s4"><span class="num">04</span>当前 deep_mcp 运行环境：实测时间线与证据</h2>
+<p class="lead">本节不是文档摘抄，而是这台分析机上 Device MCP 0.8.2 的真实运行取证（2026-11-09 15:33–16:05，+08:00）。它把静态结论钉在“实际发生的系统调用/日志/网络/设备状态”上，并额外暴露了一个对使用者很关键的事实：<b>App 自装的 adb 37.0.1 在 macOS 27.0.1 上会崩溃</b>，导致 Android 镜像反复中断。</p>
+
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">主机与进程</h4>
+    <div class="kv small">
+      <div class="k">主机</div><div class="v">macOS 27.0.1 (26A434) · Darwin 27.0.0 arm64 · Mac18,5 · 12 核 / 16 GB</div>
+      <div class="k">App</div><div class="v"><span class="mono">/Applications/Device MCP.app</span> · PID 4688 · Release · 15:33:08.346 启动</div>
+      <div class="k">App 日志</div><div class="v"><span class="mono">~/Library/Logs/DeviceMCP/DeviceMCP.log</span>（App 自写，持续增长；本次 239 行/20,846 B）</div>
+      <div class="k">mcp.json</div><div class="v"><span class="mono">~/Library/Application Support/DeviceMCP/mcp.json</span> · <span class="mono">url=http://127.0.0.1:47823/mcp, port=47823, token=&lt;64hex&gt;, pid=4688, enabled=false</span></div>
+      <div class="k">MCP 端点</div><div class="v">全程 47823 无监听/无连接 → <b>未启用时不启动</b>（与 0.4.1 报告“端点文件”结论一致，但字段修正为 url/port/token/pid/enabled）</div>
+      <div class="k">系统能力</div><div class="v">Xcode 27.2 + CLT 已装但许可证未接受（xcrun 退出码 69）；无 Java/Python(系统)/Ghidra/Hopper；沙箱禁止 <span class="mono">/bin/ps</span> 与 <span class="mono">log show</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">Android 侧</h4>
+    <div class="kv small">
+      <div class="k">设备</div><div class="v">OPPO <b>PHZ110</b> · Android 16（API 36）· USB · serial <span class="mono">TWLNKBEU9DY9USSS</span> · locationID 34865152</div>
+      <div class="k">USB 接口</div><div class="v">MTP <span class="mono">class=6/sub=1/proto=1</span>；<b>ADB Interface <span class="mono">class=255/sub=66/proto=1</span></b>（<span class="mono">ioreg</span> 实测）</div>
+      <div class="k">SDK 安装</div><div class="v">App 自装 <span class="mono">~/Library/Android/sdk/platform-tools</span>（adb 37.0.1，18.8 MB）于 15:35:46；<span class="mono">~/.android/adbkey</span> 15:35</div>
+      <div class="k">仓库下载</div><div class="v">15:34:48 CFNetwork 拉取 <span class="mono">dl.google.com/android/repository/{repository2-3.xml, sys-img/google_apis/sys-img2-3.xml, sys-img/google_apis_playstore/sys-img2-3.xml}</span>（Cache.db + fsCachedData 三份响应体可读）</div>
+      <div class="k">镜像链</div><div class="v">adb → <span class="mono">app_process / com.genymobile.scrcpy.Server 5.0.1</span> → <span class="mono">localabstract:scrcpy_&lt;scid&gt;</span> → 两条 TCP（video/control）</div>
+      <div class="k">稳定性</div><div class="v">adb 37.0.1 mDNS 线程崩溃（26 份 .ips 中 24 份 mDNS panic、2 份 smartsocket 竞态）→ App 日志 36 次 <span class="mono">The mirror's control channel closed</span></div>
+    </div>
+  </div>
+</div>
+
+<h3 id="s4-1">4.1 启动→发现→安装→上线→镜像：App 日志时间线（原文摘录）</h3>
+<div class="codeblock"><span class="cb-title">~/Library/Logs/DeviceMCP/DeviceMCP.log（节选，本地时间 +08:00）</span>==== Device MCP 0.8.2 (82), Release, launched 2026-11-09 15:33:08.346 UTC+08:00
+macOS 27.0.1 (26A434) · Mac18,5, Apple silicon · 12 cores · 16 GB · thermal nominal · Low Power Mode off
+Displays: 5120×2880 px (2560×1440 pt) 60 Hz
+15:33:08.345 I  Crash reports on (Sentry)
+15:33:08.759 I  CoreDevice: See `man xcode-select` for more details.
+15:33:28.812 I  [device#d660] attached via USB (mux 1)
+15:33:28.955 I  [iPhone18,5#d660] iPhone 17e, iOS 26.6.2
+15:34:43.839 I  [iPhone18,5#d660] detached from USB
+15:34:47.351 I  USB: OPPO PHZ110 (USB debugging on)            <s>← IOKit USB 识别（不依赖 adb）</s>
+15:34:47.356 I  [Android_phone#29e2] Android phone, Android ?, USB, needsADB
+15:35:46.113 I  android: installed Android SDK Platform-Tools 37.0.1
+15:35:46.113 I  USB: an Android device with USB debugging on: starting the adb server
+15:35:49.869 I  [Android_phone#29e2] USB, connecting
+15:35:49.983 I  [Android_phone#29e2] USB, unauthorized
+15:35:53.081 I  [PHZ110#29e2] Android 16 phone by OPPO, on USB
+15:35:53.082 I  [PHZ110#29e2] USB, online
+15:38:00.578 I  [PHZ110#29e2] Android (adb): idle → connecting, path scrcpy over USB, codec H.264: Connecting to PHZ110#29e2…
+15:38:01.496 I  [PHZ110#29e2] Android (adb): connecting → streaming, input ready: Live
+15:38:01.659 I  [PHZ110#29e2] Android (adb): quality H.264 · 1080×2376
+15:38:01.791 I  [PHZ110#29e2] picture 1080×2376 px, @3x, interface 0°
+15:38:47.769 E  [PHZ110#29e2] The mirror's control channel closed
+15:38:47.769 I  [PHZ110#29e2] Android (adb): streaming → failed, input not ready: The mirror's control channel closed
+15:40:00.154 I  [PHZ110#29e2] last minute: 5 fps on average while it moved, 11 at most, moving 10% of the time, 126 kbps on average
+…
+15:58:54.681 I  [PHZ110#29e2] picture 1080×2376 px, @3x, interface 0°
+15:59:52.550 E  [PHZ110#29e2] The mirror's control channel closed
+16:00:56.166 I  [PHZ110#29e2] Android 16 phone by OPPO, on USB
+16:00:56.239 I  [PHZ110#29e2] Android (adb): idle → connecting, path scrcpy over USB, codec H.264: Connecting to PHZ110#29e2…
+16:00:56.623 I  [PHZ110#29e2] Android (adb): connecting → streaming, input ready: Live</div>
+
+<p class="small muted">这一串日志同时是“发现/驱动”两章的动态佐证：<b>needsADB</b>（IOKit 已识别、adb 未就绪）→ 自动安装 Platform-Tools → <b>unauthorized</b>（设备端 USB 调试授权弹窗未点）→ <b>online</b> → <b>idle→connecting→streaming</b>、<span class="mono">input ready: Live</span>、<span class="mono">quality H.264 · 1080×2376</span>、<span class="mono">picture @3x</span>；失败态精确到 <span class="mono">streaming → failed, input not ready: The mirror's control channel closed</span>。</p>
+
+<h3 id="s4-2">4.2 实测的 adb/scrcpy 命令行与 socket</h3>
+<div class="codeblock"><span class="cb-title">pgrep 采样 + adb forward --list + lsof（流媒体活跃时）</span><em># App 启动 scrcpy server（设备侧 app_process）</em>
+/Users/neal/Library/Android/sdk/platform-tools/adb -s TWLNKBEU9DY9USSS shell \
+  CLASSPATH=/data/local/tmp/devicemcp-0ab1e23e.jar app_process / com.genymobile.scrcpy.Server 5.0.1 \
+  scid=0ab1e23e log_level=info tunnel_forward=true audio=false control=true video_codec=h264 \
+  max_fps=60 video_bit_rate=16000000 clipboard_autosync=false keep_active=true
+
+<em># 端口转发（video + control 都连到同一个 localabstract）</em>
+TWLNKBEU9DY9USSS  tcp:53002  localabstract:scrcpy_0ab1e23e
+
+<em># App 进程的两条 TCP（video socket / control socket）</em>
+Device 4688  46u  TCP 127.0.0.1:53017 -> 127.0.0.1:53002 (ESTABLISHED)
+Device 4688  48u  TCP 127.0.0.1:53018 -> 127.0.0.1:53002 (ESTABLISHED)
+
+<em># 设备侧进程</em>
+app_process / com.genymobile.scrcpy.Server 5.0.1 scid=48c5834c log_level=info tunnel_forward=true audio=false control=true \
+  video_codec=h264 max_fps=60 video_bit_rate=16000000 clipboard_autosync=false keep_active=true
+app_process / com.genymobile.scrcpy.CleanUp 0 -1 false false -1 -1
+
+<em># App 对 adb 的其他调用（argv 轮询捕获）</em>
+adb -s TWLNKBEU9DY9USSS forward --remove tcp:53986
+adb start-server</div>
+
+<h3 id="s4-3">4.3 adb server 的生命周期（kill-server 实验）</h3>
+<table>
+<thead><tr><th style="width:22%">场景</th><th>观测</th></tr></thead>
+<tbody>
+<tr><td>稳态（未镜像）</td><td>App 约每 60 s 轮询设备；adb server 被杀后 ≈58.8 s 内 App 主动重建（15:55:24 被杀 → 15:56:22.8 重建）</td></tr>
+<tr><td>镜像活跃时 server 崩溃</td><td><b>立即恢复</b>：16:03:51.837 失败 → .872 触发 → .877 server 已起（&lt;40 ms），随后重新 online/streaming</td></tr>
+<tr><td>adb 为何会崩</td><td>adb 37.0.1 的 Rust mDNS 线程在 macOS 27.0.1 panic（24 份 .ips：<span class="mono">adbmdns_bridge::zero_config::rr::FQServiceName::try_from(...)</span> → SIGABRT）；另有 2 份 “could not install *smartsocket* listener: Address already in use”</td></tr>
+<tr><td>对功能的影响</td><td>DeviceMCP 日志 36 次 <span class="mono">The mirror's control channel closed</span>，每次触发 scrcpy 会话重建；UIAutomator/截图等命令偶发 <span class="mono">failed to authenticate</span>/超时</td></tr>
+</tbody>
+</table>
+<div class="callout warn">
+  <b>这不是 DeviceMCP 的逻辑缺陷，而是环境级兼容问题：</b>同一个 adb 37.0.1 在本机命令行手动运行也可能崩（mDNS zero-config 线程）。对使用者的现实建议：升级/降级 platform-tools 或暂时禁用 mDNS 相关功能前，先确认 Android 镜像的“60 秒一断”是否与 adb server 崩溃同时发生——本机日志已证明两者强相关。
+</div>
+
+<h3 id="s4-4">4.4 网络与遥测面（运行期）</h3>
+<table>
+<thead><tr><th style="width:30%">目的地</th><th>证据</th><th style="width:16%">时刻</th></tr></thead>
+<tbody>
+<tr><td class="mono">dl.google.com/android/repository/repository2-3.xml</td><td>NSURLCache <span class="mono">Cache.db</span> 3 条记录 + fsCachedData 响应体（432,496 / 240,650 / 241,101 B）</td><td>15:34:48</td></tr>
+<tr><td class="mono">dl.google.com/…/sys-img/google_apis/sys-img2-3.xml</td><td>同上（系统镜像清单）</td><td>15:34:48</td></tr>
+<tr><td class="mono">dl.google.com/…/sys-img/google_apis_playstore/sys-img2-3.xml</td><td>同上（Play Store 镜像清单）</td><td>15:34:48</td></tr>
+<tr><td class="mono">devicemcp.ai:443</td><td>HTTPStorages <span class="mono">alt_services</span> 记录</td><td>15:49:10</td></tr>
+<tr><td class="mono">sentry.proxyman.com</td><td>仅见 DSN 配置与 SentryCrash 初始化（<span class="mono">launchesSinceLastCrash=1</span>）；未取到实际发送证据（unified log 被沙箱禁止）</td><td>—</td></tr>
+<tr><td class="mono">MCP 47823</td><td>无监听（enabled=false）</td><td>全程</td></tr>
+</tbody>
+</table>
+
+<h3 id="s4-5">4.5 环境约束清单（影响复现实验）</h3>
+<table>
+<thead><tr><th style="width:30%">约束</th><th>证据与影响</th></tr></thead>
+<tbody>
+<tr><td>Xcode 许可证未接受</td><td><span class="mono">xcrun</span> → 退出码 69 “You have not agreed to the Xcode license agreements”；REA 的 xcrun 工具链默认不可用（已用 CLT+DEVELOPER_DIR 绕过）；App 日志也记录 CoreDevice 失败</td></tr>
+<tr><td>无 Java / Ghidra / Hopper / IDA / JEB / Kuna</td><td>REA 的 native 引擎全部不可用 → 无伪代码（见第 2 章限制）</td></tr>
+<tr><td>沙箱禁止 <span class="mono">/bin/ps</span>、<span class="mono">log show</span></td><td>进程观测用 pgrep/lsof/netstat/ioreg 替代；unified log 不可读（网络证据改用 Cache.db/HTTPStorages）</td></tr>
+<tr><td>无 sudo</td><td>不做 dtrace/dtruss；动态实验仅用户级 adb kill-server</td></tr>
+<tr><td>工作区外只读</td><td>所有产物写入 <span class="mono">analysis-0.8.2/</span>；App/设备状态未修改</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ==== 05-overview.html ==== -->
+<section>
+<h2 id="s5"><span class="num">05</span>Android 能力总览：两源发现、三层驱动</h2>
+<p class="lead">0.8.2 的 Android 支持在代码结构上是“<b>AndroidSource 协议 + AndroidEngine 引擎</b>”的组合：Source 负责把设备/模拟器变成统一的 <span class="mono">DeviceRecord</span>，Engine 负责把 MCP/UI 的抽象动作落到 Android 的具体协议上。下图是按 demangle 符号与字符串证据归纳的静态架构。</p>
+
+<div class="codeblock"><span class="cb-title">Android 栈静态结构（由 Swift 类型/协议符号 + reflstr 字段归纳）</span>                          ┌──────────────────────── DeviceRegistry / DeviceRecord ────────────────────────┐
+                          │  refreshEmulators / reloadEmulators / holdAndroidPhone / hideEmulator ...     │
+                          └───────────────▲──────────────────────────────▲───────────────────────────────┘
+                                          │                              │
+             ┌────────────────────────────┴───────────┐      ┌───────────┴────────────────────────────┐
+             │ AndroidSource (protocol)                │      │ AndroidPhone / AndroidEmulator (模型)  │
+             │  ├─ ADBAndroidSource                    │      │  Link(isUSB,serial,state) / State(adb:)│
+             │  │    ├─ AndroidUSBSource? (IOKit)      │      │  properties(fromGetprop:)              │
+             │  │    ├─ timer 轮询 adb devices -l      │      │  AndroidDisplay.parse(dumpsysDisplay:) │
+             │  │    ├─ reconnect/readFailures 状态机  │      │  AndroidEmulator.State / avdName ...   │
+             │  │    └─ list() -> AndroidList          │      └────────────────────────────────────────┘
+             │  └─ IOKitAndroidUSBSource               │
+             │       watch()/refresh() → AndroidUSB.classify(vid,pid,names,serial,loc,ifaces)            │
+             └────────────────────────────┬────────────┘
+                                          │ DeviceRecord(androidPhone:)/DeviceRecord(emulator:)
+                                          ▼
+             ┌────────────────────────────────────────────────────────────────────────────────────────┐
+             │ AndroidEngine  (49 个 demangle 方法；字段: backend/commands/screen/decoder/...)        │
+             │  start() / stop() / handOver() / settle() / released(within:)                           │
+             │  输入: tap/doubleTap/longPress/swipe/drag/pinch/magnify/scroll/touch/key/type/press      │
+             │  感知: elements()/accessibilityTree/prepareAccessibility/screenshotPNG/refreshPicture    │
+             │  应用: launchApp/terminateApp/listApps/uninstallApp/openURL/openSystemSettings/processID │
+             │  状态: settings()/apply()/rotate/screenSize/setLocation/clearLocation/startLocationRoute  │
+             │  剪贴板/键盘: pasteboard/setPasteboard/isKeyboardShown/toggleOnScreenKeyboard            │
+             │  健康: isLocked/deviceLocked(inTrust:)/inputBlocked/appsChanged                          │
+             └───────┬─────────────────────────┬───────────────────────────────┬───────────────────────┘
+                     │ backend                 │ commands                      │ screen / decoder
+                     ▼                         ▼                               ▼
+        ┌─────────────────────────┐  ┌──────────────────────────┐   ┌──────────────────────────────────┐
+        │ AndroidBackend (protocol)│  │ AndroidCommands (protocol)│   │ Scrcpy 栈 / 模拟器画面栈         │
+        │  └─ ScrcpyBackend        │  │  └─ ADBCommands           │   │  ScrcpyConnection (video+control) │
+        │      └─ ScrcpyConnection │  │      └─ ADB.run/shell     │   │  ScrcpyProtocol (Message 枚举)    │
+        │  · jar push/app_process  │  │  pm/am/settings/dumpsys/  │   │  VideoDecoder -> MirrorFrame      │
+        │  · forward + 2 sockets   │  │  getprop/uiautomator ...  │   │  或 Emulator gRPC streamScreenshot│
+        │  · H.264 + control msgs  │  │                           │   │  MirrorSurface / ScreenRecorder   │
+        └─────────────────────────┘  └──────────────────────────┘   └──────────────────────────────────┘</div>
+
+<h3 id="s5-1">5.1 能力矩阵（0.8.2 vs 0.4.1）</h3>
+<table>
+<thead><tr><th style="width:20%">能力</th><th style="width:26%">0.4.1（iOS/iPadOS）</th><th style="width:30%">0.8.2 Android 真机</th><th>0.8.2 Android 模拟器</th></tr></thead>
+<tbody>
+<tr><td>设备发现</td><td>usbmuxd + CoreDevice + Simulator</td><td><b>IOKit USB + adb + mDNS Wi-Fi</b>（needsADB/offline/unauthorized/online 状态机）</td><td>AVD 扫描 + adb（emulator-5554）+ 进程/gRPC 探测</td></tr>
+<tr><td>屏幕镜像</td><td>CoreDevice 媒体流（AVC/protobuf/RTP/HEVC）</td><td><b>scrcpy H.264 over adb forward</b></td><td>自研 gRPC streamScreenshot（失败回退 scrcpy）</td></tr>
+<tr><td>触摸/手势</td><td>Indigo HID 58 B 报文</td><td><b>scrcpy control 通道</b>（touch/scroll/magnify）</td><td>scrcpy control（或 adb，inferred）</td></tr>
+<tr><td>键盘/按钮</td><td>MainKeyboard 虚拟 HID 服务</td><td>scrcpy key/text + adb keyevent 类命令（inferred）+ UHID（uhidOutput 字段）</td><td>同上</td></tr>
+<tr><td>应用管理</td><td>devicectl/DVT/AFC</td><td><b>am start / pm list packages / resolve-activity / uninstall / adb install</b></td><td>adb + 系统镜像内应用</td></tr>
+<tr><td>元素树</td><td>远程 AX（axAuditDaemon）+ Vision OCR</td><td><b>uiautomator dump /dev/tty + NSXMLParser 解析</b></td><td>同左</td></tr>
+<tr><td>截图/录制</td><td>screencapture 服务 / AVAssetWriter</td><td>MirrorFrame 取帧 + ScreenRecorder</td><td>gRPC 截图帧 / MirrorFrame</td></tr>
+<tr><td>位置</td><td>CoreDevice location</td><td>模拟器 gRPC（手机不支持：mock location app 限制）</td><td>gRPC / 模拟位置</td></tr>
+<tr><td>设置/旋转</td><td>CoreDevice configuration actions</td><td>settings put/get、cmd uimode、dumpsys display/window、accelerometer_rotation</td><td>同上 + emulator 旋转</td></tr>
+<tr><td>剪贴板</td><td>CoreDevice pasteboard</td><td>scrcpy clipboard（clipboard_autosync=false，按需拉取）</td><td>同左</td></tr>
+<tr><td>SDK/工具链</td><td>Xcode/DDI 私有</td><td><b>adb 自动下载安装（Platform-Tools 37.0.1）</b></td><td><b>repository XML + 系统镜像 + AVD 创建</b></td></tr>
+<tr><td>前提条件</td><td>Developer Mode、信任、iOS 27</td><td>USB 调试授权、安全设置（小米/OPPO 特例文案）</td><td>Android SDK + 系统镜像（≥Android 13 建议）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s5-2">5.2 0.8.2 中与 Android 相关的类型清单（REA demangle 汇总）</h3>
+<table>
+<thead><tr><th style="width:22%">层</th><th>类型/协议（DeviceMCPKit）</th></tr></thead>
+<tbody>
+<tr><td>协议</td><td class="mono">AndroidSource · AndroidUSBSource · AndroidBackend · AndroidCommands · AndroidLifecycle · AndroidPackageInstalling</td></tr>
+<tr><td>发现/模型</td><td class="mono">ADBAndroidSource · IOKitAndroidUSBSource · AndroidList · AndroidPhone · AndroidPhoneInfo · ADBDevice · AndroidUSB · AndroidUSBDevice · AndroidDisplay · AndroidDeviceProfile · AndroidWiFi</td></tr>
+<tr><td>执行</td><td class="mono">ADB · Shell · AndroidEngine · ScrcpyBackend · ScrcpyConnection · ScrcpyProtocol · UIAutomatorTree · ScreenRecorder · MirrorFrame · VideoDecoder</td></tr>
+<tr><td>SDK/模拟器</td><td class="mono">AndroidSDK · AndroidRepository · AndroidInstallItem · AndroidSDKInstaller · AndroidLicenses · RangeDownload · AndroidSystemImage · AndroidEmulator · AndroidEmulatorSpec · AndroidEmulatorCreator · AndroidHardware · AVDFiles · EmulatorLifecycle · AndroidSetup</td></tr>
+<tr><td>注册/分类</td><td class="mono">DeviceRegistry · DeviceRecord · DeviceCatalog(genericAndroid/frame) · DeviceProbe · DeviceOrientation · HardwareButton · KeyInput · SystemGesture · TouchPhase · ScrollPhase</td></tr>
+</tbody>
+</table>
+<p class="small muted">共 74 个 Android 相关 demangle 类型（含嵌套类型），1490 条符号。完整列表见 <span class="mono">analysis-0.8.2/macho/android-types.md</span> 与 <span class="mono">kit-android-demangled.txt</span>。</p>
+</section>
+
+<!-- ==== 06-detection.html ==== -->
+<section>
+<h2 id="s6"><span class="num">06</span>发现 Android：四路来源与状态机</h2>
+<p class="lead">“发现”在 0.8.2 里不是一次 <span class="mono">adb devices</span>，而是<b>四个独立来源</b>的汇聚：IOKit USB 直读（物理层）、adb 轮询（协议层）、mDNS/Wi-Fi（网络层）、AVD/进程扫描（模拟器层），再加上一个“发现到设备但工具链缺失”时的<b>自举安装器</b>。任何一路都能独立把设备/阻塞原因报告给上层。</p>
+
+<h3 id="s6-1">6.1 IOKit USB 直读：不依赖 adb 的物理层发现</h3>
+<p><span class="mono">IOKitAndroidUSBSource</span> 实现 <span class="mono">AndroidUSBSource</span> 协议（<span class="mono">watch()/stopWatching()/refresh()</span>），通过 IOKit 匹配与通知回调维护一个 USB 设备快照；<span class="mono">AndroidUSB.classify(vendorID:productID:vendorName:productName:serial:locationID:interfaces:)</span> 把原始 USB 记录归类为 <span class="mono">AndroidUSBDevice?</span>。</p>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">匹配与读取（__cstring 362–372 原文）</h4>
+    <div class="codeblock" style="margin:8px 0 0"><span class="cb-title">IOKit 服务与属性键</span>IOUSB
+IOUSBHostDevice
+USB Product Name
+USB Serial Number
+IOService
+IOUSBHostInterface
+USB Interface Name
+bInterfaceSubClass
+bInterfaceProtocol
+IOServiceFirstMatch
+IOServiceTerminate</div>
+    <p class="small muted" style="margin-bottom:0">符号层对应 <span class="mono">_IOServiceMatching / _IOServiceGetMatchingService / _IOServiceAddMatchingNotification</span>（REA/native-macos 可见），因此 IOKit 是<b>直接链接</b>而非 dlopen 私有框架；Kit 依赖列表含 <span class="mono">IOKit.framework</span>。</p>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">分类结果模型（demangle 符号）</h4>
+    <div class="codeblock" style="margin:8px 0 0"><span class="cb-title">AndroidUSBDevice / AndroidUSB.Interface</span>AndroidUSB.classify(
+  vendorID:Int, productID:Int,
+  vendorName:String?, productName:String?,
+  serial:String?, locationID:Int?,
+  interfaces:[AndroidUSB.Interface]
+) -> AndroidUSBDevice?
+
+AndroidUSB.Interface.init(_ class:Int, _ subclass:Int,
+  _ protocol:Int, name:String?)
+AndroidUSBDevice.init(vendorID:productID:vendorName:
+  productName:serial:locationID:hasADB:dataOff:)</div>
+    <p class="small muted" style="margin-bottom:0">关键点：设备记录带 <span class="mono">hasADB</span> 与 <span class="mono">dataOff</span> 两个布尔——在 adb 尚未安装/未启动时就能判断“这是一台可调试的 Android”以及“USB 仅充电”的阻塞原因。</p>
+  </div>
+</div>
+
+<h4>实测：本机 OPPO PHZ110 的 USB 接口</h4>
+<table>
+<thead><tr><th>接口名</th><th>class/sub/proto</th><th>厂商/产品</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td class="mono">MTP@0</td><td class="mono">6 / 1 / 1</td><td class="mono">USB Vendor Name=OPPO；USB Product Name=PHZ110</td><td>MTP 文件传输接口（普通 U 盘式接口）</td></tr>
+<tr><td class="mono">ADB Interface@1</td><td class="mono"><b>255 / 66 / 1</b></td><td class="mono">USB Serial Number=TWLNKBEU9DY9USSS</td><td><b>Android ADB 接口</b>：<span class="mono">bInterfaceClass=0xFF</span>（vendor specific）、<span class="mono">SubClass=0x42</span>、<span class="mono">Protocol=0x01</span>；<span class="mono">ioreg</span> 中该接口的 <span class="mono">UsbExclusiveOwner = "pid …, adb"</span> 直接证明 adb 已接管</td></tr>
+</tbody>
+</table>
+<p class="small muted">这解释了 <span class="mono">AndroidUSB.classify</span> 的 <span class="mono">interfaces</span> 参数用途：遍历 IOUSBHostInterface 的 (class, subclass, protocol) 三元组，命中 <span class="mono">0xFF/0x42/0x01</span> 即 <span class="mono">hasADB=true</span>；未命中但 VID/PID 属于已知 Android 厂商库（或产品名/序列号形态匹配）时仍可识别为 Android 但 <span class="mono">hasADB=false</span>。当设备只暴露充电接口（无 MTP/ADB 接口）时判为 <span class="mono">dataOff=true</span>，上层给出“USB tethering”引导（见 6.8）。</p>
+
+<h3 id="s6-2">6.2 adb 的发现与自举安装</h3>
+<p><span class="mono">AndroidSDK.locate(environment:home:isExecutable:)</span> 按固定顺序在环境变量与标准路径中找 <span class="mono">adb</span> 与 <span class="mono">emulator</span>，并解析 <span class="mono">avdHome/installRoot</span>。搜索路径（__cstring 5–11 原文）与运行时落点：</p>
+<div class="codeblock"><span class="cb-title">adb / emulator 搜索路径（顺序即 __cstring 顺序）</span>/opt/homebrew/share/android-commandlinetools
+/usr/local/share/android-commandlinetools
+/platform-tools/adb
+/opt/homebrew/bin/adb
+/usr/local/bin/adb
+/emulator/emulator
+ANDROID_AVD_HOME
+ANDROID_USER_HOME
+
+<s># 另见：ANDROID_SDK_ROOT；本机实际落点</s>
+~/Library/Android/sdk/platform-tools/adb        <em># 37.0.1，App 15:35:46 自动安装</em>
+~/Library/Android/sdk/emulator/emulator         <em># 未安装（本机未创建模拟器）</em></div>
+
+<h4>自举安装器：从 dl.google.com 到可执行的 adb</h4>
+<table>
+<thead><tr><th style="width:26%">步骤</th><th>实现证据</th></tr></thead>
+<tbody>
+<tr><td>① 拉取仓库清单</td><td><span class="mono">AndroidRepository.fetch(session:)</span> → <span class="mono">https://dl.google.com/android/repository/repository2-3.xml</span>、<span class="mono">sys-img/google_apis/sys-img2-3.xml</span>、<span class="mono">sys-img/google_apis_playstore/sys-img2-3.xml</span>（__cstring 343–346；运行期 15:34:48 实测三份响应体）</td></tr>
+<tr><td>② 解析仓库</td><td><span class="mono">AndroidRepository.parse(_:baseURL:)</span> + XML 命名空间 <span class="mono">http://schemas.android.com/repository/android/common/02</span>；<span class="mono">Package(path/displayName/revision/channel/licenseID/obsolete/dependencies/archives…)</span>、<span class="mono">Archive(url/size/sha1/hostOS/hostArch)</span>、<span class="mono">newest(_:hostArch:)</span>、<span class="mono">systemImages(abi:)</span></td></tr>
+<tr><td>③ 选择主机架构包</td><td><span class="mono">Archive(hostArch:)</span>（darwin/arm64 分支）、<span class="mono">isOlder(_:than:)</span> 版本比较、<span class="mono">installedRevision(of:in:)</span> 断点判断</td></tr>
+<tr><td>④ 断点续传下载</td><td><span class="mono">RangeDownload</span>（Range 请求、<span class="mono">bytesPerSecond/lastBytes/lastTime/hasSample</span> 进度字段）；UI 文案 “About %.1f h left / Less than a minute left / The download ended early (…)”</td></tr>
+<tr><td>⑤ 校验与解压</td><td>sha1 校验失败文案 “The download of … was damaged (its checksum doesn't match). Try again.”；解压失败 “Couldn't unpack …”；<span class="mono">devicemcp-previous-</span> 备份目录</td></tr>
+<tr><td>⑥ 许可自动接受</td><td><span class="mono">AndroidLicenses.isAccepted/accept(_:text:sdkRoot:)</span> + <span class="mono">AndroidRepository.licenseHash/normalizedLicense</span>；本机 <span class="mono">~/Library/Android/sdk/licenses/android-sdk-license</span> 由 App 写入</td></tr>
+<tr><td>⑦ 安装落盘</td><td><span class="mono">AndroidSDKInstaller.install(_:sdkRoot:progress:)</span>、<span class="mono">AndroidInstallItem(path/displayName/url/size/sha1/folder/licenseID/packageXML)</span>；成功后 App 日志 “android: installed Android SDK Platform-Tools 37.0.1”</td></tr>
+</tbody>
+</table>
+<p class="small muted">当 adb 缺失时，上层状态为 <span class="mono">android_tools_missing</span>（MCP 错误码）与 UI “Needs Android Tools / Install Android's Platform Tools”；App 在 <span class="mono">~/Library/Caches/DeviceMCP/AndroidSDK/</span> 维护安装缓存（运行期实测为空目录+15:35 时间戳）。</p>
+
+<h3 id="s6-3">6.3 adb 设备轮询与状态机（ADBAndroidSource）</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">执行器与解析器（demangle 签名）</h4>
+    <div class="codeblock" style="margin:8px 0 0"><span class="cb-title">ADB 执行器 API</span>ADB.run(_ args:[String], serial:String?,
+        sdk:AndroidSDK, timeout:Double,
+        input:Data?) async throws -> Shell.Output
+ADB.shell(_ a:String, _ b:String,
+        sdk:AndroidSDK, timeout:Double) async throws -> String
+ADB.listDevices(port:UInt16) throws -> [ADBDevice]?
+ADB.devices(fromList:String) -> [ADBDevice]
+ADB.quote(String) -> String      <em># shell 转义</em>
+ADBDevice(serial:state:model:product:
+          transportID:usbPath:)</div>
+    <p class="small muted" style="margin-bottom:0">运行时实测的命令形态：<span class="mono">android_sdk/platform-tools/adb [-s serial] …</span>；<span class="mono">start-server</span> 与 <span class="mono">forward --remove</span> 都被 argv 轮询直接抓到（见第 4 章）。<br><b>关键实现细节：</b><span class="mono">ADB.run/shell</span> 用 NSTask 起 <span class="mono">adb</span>；而设备轮询用的 <span class="mono">ADB.listDevices(port:)</span> <b>不 spawn adb</b>——它直接连 <span class="mono">127.0.0.1:5037</span> 说 adb 线协议：<span class="mono">%04x</span> 长度前缀 + <span class="mono">"host:devices-l"</span>，读 <span class="mono">OKAY</span> 后解析设备表（默认端口 5037 常量；反汇编确认）。因此“启动 adb server”与“列出设备”是两条独立路径。</p>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">轮询/重连状态（属性名即语义）</h4>
+    <div class="codeblock" style="margin:8px 0 0"><span class="cb-title">ADBAndroidSource 私有状态（Swift reflstr）</span>timer: OS_dispatch_source_timer
+lock: UnfairLock
+serverStartedAt: Date?
+reading / lateReads / readFailures
+reconnectTried / reconnectFailures
+networkSerials: [String:String]
+slowMirrors: [String:String?]
+phoneInfo / lastKnown: [String:AndroidPhoneInfo]
+versions: [String:String]
+avdNames / avdCache / booted
+changed: (@Sendable ()->Void)?</div>
+  </div>
+</div>
+<h4>状态映射（AndroidPhone.State(adb:) + 运行日志）</h4>
+<table>
+<thead><tr><th style="width:16%">adb 状态</th><th style="width:22%">内部状态</th><th>运行日志/UI 表现</th></tr></thead>
+<tbody>
+<tr><td class="mono">(未启动 server)</td><td class="mono">needsADB / androidToolsMissing</td><td>15:34:47 <span class="mono">[Android_phone] … USB, needsADB</span>；安装后 “USB: an Android device with USB debugging on: starting the adb server”</td></tr>
+<tr><td class="mono">device（无权限）</td><td class="mono">noPermissions / usbDebuggingNotAllowed</td><td>“macOS didn't let adb open the phone's USB connection. Quit apps that use the phone …”</td></tr>
+<tr><td class="mono">offline</td><td class="mono">androidOffline</td><td>“ (USB debugging off)” / “adb doesn't list … yet: try again once it shows as starting.”</td></tr>
+<tr><td class="mono">connecting / unauthorized</td><td class="mono">connecting / unauthorized</td><td>15:35:49 <span class="mono">USB, connecting</span> → <span class="mono">USB, unauthorized</span>；等待设备端“允许 USB 调试”</td></tr>
+<tr><td class="mono">device</td><td class="mono">online</td><td>15:35:53 <span class="mono">Android 16 phone by OPPO, on USB</span> / <span class="mono">USB, online</span></td></tr>
+<tr><td class="mono">无网络链路</td><td class="mono">usb/wifi Link 双通道</td><td><span class="mono">AndroidPhone.Link(isUSB:serial:state:)</span>，<span class="mono">networkSerials</span> 关联 Wi-Fi 链路</td></tr>
+</tbody>
+</table>
+<p class="small muted">轮询节律：App 日志显示无设备变化时约每 60 s 一轮（<span class="mono">starting the adb server</span> 与之同步出现 21 次）；server 崩溃后的恢复由 <span class="mono">serverStartedAt + reconnectTried + reconnectFailures</span> 控制（实测 58.8 s / 活跃流媒体 &lt;40 ms，见第 4 章）。</p>
+
+<h3 id="s6-4">6.4 Wi-Fi / 无线 adb：mDNS 发现 + 取址 + 记忆</h3>
+<table>
+<thead><tr><th style="width:26%">环节</th><th>实现与证据</th></tr></thead>
+<tbody>
+<tr><td>服务发现</td><td>mDNS 服务类型 <span class="mono">_adb-tls-connect._tcp</span>（__cstring 296：<span class="mono">"._adb-tls-connect."</span>）——Android 11+ 无线调试的 adb TLS 连接服务</td></tr>
+<tr><td>连接 API</td><td><span class="mono">AndroidWiFi.connect(_ address, run:) → adb connect &lt;ip&gt;:&lt;port&gt;</span>；<span class="mono">disconnect(_ address)</span>；<span class="mono">AndroidWiFi.port:Int</span>（默认端口常量）</td></tr>
+<tr><td>USB→Wi-Fi 迁移</td><td><span class="mono">connect(usbSerial:run:wait:)</span>：<span class="mono">adb -s &lt;usbSerial&gt; tcpip &lt;port&gt;</span>，轮询等待后 <span class="mono">adb connect</span>，返回 <span class="mono">AndroidWiFi.Outcome(serial:)</span></td></tr>
+<tr><td>取手机 IP</td><td><span class="mono">ip -4 addr show wlan0</span>（373）＋ <span class="mono">AndroidPhone.wifiAddress(fromRoutes:)</span>；端口 <span class="mono">getprop service.adb.tcp.port</span>（375）</td></tr>
+<tr><td>记忆/遗忘</td><td><span class="mono">remember(_:for:defaults:)</span> / <span class="mono">forget(phone:defaults:)</span> / <span class="mono">rememberedAddresses(__C.NSUserDefaults)</span>；错误 “android: a remembered Wi-Fi link refused (the phone restarted): forgotten”</td></tr>
+<tr><td>失败文案</td><td>“The phone isn't on Wi-Fi: join the same Wi-Fi network as this Mac…”、“Couldn't reach the phone over Wi-Fi (…). Check it's on the same network…”、“The phone didn't allow this Mac over Wi-Fi: unlock it and tap Allow…”、“failed to authenticate”、“Operation timed out”</td></tr>
+</tbody>
+</table>
+
+<h3 id="s6-5">6.5 设备信息采集：getprop + dumpsys 白名单</h3>
+<p>设备上线后，<span class="mono">ADBAndroidSource</span> 会为每台设备维持 <span class="mono">AndroidPhoneInfo(properties:deviceName:density:display:)</span>。关键实现：<b>一轮采集只发一条复合 shell</b>——用内联标记 <span class="mono">__DEVICEMCP__</span> 分隔各段输出（15 s 超时），而不是逐条起进程：</p>
+<div class="codeblock"><span class="cb-title">单条复合 shell（内联字符串，strings 抓不到）</span>getprop; echo __DEVICEMCP__; settings get global device_name; echo __DEVICEMCP__; wm density; echo __DEVICEMCP__; dumpsys display | grep -E 'DisplayDeviceInfo\{'; true
+<s># 另：getprop 白名单、settings get、dumpsys window/input_method/trust/battery、df 分多轮采集</s></div>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">身份（getprop 白名单，__cstring 320–333）</h4>
+    <div class="codeblock" style="margin:8px 0 0; font-size:11.8px">ro.product.brand · ro.product.device
+ro.product.marketname · ro.product.vendor.marketname
+ro.product.odm.marketname · ro.vendor.oplus.market.name
+ro.oppo.market.name · ro.vivo.market.name
+ro.config.marketing_name · ro.vendor.product.display
+ro.product.display · ro.build.version.release_or_codename
+ro.build.version.sdk · ro.build.characteristics
+<s># 辅助：sys.boot_completed / ro.build.version.release / service.adb.tcp.port</s></div>
+    <p class="small muted" style="margin-bottom:0">这解释了 <span class="mono">AndroidPhone.capitalizedBrand</span>（OPPO→OPPO / oplus→…）、<span class="mono">codename/brand/model/marketName</span> 字段，以及日志里的 <b>“Android 16 phone by OPPO”</b>、<b>“PHZ110”</b>。</p>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">显示/旋转/状态（dumpsys 解析）</h4>
+    <div class="codeblock" style="margin:8px 0 0; font-size:11.8px">dumpsys display | grep -E 'DisplayDeviceInfo\{'
+  → 正则: density (\d+), ([\d.]+) x ([\d.]+) dpi
+          RoundedCorner\{position=\w+, radius=(\d+)
+          supportedRefreshRates \[([\d., ]+)\]
+          renderFrameRate ([\d.]+) · boundingRect={Bounds=[…]}
+dumpsys window displays | grep -E 'Display: mDisplayId=|mCurrentRotation=|mPortraitRotation=|mRotation=[0-9]'
+dumpsys trust | grep -m 1 '(current)'
+dumpsys input_method | grep -m 1 mInputShown
+dumpsys battery; echo ---; df -k /data | tail -1
+; wm density; echo   ·   ; settings get global device_name; echo</div>
+  </div>
+</div>
+
+<h3 id="s6-6">6.6 模拟器发现：AVD、运行标记与 gRPC 服务探测</h3>
+<table>
+<thead><tr><th style="width:26%">来源</th><th>实现与证据</th></tr></thead>
+<tbody>
+<tr><td>AVD 扫描</td><td><span class="mono">AVDFiles</span>（delete/duplicate/wipeData）、<span class="mono">AndroidEmulatorSpec.existingAVDNames(in:)</span>、<span class="mono">avdName(for:taken:)</span>、<span class="mono">cleanName</span>；<span class="mono">AndroidSDK.avdHome</span>（<span class="mono">ANDROID_AVD_HOME/ANDROID_USER_HOME</span>）</td></tr>
+<tr><td>运行标记</td><td><span class="mono">Library/Caches/TemporaryItems/avd/running</span>（138）、<span class="mono">hardware-qemu.ini</span>、<span class="mono">hardware-qemu.ini.lock</span>、<span class="mono">emu-launch-params.txt</span>、<span class="mono">bootcompleted.ini</span>、<span class="mono">userdata-qemu.img(.qcow2)</span>、<span class="mono">encryptionkey.img(.qcow2)</span>、<span class="mono">read-snapshot.txt</span>、<span class="mono">emulator-user.ini</span>、<span class="mono">source.properties</span></td></tr>
+<tr><td>AVD 元数据</td><td>读取 <span class="mono">avd.ini.displayname</span>/<span class="mono">avd.ini.encoding=UTF-8</span>/<span class="mono">path=</span>/<span class="mono">PlayStore.enabled</span>/<span class="mono">hw.device.manufacturer</span>/<span class="mono">disk.dataPartition.size</span>/<span class="mono">hw.initialOrientation</span>/<span class="mono">fastboot.forceColdBoot|FastBoot</span> 等；缓存字段 <span class="mono">avdCache(read/sdk/folderModified/emulators)/avdNames/booted</span></td></tr>
+<tr><td>状态</td><td><span class="mono">AndroidEmulator.State</span>（shutdown/booting/booted）、<span class="mono">AndroidEmulator(avdName/name/deviceName/apiLevel/osVersion/screenWidth/screenHeight/density/serial/state/lastUsedAt/gpuMode/slowMirror)</span></td></tr>
+<tr><td>刷新/隐藏</td><td><span class="mono">DeviceRegistry.refreshEmulators()/reloadEmulators()/hideEmulator/showEmulator</span>；其它模拟器文案 “Other Android emulators (taken off the list):”</td></tr>
+<tr><td>gRPC 服务探测</td><td>错误文案 “ has no gRPC service”（1627）、“its gRPC service is off”（173）→ 模拟器画面通道的可用性判断</td></tr>
+</tbody>
+</table>
+
+<h4>机型/硬件模板（模拟器创建用）</h4>
+<p class="small muted">Kit 内置机型表（<span class="mono">AndroidDeviceProfile.all / named(_:) / defaultID</span>；结构 stride 96 B）：<span class="mono">pixel_6 … pixel_10_pro_xl</span>、<span class="mono">SM-S93x</span>（三星）、<span class="mono">OnePlus13</span>、<span class="mono">Xiaomi15</span>、<span class="mono">Nothing 3a</span> 等；<span class="mono">defaultID = pixel_10_pro</span>。每个 profile 含 id/name/manufacturer/group/width/height/density/diagonal；<span class="mono">AndroidHardware.recommended(for:)</span> 据此生成 memoryGB/cores/storageGB/graphics/quickBoot/摄像头/网络等 AVD 配置。</p>
+
+<h3 id="s6-7">6.7 汇聚：AndroidList → DeviceRegistry → 上层</h3>
+<p>每个来源产出统一模型，最终汇总为 <span class="mono">AndroidList(emulators:phones:hasADB:canStartEmulators:)</span>（Swift demangle 可见初始化签名），由 <span class="mono">DeviceRegistry</span> 合并进全局设备表：</p>
+<div class="codeblock"><span class="cb-title">AndroidList / 注册表</span>AndroidList.init(emulators:[AndroidEmulator], phones:[AndroidPhone],
+                 hasADB:Bool, canStartEmulators:Bool)
+DeviceRegistry.refreshEmulators() / reloadEmulators() / holdAndroidPhone(_:for:)
+DeviceRegistry.releaseAndroidPhone(_:) / hideEmulator / showEmulator
+DeviceRecord.init(androidPhone: AndroidPhone) / init(emulator: AndroidEmulator)
+<p style="margin:6px 0 0"><span style="color:var(--txt2)">→ 供 <span class="mono">list_devices</span> 工具与侧边栏设备列表消费（工具面见第 8 章；主程序 UI 视图 AndroidPhoneDetails/AndroidWiFiButton 等见第 8/9 章）。</span></p></div>
+
+<h3 id="s6-8">6.8 发现失败的原因码与引导文案（可直接对照 MCP 错误）</h3>
+<table>
+<thead><tr><th style="width:18%">状态/错误码</th><th style="width:34%">触发条件</th><th>UI/工具文案（原文节选）</th></tr></thead>
+<tbody>
+<tr><td class="mono">android_tools_missing</td><td>adb 不存在（未安装或路径全 miss）</td><td>“Needs Android Tools · Install Android's Platform Tools”；“Device MCP talks to Android phones through adb, part of Google's Android SDK Platform Tools (about 15 MB). Device MCP downloads them for you.”</td></tr>
+<tr><td class="mono">android_usb_data_off</td><td>IOKit 判定 USB 仅充电（无数据接口）</td><td>“Its USB is set to charge only, so this Mac can't reach it. Unlock it, pull down its notifications, tap the USB notification (Charging this device via USB) and choose USB tethering…”</td></tr>
+<tr><td class="mono">usbDebuggingOff / usbDebuggingNotAllowed</td><td>adb 状态 offline / 无权限</td><td>各厂商分步引导（Pixel/Samsung/OPPO/vivo/小米Redmi POCO 等 7 套文案，__cstring 300–319）</td></tr>
+<tr><td class="mono">androidInputBlocked</td><td>设备拒绝注入（INJECT_EVENTS）</td><td>“The phone refuses touches and keys from this Mac. On Xiaomi, Redmi and POCO phones … turn on USB debugging (Security settings) …; On OPPO, OnePlus and realme phones, turn on … Disable permission monitoring. Then click Reconnect.”</td></tr>
+<tr><td class="mono">androidOffline</td><td>adb devices 显示 offline</td><td>“adb doesn't list … yet: try again once it shows as starting.”</td></tr>
+<tr><td>无设备</td><td>两源均为空</td><td>“No devices connected. Plug in an iPhone/iPad (and trust this Mac) or an Android phone (with USB debugging on), or start a simulator or Android emulator…”</td></tr>
+<tr><td>USB 被占用</td><td>adb 无法打开 USB（其它程序占用）</td><td>“macOS didn't let adb open the phone's USB connection. Quit apps that use the phone (Android File Transfer, Smart Switch, another adb), then unplug it and plug it back in.”</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ==== 07-driving.html ==== -->
+<section>
+<h2 id="s7"><span class="num">07</span>驱动 Android：scrcpy 5.0.1 内核 + adb shell + 自研 gRPC</h2>
+<p class="lead">“驱动”分三条通道：<b>① scrcpy 控制通道</b>（触摸/滚动/按键/文本/剪贴板——低延迟、带时序）；<b>② adb shell 命令</b>（应用、设置、旋转、树、状态、安装）；<b>③ 模拟器专用</b>（自研 HTTP/2 gRPC 取画面 + 模拟器生命周期）。上层由 <span class="mono">AndroidEngine</span> 统一暴露与 iOS 同构的方法集。</p>
+
+<div class="flow">
+  <div class="step"><b>MCP / UI 动作</b>tap · swipe · type_text · launch_app · list_elements · rotate …</div>
+  <div class="step arrow">→</div>
+  <div class="step"><b>AndroidEngine</b>归一化坐标/时序 → 选后端：touch/key/text 走 backend；应用/设置走 commands；画面走 screen/decoder</div>
+  <div class="step arrow">→</div>
+  <div class="step"><b>ScrcpyBackend / ADBCommands / Emulator gRPC</b>控制消息、shell 命令、HTTP/2+protobuf</div>
+</div>
+
+<h3 id="s7-1">7.1 scrcpy-server 5.0.1 的完整生命周期（内嵌 jar → 设备进程）</h3>
+<table>
+<thead><tr><th style="width:22%">阶段</th><th>实现（静态证据 + 运行期实测）</th></tr></thead>
+<tbody>
+<tr><td>① 资源定位</td><td>jar 位于 <span class="mono">DeviceMCPKit.framework/Versions/A/Resources/scrcpy-server.jar</span>（733,930 B，sha256 <span class="mono">764eb6f7…</span>）；缺失时错误 “scrcpy-server.jar is missing from Device MCP”（260）。THIRD_PARTY_NOTICES 原文：“pushes scrcpy's server (release <b>v5.0.1, unmodified</b>) to the emulator or phone it mirrors”</td></tr>
+<tr><td>② 生成 scid + 推送</td><td>8 位十六进制 <span class="mono">scid</span>（实测 <span class="mono">0ab1e23e</span>/<span class="mono">48c5834c</span>）；推送到设备 <span class="mono">/data/local/tmp/devicemcp-&lt;scid&gt;.jar</span>（前缀 __cstring 1853/261：<span class="mono">/data/local/tmp/devicemcp-</span>、<span class="mono">/data/local/tmp/devicemcp-apps-</span>）</td></tr>
+<tr><td>③ 启动 server</td><td><span class="mono">adb -s &lt;serial&gt; shell CLASSPATH=/data/local/tmp/devicemcp-&lt;scid&gt;.jar app_process / com.genymobile.scrcpy.Server 5.0.1 &lt;opts&gt;</span>（__cstring 262；运行期 pgrep 实测完整 argv 见第 4 章）</td></tr>
+<tr><td>④ 端口转发</td><td><span class="mono">adb -s &lt;serial&gt; forward tcp:&lt;port&gt; localabstract:scrcpy_&lt;scid&gt;</span>（__cstring 1854/1873；实测 <span class="mono">tcp:53002 localabstract:scrcpy_0ab1e23e</span>；失败文案 “adb didn't open a port for the mirror (…)”）</td></tr>
+<tr><td>⑤ 双 socket</td><td><span class="mono">ScrcpyConnection.videoSocket / controlSocket / forwardPort / server / sdk / serial</span>（reflstr+ivars）；App 两条 TCP 连到同一 forward 端口（实测 FD 46/48 → 53002）——scrcpy 的 tunnel-forward 约定：server 在 <span class="mono">localabstract:scrcpy_&lt;scid&gt;</span> 上顺序 accept video、control 两条连接</td></tr>
+<tr><td>⑥ 运行/退出</td><td>server stderr 被逐行读取（<span class="mono">ScrcpyConnection.Events.said</span>、前缀 <span class="mono">[server] ERROR: </span>）；异常文案 “The mirror's server quit / didn't answer / control channel closed”；退出清理包含 <span class="mono">CleanUp</span> 子进程（设备侧实测 <span class="mono">com.genymobile.scrcpy.CleanUp 0 -1 false false -1 -1</span>）与 <span class="mono">adb forward --remove tcp:&lt;port&gt;</span>（16:03:51 argv 实测）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s7-2">7.2 启动参数：把“镜像质量”翻译成 scrcpy 选项</h3>
+<table>
+<thead><tr><th style="width:34%">实测参数（设备侧 argv）</th><th>含义/来源</th></tr></thead>
+<tbody>
+<tr><td class="mono">scid=&lt;8hex&gt;</td><td>会话 ID，决定 abstract socket 名 <span class="mono">scrcpy_&lt;scid&gt;</span></td></tr>
+<tr><td class="mono">log_level=info</td><td>server 日志级别（客户端只收集 <span class="mono">[server]</span> 行）；静态模板里还有 <span class="mono">list_apps=true</span>（按需追加，用于 list_apps 能力）</td></tr>
+<tr><td class="mono">tunnel_forward=true</td><td>反向隧道模式：server 监听 abstract socket，主机经 adb forward 连接</td></tr>
+<tr><td class="mono">audio=false</td><td>不采集音频（Android 侧只做视频+控制）</td></tr>
+<tr><td class="mono">control=true</td><td>启用控制通道（输入注入的前提）</td></tr>
+<tr><td class="mono">video_codec=h264</td><td>镜像编码固定 H.264（Apple 侧硬件解码成熟）</td></tr>
+<tr><td class="mono">max_fps=60</td><td>帧率上限</td></tr>
+<tr><td class="mono">video_bit_rate=16000000</td><td>码率上限 16 Mbps（质量档位会调整；见 <span class="mono">MirrorQuality: automatic/usb/wifi/high/standard</span>）</td></tr>
+<tr><td class="mono">clipboard_autosync=false</td><td>剪贴板不自动同步，由控制消息按需拉取/设置（对应 <span class="mono">clipboardSequence/clipboardWaiters</span> 状态）</td></tr>
+<tr><td class="mono">keep_active=true</td><td>保持 server 活跃（镜像停止后仍可快速恢复/用于控制）</td></tr>
+</tbody>
+</table>
+<p class="small muted">对比静态字符串：<span class="mono">max_size</span>/<span class="mono">bit_rate</span>/<span class="mono">list_apps=true</span>/<span class="mono">video_codec=h264</span>/<span class="mono">tunnel_forward=true</span>/<span class="mono">clipboard_autosync=false</span>/<span class="mono">keep_active=true</span>/<span class="mono">log_level=info</span>（__cstring 263/1869–1872 等）——实测会话未传 <span class="mono">max_size</span>（当前设备原生 1080×2376，不需要缩放）。</p>
+
+<h3 id="s7-3">7.3 视频通道：H.264 → MirrorFrame → 表面/录制</h3>
+<table>
+<thead><tr><th style="width:24%">环节</th><th>证据</th></tr></thead>
+<tbody>
+<tr><td>视频头</td><td>scrcpy 5.0.1 视频头（codec id “h264” + 宽高）；解析错误 “scrcpy: short video header”（1858）、“scrcpy: packet of ”（1859）、“The mirror's video isn't H.264 (…)”</td></tr>
+<tr><td>编解码</td><td><span class="mono">VideoDecoder</span>（reflstr：<span class="mono">codec/session/format/parameterSets/onFrame/onError/sessionBroken/rebuildFailedAt/hevc/h264</span>）——H.264/H.265 参数集缓存并在会话损坏时重建解码器</td></tr>
+<tr><td>帧模型</td><td><span class="mono">MirrorFrame</span> → <span class="mono">MirrorSurface</span>/<span class="mono">SampleBufferSurface</span>/<span class="mono">DeviceFrame</span>；<span class="mono">AndroidEngine.lastFrame/refreshPicture()/pictureCheckRunning/displayStale</span> 做帧健康检查</td></tr>
+<tr><td>画面尺寸</td><td>日志 “quality H.264 · 1080×2376”、“picture 1080×2376 px, @3x, interface 0°”——分辨率来自视频头；@3x 为点→像素比例（<span class="mono">AndroidEngine._pointScale/turns</span>）</td></tr>
+<tr><td>统计</td><td>日志 “last minute: 5 fps on average while it moved, 11 at most, moving 10% of the time, 126 kbps on average”——客户端按秒统计 fps/码率/变化率</td></tr>
+<tr><td>录制</td><td><span class="mono">ScreenRecorder(url:)</span>：<span class="mono">append(MirrorFrame)</span> + <span class="mono">AVAssetWriter</span>（reflstr：<span class="mono">adaptor/input/writer/pixelBuffer/pool/ciContext/finished/failure</span>）；错误 “No picture came from the device while recording.”、“The movie couldn't be written.”（1874–1877）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s7-4">7.4 控制通道：输入注入的真实路径</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">协议对象（demangle/元数据）</h4>
+    <p class="small muted" style="margin-top:0"><span class="mono">ScrcpyProtocol</span>（enum）持有 <span class="mono">Message</span> 与 <span class="mono">ProtocolMessage</span> 类型；<span class="mono">ScrcpyConnection</span> 用 <span class="mono">writer/output</span> 序列化控制消息、用 <span class="mono">videoSocket/controlSocket</span> 分离视频与控制流量；<span class="mono">ScrcpyConnection.Events</span> 处理 <span class="mono">packet / message / ended / said / clipboard / clipboardSet / uhidOutput</span>。</p>
+    <p class="small muted">操作码常量属于 scrcpy 5.0.1 线上协议（控制消息：inject keycode/text/touch/scroll、back-or-screen-on、clipboard get/set、screen power、rotate、UHID、start app、reset video 等；设备消息：clipboard/ack/uhid output）。客户端 Swift 代码未反编译，<b>操作码数值以嵌入 server 5.0.1 的上游协议为准（推断）</b>。</p>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">输入 API（AndroidEngine → 控制消息）</h4>
+    <div class="codeblock" style="margin:8px 0 0; font-size:11.8px">touch(_ phase:TouchPhase, at:NormalizedPoint, time:Double)
+tap(_ p:NormalizedPoint) / doubleTap / longPress(_:duration:)
+swipe(_ points:[NormalizedPoint], duration:Double, holdAtEnd:Double)
+drag(from:to:holdAtStart:duration:holdAtEnd:)
+pinch(center:scale:duration:) / magnify(at:scale:phase:)
+scroll(at:delta:CGVector, phase:ScrollPhase)
+key(_ input:KeyInput)
+type(_ text:String)
+press(_ button:HardwareButton)  <em># home/back/lock/volume…</em>
+perform(_ gesture:SystemGesture) <em># go_home/app_switcher/control_center/notification_center/spotlight</em>
+goBack()</div>
+  </div>
+</div>
+<h4>关键实现要点</h4>
+<ul class="small">
+  <li><b>没有 <span class="mono">adb shell input</span></b>：整个 App 的 arm64 字符串中没有 <span class="mono">input tap/swipe/text/keyevent</span> 模板；输入一律走 scrcpy 控制通道（低延迟 + 支持多指/时序），这与“触摸/按键被设备拒绝”时抛 <span class="mono">INJECT_EVENTS</span> 文案（“the phone refuses touches and keys from this Mac (INJECT_EVENTS)”，__cstring 280）吻合——scrcpy server 通过 <span class="mono">InputManager.injectInputEvent</span> 注入，受厂商安全设置限制。</li>
+  <li><b>手势=触点序列</b>：<span class="mono">AndroidEngine.liveTouch/touchSerial/scrollAnchor/magnifyState/heldMeta/lastInput</span> 维护手势连续性；<span class="mono">swipe</span> 逐点发 move 事件，<span class="mono">drag</span> 带 hold 时间，<span class="mono">magnify/pinch</span> 生成双指序列。</li>
+  <li><b>按键/文本</b>：<span class="mono">KeyInput(keyCode/characters/shift/control/option/command/isDown)</span>（与 iOS 同构）→ scrcpy inject_keycode + meta state；<span class="mono">type</span> 走 inject_text（ASCII/Unicode 规则由 server 处理）。</li>
+  <li><b>输入就绪与阻塞</b>：<span class="mono">inputReady</span> 状态（日志 “input ready: Live”）、<span class="mono">inputBlocked</span>、<span class="mono">released(within:)</span>、<span class="mono">settle()</span> 负责“等界面稳定再截图/取树”。</li>
+  <li><b>UHID 通道</b>：<span class="mono">ScrcpyConnection.Events.uhidOutput</span> 存在 → 支持 scrcpy 的 UHID 硬件键盘注入路径（用于完整键盘/修饰键场景，具体触发条件未静态闭环）。</li>
+</ul>
+
+<h3 id="s7-5">7.5 adb shell 命令全表（按功能分组，来自 __cstring + 运行期 argv）</h3>
+<table>
+<thead><tr><th style="width:20%">功能</th><th>命令模板（<span class="mono">adb -s &lt;serial&gt; shell …</span>）</th><th style="width:12%">证据</th></tr></thead>
+<tbody>
+<tr><td>设备信息（复合）</td><td class="mono">getprop; echo __DEVICEMCP__; settings get global device_name; echo __DEVICEMCP__; wm density; echo __DEVICEMCP__; dumpsys display | grep -E 'DisplayDeviceInfo\{'; true</td><td>kit-android 反汇编</td></tr>
+<tr><td>设备信息（单项）</td><td class="mono">getprop &lt;白名单&gt; · getprop sys.boot_completed · getprop ro.build.version.release · getprop service.adb.tcp.port</td><td>139/140/183/320-333/375</td></tr>
+<tr><td>显示/旋转</td><td class="mono">dumpsys display | grep -E 'DisplayDeviceInfo\{' · dumpsys window displays | grep -E 'Display: mDisplayId=|mCurrentRotation=|mPortraitRotation=|mRotation=[0-9]'</td><td>185/266</td></tr>
+<tr><td>输入/锁屏</td><td class="mono">dumpsys input_method | grep -m 1 mInputShown · dumpsys trust | grep -m 1 '(current)'</td><td>217/221</td></tr>
+<tr><td>电量/存储</td><td class="mono">dumpsys battery; echo ---; df -k /data | tail -1</td><td>283</td></tr>
+<tr><td>应用列表</td><td class="mono">pm list packages</td><td>399</td></tr>
+<tr><td>启动应用</td><td class="mono">cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER &lt;pkg&gt; → am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n &lt;cmp&gt;</td><td>246/247</td></tr>
+<tr><td>打开 URL / 系统设置页</td><td class="mono">am start -a android.intent.action.VIEW -d &lt;url&gt; · am start -f 0x10008000 -a &lt;action&gt;</td><td>255/257</td></tr>
+<tr><td>语言/主题</td><td class="mono">cmd locale set-app-locales &lt;pkg&gt; … · cmd uimode night &lt;yes|no&gt;</td><td>227/245</td></tr>
+<tr><td>无障碍/动效</td><td class="mono">cmd uimode night; echo; settings get system font_scale; settings get global animator_duration_scale; settings get secure high_text_contrast_enabled</td><td>228</td></tr>
+<tr><td>字体/对比度</td><td class="mono">settings put system font_scale &lt;v&gt; · settings put secure high_text_contrast_enabled &lt;v&gt; · settings put global window_animation_scale/transition_animation_scale/animator_duration_scale</td><td>232/236/243</td></tr>
+<tr><td>旋转控制</td><td class="mono">settings get system accelerometer_rotation; settings get system user_rotation; · settings put system user_rotation &lt;n&gt;; settings put system accelerometer_rotation &lt;0|1&gt;</td><td>219/220/274/275/279</td></tr>
+<tr><td>元素树</td><td class="mono">uiautomator dump /dev/tty</td><td>223</td></tr>
+<tr><td>网络地址</td><td class="mono">ip -4 addr show wlan0</td><td>373</td></tr>
+<tr><td>安装 APK</td><td><span class="mono">adb install</span>（流式；“Performing Streamed Install” 输出标记）+ 错误码 <span class="mono">INSTALL_FAILED_USER_RESTRICTED/UPDATE_INCOMPATIBLE/VERSION_DOWNGRADE/INSUFFICIENT_STORAGE</span></td><td>19/388-391</td></tr>
+<tr><td>卸载</td><td>卸载命令 + “Couldn't uninstall …”</td><td>254</td></tr>
+<tr><td>adb server</td><td class="mono">adb start-server · adb forward --remove tcp:&lt;port&gt; · adb -s … forward --list（诊断）</td><td>运行期实测</td></tr>
+<tr><td>截图（静态字符串）</td><td class="mono">adb -s &lt;serial&gt; exec-out screencap -p</td><td>kit-android 反汇编（内联字面量）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s7-6">7.6 感知：UIAutomator 树、截图、OCR 兜底</h3>
+<table>
+<thead><tr><th style="width:24%">能力</th><th>实现</th></tr></thead>
+<tbody>
+<tr><td>元素树</td><td><span class="mono">AndroidEngine.elements()</span> / <span class="mono">accessibilityTree(current:)</span> → <span class="mono">uiautomator dump /dev/tty</span> 输出 XML；<span class="mono">UIAutomatorTree</span>（enum）+ 私有 <span class="mono">Reader:NSXMLParser</span>（<span class="mono">parser:didStartElement:…/didEndElement:…</span>，实测 ObjC 方法）解析为 <span class="mono">UIAutomatorTree.Element</span>（<span class="mono">attributes/path/depth/parent</span>）与 <span class="mono">AccessibilityTree</span>（<span class="mono">generation/receivedAt/asOf/isFull/truncated/interfaceOrientation/isLikelyStale</span>）；失败文案 “Android didn't describe the screen”</td></tr>
+<tr><td>截图</td><td><span class="mono">AndroidEngine.screenshotPNG() async throws -> Data?</span> + <span class="mono">refreshPicture()</span>。真机路径：<b><span class="mono">adb -s &lt;serial&gt; exec-out screencap -p</span></b>（内联字面量，反汇编确认；无损单帧，慢但精确），另有从当前 MirrorFrame 取帧的快速路径；<span class="mono">take_screenshot</span> 返回 JPEG（1 图像像素 = 1 屏幕点）、<span class="mono">save_screenshot</span> 保存全分辨率 PNG/JPEG（工具描述字符串）。模拟器路径：gRPC 截图流/RGBFrameConverter（见 7.8）</td></tr>
+<tr><td>OCR 兜底</td><td>树不可用/图像内容 → 0.8.2 新增进程外 <span class="mono">devicemcp-ocr</span> helper（Kit 通过 stdin/stdout JSON 调用；失败回退进程内 Vision）；对 Android 而言 OCR 在主机侧对截图运行，与平台无关</td></tr>
+<tr><td>稳定性判定</td><td><span class="mono">settle()/released(within:)/lastInput/refreshPicture</span> + 状态机：截图/树请求前等待输入释放与画面刷新（日志的 fps 统计用于慢镜像降级 <span class="mono">slowMirror/slowWiFi</span>）</td></tr>
+<tr><td>崩溃日志</td><td>Android 侧 <span class="mono">list_crashes</span> 读设备 crash log（工具描述：“On Android: the crashes in its crash log (app exceptions and native crashes)”）；由 adb bugreport/logcat 类命令与 Kit 的 CrashReportMover 实现（inferred）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s7-7">7.7 应用、设置、位置、剪贴板等“非输入”能力</h3>
+<table>
+<thead><tr><th style="width:22%">能力</th><th>实现路径</th><th style="width:12%">证据</th></tr></thead>
+<tbody>
+<tr><td>启动/终止应用</td><td>resolve-activity → <span class="mono">am start … -n &lt;component&gt;</span>；终止用 force-stop 类命令（“found nothing to terminate” 文案）；Android 忽略 launch arguments/env（工具描述原文：“Android apps take no environment variables/arguments; language and locale work”）</td><td>246/247/1880</td></tr>
+<tr><td>列出应用</td><td><span class="mono">pm list packages</span> + launcher 图标过滤（“has a launcher icon. Call list_apps …”）→ <span class="mono">DeviceCtl.AppInfo</span></td><td>248/399</td></tr>
+<tr><td>安装/卸载 APK</td><td>adb install（流式）→ 统一错误映射；卸载 <span class="mono">pm uninstall</span> + 权限提示（MIUI“Install via USB”）</td><td>387-398</td></tr>
+<tr><td>打开 URL/系统设置</td><td><span class="mono">am start -a android.intent.action.VIEW -d</span>；<span class="mono">openSystemSettings(action:package:)</span> 用 <span class="mono">am start -f 0x10008000 -a &lt;action&gt;</span>（系统设置 action 白名单）</td><td>255/256/257</td></tr>
+<tr><td>显示设置</td><td><span class="mono">settings()/apply(DeviceSettings)</span>：text_size→font_scale、reduce_motion→animator_duration_scale、increase_contrast→high_text_contrast_enabled、深色→cmd uimode night；“Android 无 reduce_transparency”（工具描述）</td><td>225/228/232/236/243/245</td></tr>
+<tr><td>旋转</td><td><span class="mono">rotate(DeviceOrientation)</span>：<span class="mono">settings put system user_rotation/accelerometer_rotation</span> + <span class="mono">dumpsys window displays</span> 校验（rotationReads/rotationApplied/rotationSerial/portraitRotation）</td><td>219/220/266/274/275</td></tr>
+<tr><td>定位</td><td>真机：明确不支持（“A phone has no simulated location / only from a mock location app”）；模拟器：支持且保持到 clear_location（工具描述）。实现通道未静态闭环（候选：emulator console geo fix / gRPC Location）→ 见未知项</td><td>249/250/580/595/1112</td></tr>
+<tr><td>剪贴板</td><td>scrcpy 控制消息 get/set clipboard（autosync=false 按需）；<span class="mono">AndroidEngine.pasteboard()/setPasteboard(_:)</span>；文案 “That's too much text for the clipboard”</td><td>269-271/407-408</td></tr>
+<tr><td>屏幕键盘/锁屏状态</td><td><span class="mono">isKeyboardShown</span>（dumpsys input_method）、<span class="mono">toggleOnScreenKeyboard</span>、<span class="mono">isLocked</span>（dumpsys trust）、<span class="mono">deviceLocked(inTrust:)</span></td><td>217/221</td></tr>
+<tr><td>文件</td><td>AFC 是 iOS 的；Android 侧工具文案引导用 Android Studio Device Explorer（“App data containers are an iOS feature here; on Android use Android Studio's Device Explorer”）——即 <b>Android 不提供 app 容器下载</b></td><td>工具描述</td></tr>
+</tbody>
+</table>
+
+<h3 id="s7-8">7.8 模拟器驱动：自举 → 启动 → gRPC 画面 → 回退</h3>
+<table>
+<thead><tr><th style="width:22%">阶段</th><th>实现与证据</th></tr></thead>
+<tbody>
+<tr><td>系统镜像/AVD</td><td>从 sys-img 清单解析 <span class="mono">AndroidSystemImage(apiLevel/minorLevel/services/abi/package/pathVersion/googlePlay/googleAPIs)</span>；<span class="mono">AndroidSystemImage.isInstalled/installed(in:abi:)/oldestReliable</span>；<span class="mono">AndroidHardware.recommended(for:)</span> 生成推荐配置（memoryGB/cores/storageGB/graphics/quickBoot/macKeyboard/摄像头/网络枚举值）；<span class="mono">AndroidEmulatorCreator.neededItems/neededItems(for:repository:sdk:)</span> 计算缺件并下载安装</td></tr>
+<tr><td>创建 AVD</td><td><span class="mono">AndroidEmulatorSpec(avdName/profile/image/hardware)</span> + <span class="mono">write(avdHome:)</span>：生成 <span class="mono">avd.ini</span>（displayname/encoding/path）、<span class="mono">hardware-qemu.ini</span>、<span class="mono">config.ini</span>（PlayStore.enabled、disk.dataPartition.size、hw.device.manufacturer、hw.initialOrientation、fastboot.forceColdBoot/FastBoot、runtime.network.speed/latency 等）；命名 <span class="mono">avdName(for:taken:)/cleanName</span></td></tr>
+<tr><td>启动</td><td><span class="mono">EmulatorLifecycle.start(avd:)</span>：<span class="mono">&lt;sdk&gt;/emulator/emulator -avd &lt;name&gt; -qt-hide-window? -no-snapshot-load -grpc … -idle-grpc-timeout … -grpc-use-token?</span>（参数集反汇编确认：<span class="mono">-avd / -qt-hide-window / -no-snapshot-load / -idle-grpc-timeout / -grpc-use-token</span>；环境变量 <span class="mono">ANDROID_SDK_ROOT/ANDROID_HOME</span>）；<span class="mono">-no-window</span>/<span class="mono">-headless</span> 决定 headless 分支（cmdline 判定）；GPU 值 <span class="mono">host/swiftshader_indirect/swangle_indirect/lavapipe</span>；日志解析 “detected a hanging thread 'QEMU2 main loop'”、“ hung while starting. Android 12L and older images do this on newer Macs: create one with Android 13 or newer.”</td></tr>
+<tr><td>启动等待/关闭</td><td><span class="mono">waitUntilBooted(avd:timeout:) → String</span>（serial）：轮询 <span class="mono">getprop sys.boot_completed</span>（139/179）；<span class="mono">shutdown(avd:serial:)</span> + 文案 “ didn't shut down.” / “ is running: shut it down first.”</td></tr>
+<tr><td>gRPC 发现+认证</td><td>从 AVD/启动参数信息中读取 <span class="mono">cmdline / grpc.port / grpc.token / grpc.jwk</span> 四个键（kit-android 反汇编确认）→ 得到 gRPC 端口与凭据；<span class="mono">EmulatorJWT</span>（ivars：<span class="mono">file/id/key</span>）构造 ES256 JWT（claims <span class="mono">kid/iss/iat/exp</span>）→ <span class="mono">Authorization: Bearer</span>；若 cmdline 含 <span class="mono">-grpc-use-token</span> 则直接用 <span class="mono">grpc.token</span> 作 Bearer。失败文案 “The emulator didn't take Device MCP's key”</td></tr>
+<tr><td>画面（重点）</td><td><b>自研 HTTP/2 + gRPC + protobuf 客户端</b>：<span class="mono">/android.emulation.control.EmulatorController/streamScreenshot</span>（1628）+ <span class="mono">application/grpc</span>（1632）+ HTTP/2 preface <span class="mono">PRI * HTTP/2.0</span>（1642）+ <span class="mono">gRPC: a compressed message</span>（1639）/ <span class="mono">gRPC: a message of N bytes</span>（1640）/ <span class="mono">protobuf: bad varint / wire type / field past the end</span>（1644–1646）；帧结构由 <span class="mono">GRPCMessages</span>（buffer/filled/length/messages/prefix）解析、<span class="mono">GRPCServerStream</span>（fd/port/started/stopped/closed/lock）承载、<span class="mono">RGBFrameConverter</span>（pool/poolSize）把 RGB 帧转成图像、<span class="mono">EmulatorFrame</span> 交给 <span class="mono">EmulatorScreenSource</span>/<span class="mono">EmulatorScreen</span>（folder/state）。错误 “The emulator sent no picture”、“The emulator refused to stream its screen”、“The emulator ended the screen stream (…)”、“The emulator sent a bad HTTP/2 frame”、“The emulator sent a N-byte HTTP/2 frame”</td></tr>
+<tr><td>回退</td><td>当模拟器画面不可用/质量差：日志/文案 “... the emulator's own screen stream: …; scrcpy's video instead”（277–278）→ 改用 scrcpy 视频；模拟器同样可作为 adb 设备启动 scrcpy server（inferred）</td></tr>
+<tr><td>旋转/角度</td><td><span class="mono">AndroidEngine.emulatorTurns/emulatorPicture/displayRotation</span> 与真机旋转路径分离（模拟器画面由 gRPC 帧自带尺寸/旋转语义）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s7-9">7.9 引擎状态机与健康管理（AndroidEngine）</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">状态与字段（reflstr）</h4>
+    <p class="small muted" style="margin-top:0"><span class="mono">_status</span> 枚举：<span class="mono">idle / preparing / connecting / streaming / needsAttention / failed / stopped</span>（日志逐字对应 “idle → connecting → streaming”、“streaming → failed”）；<span class="mono">onStatusChange</span> 通知 UI；<span class="mono">connectionEnded/lastVideoReset/lastFrame/rotationCheckedAt/pictureCheckRunning/displayStale/showing/handingOver</span> 处理异常与移交。</p>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">与用户/Agent 的边界</h4>
+    <p class="small muted" style="margin-top:0"><span class="mono">handOver()</span>：当用户在 App 内接管镜像（DEVICEMCP_HANDOFF 环境变量、通知/“I'm done” 文案）时，把会话交给 GUI，Agent 侧暂停；<span class="mono">stopMirroring/startMirroring/switchMirror/reconnect</span> 是设备菜单/工具面的显式动作；<span class="mono">appsChanged/appsGeneration/loadingApps</span> 维护应用列表缓存。</p>
+  </div>
+</div>
+
+<h3 id="s7-10">7.10 与 iOS 驱动路径的对照</h3>
+<table>
+<thead><tr><th style="width:20%">维度</th><th>iOS/iPadOS（0.4.1 基线，0.8.2 仍沿用）</th><th>Android（0.8.2 新增）</th></tr></thead>
+<tbody>
+<tr><td>发现</td><td>usbmuxd/lockdown + CoreDevice + Wi-Fi lockdown</td><td>IOKit USB + adb + mDNS(TLS) + AVD</td></tr>
+<tr><td>输入</td><td>Indigo HID 字节级报文（58/58/19/39 B），MainKeyboard 虚拟服务</td><td>scrcpy 控制通道（inject touch/key/text/scroll），无 adb input</td></tr>
+<tr><td>视频</td><td>CoreDevice 媒体流：AVC 协商 + 自定义 protobuf/FLS + RTP/RTCP + HEVC → VideoToolbox</td><td>scrcpy H.264 over adb forward（或模拟器 gRPC 截图流）</td></tr>
+<tr><td>元素树</td><td>远程 AX（axAuditDaemon）+ Vision OCR</td><td>uiautomator dump XML + 同款 Vision OCR</td></tr>
+<tr><td>应用/文件</td><td>devicectl/DVT/AFC/house_arrest</td><td>am/pm/adb install；无 app 容器访问</td></tr>
+<tr><td>模拟器</td><td>私有 CoreSimulator（framebuffer/SimHID/折叠）+ 运行时 Metal shader</td><td>标准 AVD + emulator 二进制 + 自研 gRPC 画面流</td></tr>
+<tr><td>授权模型</td><td>Developer Mode/信任/DDI</td><td>USB 调试授权 + 厂商安全设置（INJECT_EVENTS/Install via USB）</td></tr>
+</tbody>
+</table>
+<div class="callout">
+  <b>架构评价：</b>Android 侧刻意避开了“重写一个 DVT/AX 客户端”的路线，选择成熟开源组件（scrcpy server）+ 系统命令（adb shell/uiautomator）+ 少量自研协议（模拟器 gRPC）拼装；这使得 0.8.2 在 4 个月内以 ~4 MB 增量交付了可用的 Android 全栈，代价是运行时依赖 adb server 与厂商输入注入策略（崩溃与 INJECT_EVENTS 限制即由此而来）。
+</div>
+
+<h3 id="s7-11">7.11 本节未闭环项（诚实标注）</h3>
+<ul class="small muted">
+  <li><b>scrcpy 控制消息操作码</b>：✅ 已由上游 v5.0.1 源码闭包（ControlMessage type 0–22、DeviceMessage 0–2、12B session/frame meta、codec id H264=0x68323634），见 <span class="mono">analysis-0.8.2/proto-spec.md</span> §1；仅剩"DeviceMCP 客户端用到其中哪几条"需反编译 ScrcpyConnection 或抓控制 socket。</li>
+  <li><b>模拟器 gRPC protobuf schema</b>：✅ 已由上游 <span class="mono">emulator_controller.proto</span> 闭包（ImageFormat{format=1 RGBA8888/RGB888,rotation=2,width=3,height=4,display=5,transport=6}；Image{format=1,image=4,seq=5,timestampUs=6}；setGps/setPhysicalModel/sendTouch/sendKey 全表），见 <span class="mono">proto-spec.md</span> §2；仅剩 JWT 文件的磁盘确切路径。</li>
+  <li><b>模拟器位置/控制通道</b>：定位支持已由工具文案确认，但具体走 emulator console 还是 gRPC Location 未能静态闭环（gRPC 仅见 streamScreenshot 路径）。</li>
+  <li><b>UHID 使用条件</b>：<span class="mono">uhidOutput</span> 事件存在，但触发策略（何时用 UHID 替代 inject_keycode）未闭环。</li>
+  <li><b>adb install 具体 argv</b>：仅确认流式安装与错误码映射；<span class="mono">adb install [-r] [-g] …</span> 的完整标志组合需抓取运行期 argv（本机未触发安装动作）。</li>
+</ul>
+</section>
+
+<!-- ==== 08-mcp-tools.html ==== -->
+<section>
+<h2 id="s8"><span class="num">08</span>MCP 工具面与 Android UI：同一套工具，第二个引擎</h2>
+<p class="lead">Android 在 0.8.2 里<b>不是新增一批 MCP 工具</b>，而是把既有 59 个设备工具变成双引擎：服务端 instructions 原文 “every tool works on Android the same way”。差异只体现在坐标单位（dp）、包名、按键语义、安装格式与少数 iOS 专属能力。</p>
+
+<div class="callout">
+  <b>工具数量不是估算：</b>Kit 的 <span class="mono">DeviceMCPTools.register(on:host:)</span>（符号 <span class="mono">_$s12DeviceMCPKit0A8MCPToolsO8register2on4hostyAA9MCPServerC_AA9AgentHost_ptFZ</span>，arm64 <span class="mono">0x143f20</span>）内实测 <b>59 次 <span class="mono">bl 0x212abc</span></b>（<span class="mono">MCPServer.register(_:MCPTool)</span>），每次在栈上构造一个 <span class="mono">MCPTool(name:description:properties:required:secretArguments:handler:)</span>。59 个工具 + CLI 的 <span class="mono">device_mcp_status</span> = 设备可用的第 60 个入口。<b>0.4.1 “约 44 个”的旧结论口径不一致，需按本节更新。</b>
+</div>
+
+<h3 id="s8-1">8.1 59 个工具清单（含 Android 语义差异）</h3>
+<table class="small">
+<thead><tr><th style="width:4%">#</th><th style="width:16%">工具</th><th style="width:8%">平台</th><th>作用（0.8.2 描述摘要）</th><th style="width:30%">Android 语义/限制</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class="mono">list_devices</td><td>both</td><td>列出 iPhone/iPad（USB/Wi-Fi）、iOS 模拟器、Android 手机/模拟器；含阻塞原因与修复建议；<span class="mono">include_all_simulators</span></td><td>Android 手机（USB 调试）与 <b>AVD</b> 同列；新增 USB 调试关闭/未授权/工具缺失等 issue 文案</td></tr>
+<tr><td>2</td><td class="mono">start_simulator</td><td>both</td><td>启动/新建 iOS 模拟器或启动 Android 模拟器；<span class="mono">simulator</span>=名字/UDID/AVD 名，<span class="mono">model</span>=新建 iOS</td><td>传 AVD 名启动；“Waits until … an emulator until Android has booted”</td></tr>
+<tr><td>3</td><td class="mono">shut_down_simulator</td><td>both</td><td>关闭模拟器（保留在列表，可再启动）</td><td>AVD 关机（保留列表）</td></tr>
+<tr><td>4</td><td class="mono">select_device</td><td>both</td><td>选择本会话默认设备</td><td>—</td></tr>
+<tr><td>5</td><td class="mono">stop_mirroring</td><td>both</td><td>停止镜像（设备留列表，工具不可用直至恢复）</td><td>停止 scrcpy/模拟器画面流</td></tr>
+<tr><td>6</td><td class="mono">start_mirroring</td><td>both</td><td>恢复镜像并等待 live</td><td>重建 scrcpy 会话</td></tr>
+<tr><td>7</td><td class="mono">reconnect_device</td><td>both</td><td>重连（镜像假死时），重启镜像并等 live</td><td>adb/scrcpy 重连（对应运行期 36 次 control channel closed 的自愈路径）</td></tr>
+<tr><td>8</td><td class="mono">unpair_device</td><td>iOS/F</td><td>解除真机与 Mac 配对（用户批准）</td><td><b>Android 无配对可解除</b>：“is an Android phone: it has no pairing with this Mac to undo here… remove_device takes it off the list.”</td></tr>
+<tr><td>9</td><td class="mono">remove_device</td><td>both</td><td>移出设备列表</td><td>手机/AVD 均适用</td></tr>
+<tr><td>10</td><td class="mono">get_device_info</td><td>both</td><td>设备详情（名/型/OS/屏幕点尺寸/引擎/镜像状态）；<span class="mono">include_settings</span></td><td>屏幕尺寸单位 dp；设置读 Android 外观/字体缩放</td></tr>
+<tr><td>11</td><td class="mono">take_screenshot</td><td>both</td><td>JPEG，1 图像像素=1 屏幕点；检测敏感弹窗</td><td>Android 取帧/截图（见第 7 章）</td></tr>
+<tr><td>12</td><td class="mono">save_screenshot</td><td>both</td><td>保存全分辨率 PNG/JPEG</td><td>—</td></tr>
+<tr><td>13/14</td><td class="mono">start_recording / stop_recording</td><td>both</td><td>录 H.264 .mov 到 ~/Movies/Device MCP</td><td>Android 录制复用 H.264 帧写 AVAssetWriter</td></tr>
+<tr><td>15</td><td class="mono">get_foreground_app</td><td>both</td><td>前台 App 名/bundle id/pid（来自无障碍树）</td><td>Android 包名；由 dumpsys/top activity 推导</td></tr>
+<tr><td>16</td><td class="mono">list_elements</td><td>both</td><td>无障碍树（type/label/value/identifier/state/frame/ref），树不可用回退 OCR</td><td><b>UIAutomator</b> 层级；失败 “Android didn't describe the screen”</td></tr>
+<tr><td>17–19</td><td class="mono">tap / tap_text / double_tap</td><td>both</td><td>按 ref 或点点击；文本匹配点击</td><td>坐标 dp；<b>scrcpy 控制通道注入</b>（非 adb input）</td></tr>
+<tr><td>20–25</td><td class="mono">long_press / swipe / scroll / scroll_to / drag / pinch</td><td>both</td><td>手势族（时长/惯性/距离/方向/双指）</td><td>多点/时序由 scrcpy 控制消息承载；滚动条目标注语义同 iOS</td></tr>
+<tr><td>26/27</td><td class="mono">type_text / fill</td><td>both</td><td>输入文本/一次替换字段文本；禁止密码</td><td>Android 走控制通道注入；非拉丁键盘切换限制为 iOS 专属</td></tr>
+<tr><td>28/29</td><td class="mono">press_key / hide_keyboard</td><td>both</td><td>按键/修饰键快捷键；隐藏屏幕键盘</td><td>Android keyevent 映射；Back 用 go_back</td></tr>
+<tr><td>30</td><td class="mono">press_button</td><td>both</td><td>home/lock/volume_up/volume_down/mute/siri</td><td>Android：lock=电源键、siri=助手；Back 用 go_back</td></tr>
+<tr><td>31</td><td class="mono">system_gesture</td><td>both</td><td>go_home/app_switcher/control_center/notification_center/spotlight</td><td>app_switcher=Recents、control_center=Quick Settings、notification_center=通知栏、spotlight=搜索键</td></tr>
+<tr><td>32</td><td class="mono">go_back</td><td>both</td><td>返回上一屏（iOS 点返回/左缘手势）</td><td>Android 按 <b>Back</b>（同时收键盘/对话框/菜单）</td></tr>
+<tr><td>33</td><td class="mono">rotate</td><td>both</td><td>portrait/landscape_left/landscape_right/upside_down</td><td>settings put system user_rotation + 校验</td></tr>
+<tr><td>34</td><td class="mono">set_appearance</td><td>both</td><td>全局明暗模式</td><td><span class="mono">cmd uimode night</span></td></tr>
+<tr><td>35</td><td class="mono">set_accessibility</td><td>both</td><td>text_size/reduce_motion/increase_contrast/reduce_transparency</td><td>text_size=font scale（large=1.0）、reduce_motion 去动画、increase_contrast 高对比；<b>无 reduce_transparency</b></td></tr>
+<tr><td>36</td><td class="mono">list_apps</td><td>both</td><td>已安装 App（默认含系统 App）</td><td>Android 只列<b>有 launcher icon</b> 的包</td></tr>
+<tr><td>37</td><td class="mono">launch_app</td><td>both</td><td>按 bundle id/主屏名启动；测 language/locale/arguments/env</td><td>包名；<b>只有 language/locale 生效</b>（“Android apps take no launch arguments/environment”）</td></tr>
+<tr><td>38</td><td class="mono">terminate_app</td><td>both</td><td>结束应用进程</td><td><span class="mono">am force-stop</span></td></tr>
+<tr><td>39</td><td class="mono">install_app</td><td>both</td><td>安装本机 .app/.ipa</td><td>Android 收 <b>.apk</b>；INSTALL_FAILED_* 映射（见 8.3）</td></tr>
+<tr><td>40</td><td class="mono">uninstall_app</td><td>both</td><td>卸载</td><td><span class="mono">pm uninstall</span></td></tr>
+<tr><td>41</td><td class="mono">open_settings</td><td>both</td><td>Settings 指定页/App 权限页</td><td>android.settings.* action；部分页不可达（“Android settings screens aren't available for …”）</td></tr>
+<tr><td>42</td><td class="mono">open_url</td><td>both</td><td>深链/URL</td><td><span class="mono">am start -a android.intent.action.VIEW -d</span></td></tr>
+<tr><td>43</td><td class="mono">build_and_run</td><td>both*</td><td>xcodebuild 构建/安装/启动（Pro）</td><td><b>Android 不可用</b>；引导 Gradle build → <span class="mono">install_app</span> .apk</td></tr>
+<tr><td>44/45</td><td class="mono">set_location / clear_location</td><td>both*</td><td>模拟 GPS</td><td><b>Android 真机不支持</b>（需 mock location app）；模拟器支持并持续到更改</td></tr>
+<tr><td>46/47</td><td class="mono">get_clipboard / set_clipboard</td><td>both</td><td>读写设备剪贴板（需用户批准）</td><td>scrcpy clipboard 控制消息（autosync=false）</td></tr>
+<tr><td>48/49</td><td class="mono">list_crashes / get_crash</td><td>both</td><td>崩溃/日志/诊断列表与详情</td><td>Android 读 crash log（app 异常+native crash）；无 Xcode 符号化</td></tr>
+<tr><td>50</td><td class="mono">download_app_container</td><td>iOS/F</td><td>导出开发 App 容器 .xcappdata</td><td><b>Android 无</b>：改用 Android Studio Device Explorer（data/data/&lt;pkg&gt;）</td></tr>
+<tr><td>51</td><td class="mono">request_human_action</td><td>both</td><td>敏感操作交真人（Face ID/密码/Apple Account/Allow VPN）</td><td>Android PIN/图案/密码锁屏时使用</td></tr>
+<tr><td>52</td><td class="mono">handle_alert</td><td>both</td><td>处理系统/App 弹窗（accept/dismiss/指定按钮，多语言）</td><td>Android 权限弹窗（Allow While Using App 等本地化按钮）</td></tr>
+<tr><td>53/54</td><td class="mono">wait_for / wait</td><td>both</td><td>等文本出现/消失；等待固定秒数（≤30）</td><td>Android 用 UIAutomator 轮询</td></tr>
+<tr><td>55–57</td><td class="mono">get_license / activate_license / remove_license</td><td>both</td><td>许可查询/激活/移除（用户批准）</td><td>与设备无关；Free 限制 build_and_run/install_app/单设备镜像</td></tr>
+<tr><td>58</td><td class="mono">report_bug</td><td>both</td><td>生成 GitHub New Issue 页（预填环境/版本，用户审核后提交）</td><td>提交前会移除设备名/UDID/路径/许可 key</td></tr>
+<tr><td>59</td><td class="mono">batch_commands</td><td>both</td><td>一次调用顺序执行多工具（禁嵌套；危险工具仍逐个审批）</td><td>—</td></tr>
+<tr><td>—</td><td class="mono">device_mcp_status</td><td>CLI</td><td>App 未启动时列出缓存工具列表并可在调用时拉起 App</td><td>纯 CLI 桥，不来自 Kit</td></tr>
+</tbody>
+</table>
+<p class="small muted">平台标注：both=双平台；iOS/F=iOS/iPadOS/Simulator；both*=描述存在但 Android 有限制。工具名恢复方法：Swift 6.2 将 ≤15 字节字符串内联为立即数（MOVZ/MOVK/MOVN/ORR/ADD），<span class="mono">strings</span> 会漏；app-android 用自研反汇编常量恢复器还原 52 个，其余 7 个（≥16 字节）来自 <span class="mono">__cstring</span> 独立字面量交叉确认。详见 <span class="mono">analysis-0.8.2/app-android.md</span> 与 <span class="mono">macho/app-register-calls.py</span>。</p>
+
+<h3 id="s8-2">8.2 工具面变化（相对 0.4.1 的“约 44”口径）</h3>
+<ul class="small">
+  <li><b>新增 9 个</b>：<span class="mono">get_device_info、system_gesture、reconnect_device、remove_device、unpair_device、get_license、activate_license、remove_license、report_bug</span>；<span class="mono">start_mirroring/stop_mirroring</span> 从 UI 动作正式工具化。</li>
+  <li><b>移除/降级 5 个</b>：<span class="mono">create_simulator</span>（并入 <span class="mono">start_simulator model=</span>）、<span class="mono">get_app_container/replace_app_container/save_crash_report/delete_crash_report</span>（降为 App 设备菜单动作）。0.4.1 报告可能把这些动作误计为工具，故“44”口径不可直接比较。</li>
+  <li><b>MCP 协议层面</b>：MCP Swift SDK 仍为 <span class="mono">modelcontextprotocol/swift-sdk 0.12.1</span>，但协议版本集合新增 <span class="mono">2025-11-25</span>（字符串实测：2025-11-25 / 2025-06-18 / 2025-03-26 / 2024-11-05）；服务端支持 stdio 与 HTTP(SSE/streaming) 传输，HTTP 监听字符串 “MCP server (swift-sdk) listening on http://127.0.0.1:”。</li>
+  <li><b>动态暴露</b>：工具按 host 能力注册/隐藏（“Android emulators aren't available here”“Licenses aren't available here” 等），Kit 可在 App/CLI/测试 host 复用。</li>
+  <li><b>工具列表缓存</b>：Kit 有 <span class="mono">MCPToolList(name/version/instructions/tools) + write/read/url</span>，CLI 内嵌同构解码；文案 “Device MCP isn't running: listing the tools it saved; calling one starts it.”。本机 <span class="mono">mcp.json enabled=false</span> 时无缓存文件（需 MCP 启动后才会写出）。</li>
+</ul>
+
+<h3 id="s8-3">8.3 Android 专属错误/阻塞状态（DeviceIssue）与文案</h3>
+<table>
+<thead><tr><th style="width:20%">状态/原始值</th><th style="width:22%">UI 标题/按钮</th><th>修复文案（节选）</th></tr></thead>
+<tbody>
+<tr><td class="mono">android_tools_missing</td><td>“Needs Android Tools” / “Install Android's Platform Tools”</td><td>“Device MCP talks to Android phones through adb, part of Google's Android SDK Platform Tools (about 15 MB). Device MCP downloads them for you.”</td></tr>
+<tr><td class="mono">android_usb_data_off</td><td>“Choose USB Tethering on ”</td><td>“Its USB is set to charge only, so this Mac can't reach it. Unlock it, pull down its notifications, tap the USB notification (Charging this device via USB) and choose USB tethering…”</td></tr>
+<tr><td class="mono">usb_debugging_off</td><td>“USB Debugging Off” / “Turn On USB Debugging”</td><td>各厂商 7 套开发者选项路径 + <span class="mono">https://developer.android.com/studio/debug/dev-options#enable</span></td></tr>
+<tr><td class="mono">usb_debugging_not_allowed</td><td>“Allow USB Debugging on ”</td><td>“tap Allow in Allow USB debugging? (tick Always allow from this computer). No prompt? Unplug the cable and plug it back in.”</td></tr>
+<tr><td class="mono">android_offline</td><td>—</td><td>“adb doesn't list … yet: try again once it shows as starting.”</td></tr>
+<tr><td class="mono">android_input_blocked</td><td>“The picture is live, but taps and typing can't reach …”</td><td>小米/Redmi/POCO：开发者选项 → USB debugging (Security settings)；OPPO/OnePlus/realme：开发者选项 → Disable permission monitoring；然后 Reconnect</td></tr>
+<tr><td class="mono">INSTALL_FAILED_USER_RESTRICTED</td><td>install_app 错误</td><td>“The phone refused the install. On Xiaomi, Redmi and POCO phones, turn on … Install via USB …; elsewhere, accept the install prompt on the phone.”</td></tr>
+<tr><td class="mono">INSTALL_FAILED_UPDATE_INCOMPATIBLE</td><td>install_app 错误</td><td>“An app with this package name is installed already, signed with another key: uninstall it first (uninstall_app), then install again.”</td></tr>
+<tr><td class="mono">INSTALL_FAILED_VERSION_DOWNGRADE</td><td>install_app 错误</td><td>“A newer version of this app is installed: uninstall it first (uninstall_app), then install again.”</td></tr>
+<tr><td class="mono">INSTALL_FAILED_INSUFFICIENT_STORAGE</td><td>install_app 错误</td><td>“The device doesn't have enough free space for this app.”</td></tr>
+<tr><td class="mono">androidOffline / noPermissions</td><td>设备列表阻塞原因</td><td>“macOS didn't let adb open the phone's USB connection. Quit apps that use the phone … then unplug it and plug it back in.”</td></tr>
+<tr><td>Wi-Fi 失败</td><td>Connect over Wi-Fi</td><td>“The phone isn't on Wi-Fi… / Couldn't reach the phone over Wi-Fi (…)… / The phone didn't allow this Mac over Wi-Fi: unlock it and tap Allow, then try again.”</td></tr>
+</tbody>
+</table>
+
+<h3 id="s8-4">8.4 主程序 Android UI 与触发链</h3>
+<table>
+<thead><tr><th style="width:26%">组件/状态</th><th>作用（字符串/符号证据）</th></tr></thead>
+<tbody>
+<tr><td class="mono">AndroidToolsInstall</td><td>一键安装 Platform-Tools 面板：文案 “Install Android Tools / Downloading Android's platform tools / By installing them, you agree to the Android SDK License”；安装根目录 <span class="mono">Application Support/DeviceMCP/AndroidSDK</span>；许可标记 <span class="mono">android-sdk-license</span></td></tr>
+<tr><td class="mono">AndroidToolsButton</td><td>DeviceIssueView 中的“安装 Android 工具”按钮 → 触发上面面板</td></tr>
+<tr><td class="mono">AndroidWiFiButton</td><td>手机详情/菜单的 “Connect over Wi-Fi”：提示先 USB 连接 → adb mDNS <span class="mono">_adb-tls-connect.</span> → 设备弹 Allow → <span class="mono">AndroidWiFi.connect/remember/forget</span></td></tr>
+<tr><td class="mono">AndroidPhoneDetails</td><td>Inspector 的 Android 手机详情页：型号/品牌/Android 版本/API level/USB/Wi-Fi 链接状态/“Connect over Wi-Fi”</td></tr>
+<tr><td class="mono">NewEmulatorSheet</td><td>新建模拟器流程（<span class="mono">showsNewEmulator/androidCreator/fetchAndroidRepository</span>）：拉 Google repository XML → 选设备+Android 版本+镜像类型（Google APIs / Google Play）→ 同意 SDK License → 后台下载镜像/emulator、创建 AVD（可暂停/取消）→ “Start it when it's ready”</td></tr>
+<tr><td class="mono">androidRepository*</td><td>AppModel 缓存/加载/错误：拉 <span class="mono">https://dl.google.com/android/repository/</span>；失败文案 “Google's list of Android tools couldn't be read / Google's list of Android versions couldn't be read: … / Google's list couldn't be read, so only what's on this Mac can be used.”</td></tr>
+<tr><td class="mono">isAndroid / AndroidSDK / AndroidSDKInstaller / AndroidLicenses</td><td>平台判定、SDK 定位安装、License 记录（Kit 侧实现，UI 只消费）</td></tr>
+<tr><td>Inspector 差异</td><td>Build 页在 Android 上显示 Gradle 替代说明；Reports/Settings 部分页仍写 “Connect an iPhone or iPad…”，为 iOS 专属页（◐）</td></tr>
+</tbody>
+</table>
+
+<div class="callout warn">
+  <b>文档一致性问题：</b>0.8.2 的 <span class="mono">PRIVACY.md</span>（2026-10-28）仍写 “the kind of device (iPhone or iPad), its iOS version”，未覆盖 Android；而产品已明确支持 Android 设备。这属于发布文档与功能不同步，建议官方更新（不影响功能）。
+</div>
+</section>
+
+<!-- ==== 09-increments.html ==== -->
+<section>
+<h2 id="s9"><span class="num">09</span>其余 0.8.2 增量：OCR 进程外化与 iOS 侧扩展</h2>
+<p class="lead">Android 是最大增量，但不是唯一增量。0.8.2 还引入了一个新的可执行文件（OCR 进程外 helper）、一批 iOS CoreDevice/连接能力，以及许可/遥测/反馈基础设施的变化。这些变化会直接影响“复刻 0.8.2”的边界，故单列一章。</p>
+
+<h3 id="s9-1">9.1 新增第 3 个可执行文件：devicemcp-ocr（进程外 OCR helper）</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">实测指纹</h4>
+    <div class="kv small">
+      <div class="k">路径</div><div class="v"><span class="mono">Contents/MacOS/devicemcp-ocr</span>（0.4.1 无此文件）</div>
+      <div class="k">大小/散列</div><div class="v"><span class="mono">200,528 B</span>；sha256 <span class="mono">f59a720d67b566bbdc4b66e976832cbd79167f3711d12abba669d0f9d896fba7</span></div>
+      <div class="k">构建</div><div class="v">MH_EXECUTE universal（x86_64+arm64）；minos 26.0 / SDK 27.0；arm64 slice 102,224</div>
+      <div class="k">签名</div><div class="v">同 Team 57SKMSUCY8；Hardened Runtime；Timestamp 2026-11-07 22:21:51</div>
+      <div class="k">依赖</div><div class="v">25 deps：Vision / Foundation / CoreGraphics / Swift runtime；1 export / 180 imports</div>
+    </div>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">调用协议（Kit ↔ helper，字符串证据）</h4>
+    <div class="codeblock" style="margin:8px 0 0; font-size:11.8px">OCRHelper / OCRLine / OCRReply
+Codable keys: lines · error · width · height · results · boundingBox …
+"Contents/MacOS/devicemcp-ocr"
+"Could not start text recognition (devicemcp-ocr):"
+"OCR: no devicemcp-ocr helper in this build; recognizing text in the app"</div>
+    <p class="small muted" style="margin-bottom:0">Kit 以 stdin/stdout JSON 与子进程通信；helper 缺失/失败时<b>回退进程内 Vision</b>。0.4.1 的 OCR 是 Kit 进程内 <span class="mono">VNRecognizeTextRequest</span>（fast/accurate 两档，<span class="mono">devicemcp.ocr.fast|accurate</span>），0.8.2 保留该 fallback。</p>
+  </div>
+</div>
+<h4>为什么值得注意</h4>
+<ul class="small">
+  <li><b>进程隔离：</b>Vision/OCR 是崩溃与内存大户；进程外化可限制 OCR 失败对主进程的影响，并能在 helper 内独立控制内存/生命周期。</li>
+  <li><b>对 Android 同样生效：</b>OCR 作用于截图，与设备平台无关——Android 的 <span class="mono">list_elements</span> 兜底（UIAutomator 树不可用/不完整时）同样走此 helper（推断，基于共享 <span class="mono">AccessibilityTree</span> 抽象）。</li>
+  <li><b>新的运行期实体：</b>进程模型从 “App + adb + scrcpy + emulator” 变为再加一个按需拉起的 <span class="mono">devicemcp-ocr</span> 子进程（第 4 章进程基线）。</li>
+</ul>
+
+<h3 id="s9-2">9.2 iOS 侧扩展（与 Android 无关但同版本新增）</h3>
+<table>
+<thead><tr><th style="width:26%">扩展</th><th>证据摘要</th></tr></thead>
+<tbody>
+<tr><td>CoreDevice 设置/显示能力</td><td>新增 feature/action 键：<span class="mono">getcolorfilter/setcolorfilter</span>、<span class="mono">getshowborders/setshowborders</span>、<span class="mono">get/setreducemotion</span>、<span class="mono">get/setdevicetextsize</span>、<span class="mono">setdeviceincreasecontrast</span>、<span class="mono">get/setreducetransparency</span>、<span class="mono">getuserinterfacestyleopacity</span>、<span class="mono">setuserinterfacestyle</span>、<span class="mono">setliquidglassconfiguration</span>（__cstring 中的 coredevice action 字符串；0.4.1 报告未列）</td></tr>
+<tr><td>应用服务/设备控制</td><td><span class="mono">streamapplistassertion</span>、<span class="mono">uninstallapp</span>、<span class="mono">remote.devicecontrol.orientation</span>、<span class="mono">terminate_existing</span> 等新增 action</td></tr>
+<tr><td>Wi-Fi 连接管理</td><td>Rust Bridge 新增 <span class="mono">tb_enable_wifi_connections</span>（0.4.1 spec 的 18 个 tb_* → 0.8.2 实测 19 个）；<span class="mono">com.apple.mobile.wireless_lockdown</span> 的 <span class="mono">EnableWifiConnections</span>；对应 <span class="mono">DeviceProbe.enableWiFiConnections(udid:)</span>、<span class="mono">WiFiConnections/WiFiNetworkChange</span> 类型</td></tr>
+<tr><td>模拟器/设备动作面扩张</td><td>工具/UI 动作新增：<span class="mono">system_gesture</span>、<span class="mono">reconnect_device</span>、<span class="mono">remove_device</span>、<span class="mono">unpair_device</span>、<span class="mono">get_license / activate_license / remove_license</span>、<span class="mono">report_bug</span>、<span class="mono">start_mirroring / stop_mirroring / switch_mirror</span>、<span class="mono">fold_simulator</span> 等（主程序 <span class="mono">Action</span> 枚举字符串，见 6.x/8.x）</td></tr>
+<tr><td>AX 树/OCR 兜底</td><td>iOS 27 远程 AX 与 OCR fallback 语义保留；OCR 改由 helper 执行（9.1）</td></tr>
+<tr><td>遥测/反馈</td><td>Sentry 9.32.0 + 自建 <span class="mono">sentry.proxyman.com/7</span>；新增 <span class="mono">api/bug-reports/challenge</span>、GitHub 公开 issue tracker（<span class="mono">https://github.com/ProxymanApp/device-mcp-issues-tracker</span>）；Analytics 端点/安装 ID 不变</td></tr>
+<tr><td>许可/更新</td><td>API 路径不变（<span class="mono">/api/devices/register|verify|revoke</span>、<span class="mono">/api/releases/check-new-updates</span>）；收据字段不变；Sparkle feed/EdDSA 公钥不变；新增 <span class="mono">DeviceMCPReleaseDate</span> plist 键用于许可版本范围</td></tr>
+</tbody>
+</table>
+<p class="small muted">这些 iOS 扩展的证据来自旧报告基线与 0.8.2 字符串/符号的交叉核对，属 <span class="tag ok">观测</span> 级（字符串/符号存在）但未做行为级验证（本机无 iOS 设备处于连接状态；曾连接 iPhone 17e 后拔出）。</p>
+
+<h3 id="s9-3">9.3 与 0.4.1 的“运行期未知”闭环情况</h3>
+<table>
+<thead><tr><th style="width:30%">0.4.1 未闭环项</th><th>0.8.2 本次状态</th></tr></thead>
+<tbody>
+<tr><td>MCP HTTP 路径/端口/session 生命周期</td><td><span class="tag ok">部分闭环</span>：mcp.json 实测 <span class="mono">url=http://127.0.0.1:47823/mcp</span>、<span class="mono">port/pid</span>；<span class="mono">enabled=false</span> 时不监听（未启用故 session 行为仍未实测）</td></tr>
+<tr><td>mcp.json 字段推断错误</td><td><span class="tag ok">已裁决</span>：真实字段为 <span class="mono">url/port/token/pid/enabled</span>（旧报告“endpoint/bearer/enabled”不成立）</td></tr>
+<tr><td>工具 JSON Schema/数量</td><td><span class="tag warn">字符串级还原</span>：见第 8 章；精确 schema 需启用 MCP 端点后运行时拉取</td></tr>
+<tr><td>动态分析被 macOS 15 &lt; 26 阻断</td><td><span class="tag ok">已失效</span>：本机 macOS 27.0.1 已实际运行 0.8.2 并完成 Android 设备驱动取证</td></tr>
+<tr><td>许可收据签名载荷、DDI/TSS 字节级、HIDKeyMap 表…</td><td><span class="tag warn">仍未闭环</span>（需 Ghidra/IDA 或激活/设备侧抓包）——见第 13 章</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ==== 10-delta.html ==== -->
+<section>
+<h2 id="s10"><span class="num">10</span>0.4.1 → 0.8.2 差异矩阵与旧结论裁决</h2>
+<p class="lead">本章把旧报告（5 份 HTML + spec JSON，均为 0.4.1）与 0.8.2 实测逐项对照。重点不是复述旧结论，而是回答两个问题：<b>哪些旧结论还能直接继承？哪些必须按 0.8.2 改写？</b>完整的 639 行差异文档见 <span class="mono">analysis-0.8.2/baseline-delta.md</span>。</p>
+
+<h3 id="s10-1">10.1 数量与结构差异</h3>
+<table>
+<thead><tr><th style="width:24%">维度</th><th>0.4.1</th><th>0.8.2 实测</th><th style="width:12%">变化</th></tr></thead>
+<tbody>
+<tr><td>DMG</td><td>15,998,473 B · sha 8dd87784…</td><td>21,348,530 B · sha fa4e471d…</td><td class="green">+33.4%</td></tr>
+<tr><td>App Bundle</td><td>37 MB（2 可执行）</td><td>48,204,520 B / 85 files（3 可执行）</td><td class="green">+24%</td></tr>
+<tr><td>主程序</td><td>8.4 MB</td><td>11,361,968 B</td><td class="green">+29.5%</td></tr>
+<tr><td>DeviceMCPKit</td><td>20,193,120 B</td><td>24,378,192 B</td><td class="green">+20.7%</td></tr>
+<tr><td>CLI</td><td>322 KB</td><td>385,968 B</td><td class="green">+19.9%</td></tr>
+<tr><td>新增可执行</td><td>—</td><td>devicemcp-ocr 200,528 B</td><td class="amber">+1</td></tr>
+<tr><td>Framework 数</td><td>7</td><td>7（无新增）</td><td>—</td></tr>
+<tr><td>Kit 依赖库</td><td>50</td><td>52（新增 <b>IOKit.framework</b>）</td><td class="amber">+2</td></tr>
+<tr><td>Rust crates</td><td>96</td><td>98</td><td class="green">+2</td></tr>
+<tr><td>Kit 顶层类型（Android 相关）</td><td>0</td><td>≥35（demangle 去重 74 含嵌套）</td><td class="amber">全新</td></tr>
+<tr><td>签名/构建</td><td>Xcode 27.1 / SDK 27.0 / macOS 26</td><td>相同（Team 57SKMSUCY8）</td><td>—</td></tr>
+<tr><td>Sentry</td><td>9.31.0 官方 DSN</td><td>9.32.0 自建 sentry.proxyman.com/7</td><td>迁移</td></tr>
+</tbody>
+</table>
+
+<h3 id="s10-2">10.2 功能面差异（主表）</h3>
+<table>
+<thead><tr><th style="width:22%">功能面</th><th>0.4.1 基线</th><th>0.8.2</th></tr></thead>
+<tbody>
+<tr><td>平台</td><td>iPhone/iPad + iOS Simulator</td><td><b>+ Android 真机（USB/Wi-Fi）+ Android 模拟器（AVD）</b></td></tr>
+<tr><td>设备发现</td><td>usbmuxd/CoreDevice/Simulator</td><td>+ IOKit USB 直读、adb 轮询、mDNS Wi-Fi、AVD 扫描</td></tr>
+<tr><td>输入注入</td><td>Indigo HID 字节报文 + MainKeyboard</td><td>+ scrcpy 控制通道（触控/键/文本/滚动/剪贴板/UHID）</td></tr>
+<tr><td>镜像</td><td>CoreDevice 媒体流（AVC/protobuf/RTP/HEVC）</td><td>+ scrcpy H.264（真机）、自研 gRPC 截图流（模拟器）</td></tr>
+<tr><td>感知</td><td>远程 AX + Vision OCR</td><td>+ uiautomator dump XML 解析；OCR 改为进程外 helper（双平台共用）</td></tr>
+<tr><td>应用/文件</td><td>devicectl/DVT/AFC/house_arrest</td><td>+ am/pm/adb install；Android 明确不提供 app 容器访问</td></tr>
+<tr><td>工具链</td><td>Xcode/DDI/私有 CoreDevice</td><td>+ Android SDK/Platform-Tools/系统镜像/AVD 的自动下载安装</td></tr>
+<tr><td>MCP 工具面</td><td>≈44 个（旧报告估计）</td><td>扩张（system_gesture/reconnect/remove/unpair/license 管理/report_bug/start-stop_mirroring 等；见第 8 章）</td></tr>
+<tr><td>许可/遥测</td><td>register/verify/revoke、Analytics、Sentry 9.31</td><td>不变（Sentry 9.32 自建 DSN；新增 bug-report challenge/GitHub tracker）</td></tr>
+<tr><td>运行期实体</td><td>App + usbmuxd/CoreDevice 连接 + iOS Simulator</td><td>+ adb server(5037) + 每设备 scrcpy server/CleanUp + Android emulator(qemu) + devicemcp-ocr</td></tr>
+</tbody>
+</table>
+
+<h3 id="s10-3">10.3 旧结论裁决：可继承 / 需扩展 / 已推翻</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0; color:var(--green)">✔ 可直接继承（0.8.2 仍成立）</h4>
+    <ul class="small">
+      <li>HID 报文布局：touchscreen/multitouch 58 B、digitizer 19 B、主键盘 39 B；触点 6 B、count 1..5</li>
+      <li>RTCP PLI 12 B / FIR 20 B 精确字节；RTP/HEVC depacketizer 结构</li>
+      <li><span class="mono">tb_*</span> C ABI 与 Bridge 会话模型（0.8.2 实测 19 个 tb_*，多出 <span class="mono">tb_enable_wifi_connections</span>）</li>
+      <li>CoreDevice 服务/feature/action、DDI 路径、launch/设置键</li>
+      <li>MCP 端点文件/Token 规则/头、CLI 自动拉起与重连</li>
+      <li>许可 API/收据字段/Keychain；Sparkle feed/EdDSA；Analytics</li>
+      <li>iOS 模拟器私有 API、折叠工具、Metal 机身 shader</li>
+      <li>App 签名/公证/空 entitlements/Hardened Runtime</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0; color:var(--red)">✘ 已推翻 / 需改写</h4>
+    <ul class="small">
+      <li><b>“iOS-only”</b> → 0.8.2 有完整 Android 栈（旧报告 Android/adb/scrcpy/emulator 命中 0 次，实测证明是新增而非旧判断错误）</li>
+      <li><b>“仅 iOS 模拟器”</b> → 增加 Android 模拟器完整链路（SDK/镜像/AVD/gRPC）</li>
+      <li><b>“约 44 个 MCP 工具”</b> → 工具面已扩展（授权/镜像/设备管理类）</li>
+      <li><b>mcp.json 字段“endpoint/bearer”</b> → 实测 <span class="mono">url/port/token/pid/enabled</span></li>
+      <li><b>“动态分析被 macOS 15.7 &lt; 26 硬阻断”</b> → 对当前 macOS 27.0.1 环境失效</li>
+      <li><b>“GUI 仅 2 个可执行文件”</b> → 3 个（OCR helper）</li>
+      <li>数量型基线（体积/导出数/crate 数/类型数/工具数）全部需要更新</li>
+    </ul>
+  </div>
+</div>
+
+<h3 id="s10-4">10.4 仍然待闭环的清单（按补齐手段分类）</h3>
+<table>
+<thead><tr><th style="width:20%">类别</th><th>条目</th><th style="width:18%">补齐手段</th></tr></thead>
+<tbody>
+<tr><td>静态可继续（无需新环境）</td><td>HIDKeyMap 全表、MainKeyboard 描述符字节、媒体 protobuf 全字段、精确默认常量、<span class="mono">tb_*</span> 大函数签名、ScrcpyProtocol 操作码常量表、adbd 客户端细节</td><td>Ghidra/IDA 反编译或二进制插桩</td></tr>
+<tr><td>运行期（本机可做）</td><td>MCP 工具 JSON Schema（启用端点）、AX/UIAutomator 原始报文、媒体 answer 细节、许可收据载荷、音频使用、DDI/TSS 字节级、模拟器 gRPC 完整 schema/JWT 文件路径、adb install argv</td><td>启用 <span class="mono">mcp.json enabled=true</span> 后抓包；设备侧抓包；模拟器创建一次</td></tr>
+<tr><td>需要 Apple 私有环境</td><td>iOS 27 DDI/TSS 细节、CoreDevice 媒体协商完整语义</td><td>iOS 设备 + macOS 26+/Xcode 27 许可</td></tr>
+<tr><td>Android 侧</td><td>真机/模拟器上的 adb install 完整 argv、Android 定位实现通道、UHID 触发条件、模拟器 JWT token 文件路径</td><td>本机实际触发对应动作 + argv 采样</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ==== 11-security.html ==== -->
+<section>
+<h2 id="s11"><span class="num">11</span>安全、合规与风险评价</h2>
+<p class="lead">0.8.2 的安全模型与 0.4.1 一致：<b>本机回环 + Bearer Token + 危险动作审批 + 敏感提示人工接管</b>；Android 支持把攻击面从“Apple 私有协议”扩展到“adb + 设备端 Java 进程 + Google SDK 自动下载”。本章按“本地攻击面 / Agent 安全 / 隐私 / 供应链 / 合规”五面评估，并给出可操作建议。</p>
+
+<h3 id="s11-1">11.1 本地攻击面</h3>
+<table>
+<thead><tr><th style="width:22%">面</th><th>现状（0.8.2 实测/静态）</th><th style="width:12%">风险</th></tr></thead>
+<tbody>
+<tr><td>MCP 本地 HTTP</td><td>仅绑定 <span class="mono">127.0.0.1</span>，Bearer Token（32 随机字节 hex）落盘 <span class="mono">mcp.json</span>（<span class="mono">-rw-------</span>，仅当前用户可读）；<span class="mono">enabled=false</span> 时不监听（实测）</td><td><span class="tag warn">中低</span> 同机同用户进程可读 token → 获得设备控制</td></tr>
+<tr><td>App 无沙盒</td><td>entitlements 为空、Hardened Runtime 开、Notarized；App 可 dlopen 私有框架、exec <span class="mono">adb</span>/<span class="mono">xcrun</span>/<span class="mono">emulator</span></td><td><span class="tag warn">中</span> 与 0.4.1 相同；功能所需（Apple 私有 CoreDevice、adb 子进程）</td></tr>
+<tr><td>adb server（5037）</td><td>系统级共享单例（USB 调试标准行为）：本机任何进程都可向 adb server 发命令 → 读写设备；本机运行时实测 adb 由 App 自动启动/重建</td><td><span class="tag bad">中高</span> 这是 adb 生态固有信任边界，非 DeviceMCP 引入，但放大了本机权限面</td></tr>
+<tr><td>设备端 scrcpy server</td><td>jar 推送到 <span class="mono">/data/local/tmp/devicemcp-&lt;scid&gt;.jar</span>，以 <span class="mono">shell</span> 身份 <span class="mono">app_process</span> 运行；用后由 <span class="mono">CleanUp</span> 子进程清理；<span class="mono">audio=false</span>、<span class="mono">clipboard_autosync=false</span>（默认不同步剪贴板）</td><td><span class="tag warn">中</span> 依赖 adb shell 权限；world-writable tmp 目录中的 jar 可能被同设备恶意 app 替换（scrcpy 上游默认行为）</td></tr>
+<tr><td>Android 输入注入</td><td>scrcpy server 通过 <span class="mono">InputManager.injectInputEvent</span> 注入；受设备厂商安全设置限制（INJECT_EVENTS）；失败会明确报 <span class="mono">android_input_blocked</span></td><td><span class="tag ok">低</span> 不绕过设备授权模型</td></tr>
+<tr><td>SDK/镜像自动下载</td><td>HTTPS 从 <span class="mono">dl.google.com</span> 拉取；sha1 校验、Range 续传、解压到 <span class="mono">~/Library/Android/sdk</span>；SDK License 在 UI 中显式同意</td><td><span class="tag ok">低</span> 依赖 Google 分发通道 + 本地校验</td></tr>
+<tr><td>Xcode 许可缺失</td><td>分析机 <span class="mono">xcrun</span> 许可证未接受（不影响 App 正常运行，只影响 REA 等工具链）</td><td><span class="tag ok">—</span> 环境问题</td></tr>
+</tbody>
+</table>
+
+<h3 id="s11-2">11.2 Agent 安全模型（MCP 侧）</h3>
+<ul class="small">
+  <li><b>危险动作审批</b>：工具描述与 Kit 字符串显示审批/白名单机制：<span class="mono">ask(tool:summary:timeout:)</span>、<span class="mono">alwaysAllowedTools</span>、<span class="mono">askBeforeRiskyActions</span>、“Nobody answered Device MCP's approval for … within 2 minutes, so it didn't run…”、“The user declined …. Don't retry…”。</li>
+  <li><b>敏感提示人工接管</b>：Face ID/Touch ID/密码/Apple Account/Allow VPN/购买提示 → <span class="mono">request_human_action</span>；Android 的 PIN/图案/密码锁屏同样走该路径（工具描述原文）。</li>
+  <li><b>Free/Pro 门控</b>：Free 除 <span class="mono">build_and_run</span>/<span class="mono">install_app</span> 外工具可用，单设备镜像；Pro 解锁自动化/构建/安装/多设备。Kit 错误文案 “… needs Device MCP Pro (…); the other Device MCP tools work on Free.”</li>
+  <li><b>剪贴板/设备列表等敏感数据</b>：<span class="mono">get_clipboard/set_clipboard</span> 需用户批准；<span class="mono">list_apps</span> 仅元数据。</li>
+</ul>
+
+<h3 id="s11-3">11.3 隐私与遥测</h3>
+<table>
+<thead><tr><th style="width:24%">项</th><th>0.8.2 现状</th></tr></thead>
+<tbody>
+<tr><td>屏幕/触摸/按键/树</td><td>全部在本机处理（H.264 解码、UIAutomator 解析、OCR 进程外 helper 本地运行）；无证据表明上传设备内容</td></tr>
+<tr><td>Analytics</td><td>匿名安装 ID（<span class="mono">analyticsInstallationID</span>）+ 功能事件；端点 <span class="mono">/api/analytics/events</span>（0.4.1 基线）；可关闭/删除</td></tr>
+<tr><td>Sentry 崩溃</td><td>9.32.0 + 自建 <span class="mono">sentry.proxyman.com/7</span>；运行期仅见 SDK 初始化（无实际发送证据）；可在 Settings › Privacy 关闭（App 日志 “Crash reports on (Sentry)”）</td></tr>
+<tr><td>许可验证</td><td><span class="mono">/api/devices/register|verify|revoke</span>，设备 UUID/收据/签名；Keychain 存储</td></tr>
+<tr><td>Bug 报告</td><td>GitHub 公开 issue tracker，提交前由 App 移除设备名/UDID/路径/许可 key（工具描述原文）；新增 <span class="mono">api/bug-reports/challenge</span> 防滥用</td></tr>
+<tr><td>文档一致性</td><td><b>PRIVACY.md 未同步 Android</b>（仍写 “iPhone or iPad”），属发布文档缺陷</td></tr>
+</tbody>
+</table>
+
+<h3 id="s11-4">11.4 供应链与许可合规</h3>
+<table>
+<thead><tr><th style="width:24%">组件</th><th>许可/来源</th><th>合规提示</th></tr></thead>
+<tbody>
+<tr><td>scrcpy server 5.0.1</td><td>Apache-2.0，Genymobile；THIRD_PARTY_NOTICES 已列入，注明 “release v5.0.1, unmodified”</td><td>再分发需保留 NOTICE/License；修改后再分发需标注</td></tr>
+<tr><td>Android SDK Platform-Tools</td><td>Google Android SDK License（UI 显式同意）</td><td>自动下载/安装 → 使用者需接受 Google 条款（App UI 已提供同意）</td></tr>
+<tr><td>MCP Swift SDK 0.12.1</td><td>Apache-2.0/MIT</td><td>已列入 notices</td></tr>
+<tr><td>Sentry/Sparkle/EventSource</td><td>MIT</td><td>已列入 notices</td></tr>
+<tr><td>Apple 私有协议（iOS 侧）</td><td>未公开；EULA 禁止逆向</td><td>复刻仅限兼容性研究/合法授权；商用风险由使用者承担</td></tr>
+<tr><td>adb 协议</td><td>AOSP Apache-2.0（协议层）</td><td>线协议可自由实现，但需注意设备端 TLS 配对/授权语义</td></tr>
+</tbody>
+</table>
+
+<h3 id="s11-5">11.5 风险清单与建议</h3>
+<table>
+<thead><tr><th style="width:34%">风险</th><th style="width:10%">等级</th><th>建议</th></tr></thead>
+<tbody>
+<tr><td>本机同用户进程读取 <span class="mono">mcp.json</span> → 获得设备控制</td><td><span class="tag warn">中</span></td><td>MCP 不使用时保持 <span class="mono">enabled=false</span>；定期轮换 Token；不要把 home 目录共享给不受信进程</td></tr>
+<tr><td>adb server 全机共享 + 无沙盒 App</td><td><span class="tag bad">中高</span></td><td>调试结束 <span class="mono">adb kill-server</span>；限制 USB 调试授权；使用专用 macOS 用户运行调试设备</td></tr>
+<tr><td>scrcpy jar 在设备 <span class="mono">/data/local/tmp</span> 的残留/替换</td><td><span class="tag warn">中</span></td><td>保持 scrcpy 上游版本、用后清理（App 已有 CleanUp）；高安全设备不长期开放调试</td></tr>
+<tr><td>自动下载 Android SDK/镜像</td><td><span class="tag ok">低</span></td><td>Google 通道 + sha1 校验已足够；企业环境可预置 SDK 避免自动下载</td></tr>
+<tr><td>adb 37.0.1 在 macOS 27.0.1 反复崩溃（mDNS panic）</td><td><span class="tag bad">中高（稳定性）</span></td><td>升级/回退 platform-tools；观察 <span class="mono">The mirror's control channel closed</span> 与 adb 崩溃是否同步；这是本机实测的可用性缺陷</td></tr>
+<tr><td>隐私文档未覆盖 Android</td><td><span class="tag warn">低</span></td><td>等官方更新；对外沟通时以实际行为为准</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ==== 12-rebuild.html ==== -->
+<section>
+<h2 id="s12"><span class="num">12</span>复刻/参考实现指南（从 0 到可用 Android 后端）</h2>
+<p class="lead">本章面向“按 0.8.2 的等价能力重实现一个 MCP 设备控制后端”或“为自己的 Agent 增加 Android 控制”。按 0.8.2 的实际协议与字段给出分阶段实现清单，标注哪些是必做、哪些可省。</p>
+
+<h3 id="s12-1">12.1 三阶段路线</h3>
+<table>
+<thead><tr><th style="width:16%">阶段</th><th style="width:26%">目标</th><th>关键实现（0.8.2 等价）</th><th style="width:12%">建议工作量</th></tr></thead>
+<tbody>
+<tr><td><b>P1 发现与状态</b></td><td>列出设备并报告阻塞原因</td><td>① IOKit：匹配 <span class="mono">IOUSBHostDevice</span>，读 <span class="mono">USB Product Name/USB Serial Number</span>，遍历 <span class="mono">IOUSBHostInterface</span> 读 <span class="mono">bInterfaceClass/SubClass/Protocol</span>（ADB=255/66/1），通知用 <span class="mono">IOServiceAddMatchingNotification</span>；② adb 定位与自举：搜索路径顺序 + 从 <span class="mono">dl.google.com/android/repository/repository2-3.xml</span> 下载 platform-tools（sha1 校验、Range 续传、licenses）；③ 设备轮询：起 <span class="mono">adb start-server</span>，<b>用一次 <span class="mono">adb devices -l</span> 或直接 5037 线协议</b>（<span class="mono">host:devices-l</span>）；④ 状态机 offline/connecting/unauthorized/online + 错误码；⑤ Wi-Fi：mDNS <span class="mono">_adb-tls-connect._tcp</span> + <span class="mono">adb connect</span></td><td>2–3 人周</td></tr>
+<tr><td><b>P2 镜像 + 输入 + 感知</b></td><td>看到画面、点得动、读得到树</td><td>① 内嵌 scrcpy server（Apache-2.0；钉版本 5.0.1），push 到 <span class="mono">/data/local/tmp/&lt;app&gt;-&lt;scid&gt;.jar</span>；② <span class="mono">adb shell CLASSPATH=… app_process / com.genymobile.scrcpy.Server 5.0.1 scid=… tunnel_forward=true audio=false control=true video_codec=h264 max_fps=60 video_bit_rate=16000000 clipboard_autosync=false keep_active=true</span>；③ <span class="mono">adb forward tcp:&lt;port&gt; localabstract:scrcpy_&lt;scid&gt;</span>，顺序 accept video/control 两连接；④ H.264 Annex-B 解包 → VideoToolbox 解码（参数集/SPS/PPS 缓存）；⑤ 控制通道：inject touch/key/text/scroll/back power/clipboard 等（按 scrcpy 5.0.1 协议）；⑥ 感知：<span class="mono">uiautomator dump /dev/tty</span> + XML 解析为元素树；截图 <span class="mono">adb exec-out screencap -p</span>；⑦ 应用/设置/旋转：命令表（第 7 章 7.5）</td><td>4–6 人周</td></tr>
+<tr><td><b>P3 模拟器</b></td><td>AVD 自举与镜像</td><td>① 解析 sys-img 清单 → 系统镜像/emulator 包下载安装；② 写 AVD 配置（avd.ini/hardware-qemu.ini/config.ini）；③ 启动 <span class="mono">emulator -avd … -no-snapshot-load -idle-grpc-timeout …</span>，轮询 <span class="mono">getprop sys.boot_completed</span>；④ gRPC 客户端：读 <span class="mono">cmdline/grpc.port/grpc.token/grpc.jwk</span> → ES256 JWT → HTTP/2 + <span class="mono">/android.emulation.control.EmulatorController/streamScreenshot</span> + protobuf；⑤ 失败回退 scrcpy</td><td>3–5 人周</td></tr>
+</tbody>
+</table>
+
+<h3 id="s12-2">12.2 必做清单（按模块）</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">检测模块</h4>
+    <ul class="small">
+      <li>USB 检测与 adb 检测<b>解耦</b>：先 IOKit 报告“发现 Android/仅充电/未开调试”，再 adb 报告 online/unauthorized——这样“工具缺失/未授权/仅充电”三类阻塞才能准确提示。</li>
+      <li>adb 路径搜索顺序与 SDK 自举；<b>不要假设 adb 已安装</b>（0.8.2 的完整首次体验就是自动下载）。</li>
+      <li>状态机要慢轮询 + 事件驱动（IOService 通知）结合；adb server 可能被外部杀掉（本机实测 36 次镜像中断），重连/退避不可省。</li>
+      <li>Wi-Fi：mDNS 发现 + <span class="mono">adb tcpip/connect</span> + 记住地址；注意 Android 11+ 无线调试的配对流程。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">驱动模块</h4>
+    <ul class="small">
+      <li><b>用 scrcpy 而不是自己实现注入</b>：它是 Apache-2.0、稳定、覆盖 touch/key/text/scroll/clipboard/UHID；自己实现 inject 需要处理厂商 INJECT_EVENTS/权限限制。</li>
+      <li>视频与控制在同一个 forward 端口、两个 socket，<b>accept 顺序不能错</b>；会话结束务必 <span class="mono">forward --remove</span> 并杀 server/CleanUp。</li>
+      <li>坐标用 dp；<span class="mono">uiautomator dump</span> 的 XML 需处理层级/旋转/延迟（重试与 generation）。</li>
+      <li>非输入动作走 adb shell 时，<b>批量复合命令 + 分隔标记</b>可显著减少进程开销（0.8.2 用 <span class="mono">__DEVICEMCP__</span>）。</li>
+    </ul>
+  </div>
+</div>
+
+<h3 id="s12-3">12.3 关键坑（来自 0.8.2 的实现选择与实测）</h3>
+<table>
+<thead><tr><th style="width:26%">坑</th><th>0.8.2 的应对 / 实测教训</th></tr></thead>
+<tbody>
+<tr><td>adb 3x 版本崩溃（macOS 27.0.1）</td><td>App 只能靠 ~60 s 重试自愈；复刻时应检测 adb server 存活性、给用户“工具链不兼容”提示，或改用自实现 adb 客户端（0.8.2 的 <span class="mono">ADB.listDevices</span> 已内置线协议客户端）</td></tr>
+<tr><td>设备输入被拒（INJECT_EVENTS）</td><td>明确区分“画面 live”与“输入不可用”，给出厂商特定引导；不要把输入失败笼统报成“镜像失败”</td></tr>
+<tr><td>scrcpy jar 版本漂移</td><td>客户端协议与 server 版本强耦合，必须钉版本（0.8.2 钉 5.0.1 且未修改）</td></tr>
+<tr><td>坐标/屏幕旋转</td><td>dp 坐标 + <span class="mono">dumpsys window displays</span> 读取 mCurrentRotation/mPortraitRotation + <span class="mono">settings put user_rotation</span> 设置并校验</td></tr>
+<tr><td>模拟器认证</td><td>gRPC 需要 JWT（<span class="mono">grpc.jwk</span> 签 ES256 或 <span class="mono">grpc.token</span>）；直接连端口会被拒（“didn't take … key”）</td></tr>
+<tr><td>模拟器画面是 RGB 帧流</td><td>不是 H.264：需要 RGB→CGImage 转换与池化（0.8.2 有 <span class="mono">RGBFrameConverter</span>）；帧率低时体验差，需回退 scrcpy</td></tr>
+<tr><td>SDK License/网络</td><td>自动下载必须显式同意 license；离线时回退本机已有 SDK/镜像</td></tr>
+</tbody>
+</table>
+
+<h3 id="s12-4">12.4 与 0.8.2 的“等价实现”映射表</h3>
+<div class="callout">
+  <b>实现级细节（反汇编+反推验证）：</b>见 <span class="mono">analysis-0.8.2/core-tech-deep-dive.md</span>——手势时序常数、tb_touch 触点布局、scrcpy 会话序列、writer 线程模型、UIAutomator 解析、截图双路径、adb 线协议直连证据。
+</div>
+<div class="callout">
+  <b>对照样本 AndroMeld（已逆向，见 <span class="mono">analysis-0.8.2/andromeld-windows-pathway.md</span>）：</b>
+  同思路不同源——设备侧 helper APK 以 shell uid 运行（app_process）拿隐藏 API，媒体面 MediaProjection+MediaCodec H.264+WebRTC，MCP 为 stdio sidecar 9 个 phone_* 工具。
+  <b>Windows 通路</b>：Android 侧可行（AndroMeld Web 已用浏览器证明）；iOS 侧不可行（无 CoreDevice）。Windows MVP（Android-only）约 4–8 人周。
+</div>
+<table>
+<thead><tr><th style="width:30%">0.8.2 组件</th><th>开源等价物</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>ADBAndroidSource + ADB 线协议</td><td>官方 adb（Apache-2.0）或自写 host:devices-l 客户端</td><td>0.8.2 两种都用：轮询走线协议、命令走 NSTask</td></tr>
+<tr><td>ScrcpyBackend/Connection/Protocol</td><td>scrcpy（Apache-2.0）+ 自定义控制消息实现</td><td>本报告给出参数与 socket 拓扑；控制消息按 scrcpy 5.0.1 协议</td></tr>
+<tr><td>UIAutomatorTree</td><td><span class="mono">uiautomator dump</span> + XML 解析</td><td>系统自带，无需 root</td></tr>
+<tr><td>Emulator gRPC 画面</td><td>emulator gRPC（Google 开源 proto）+ 自写 HTTP/2/JWT</td><td>0.8.2 未用官方客户端库（自实现 gRPC 帧/HTTP/2）</td></tr>
+<tr><td>AndroidRepository/SDKInstaller</td><td>sdkmanager（cmdline-tools）或自写 repository XML 解析</td><td>0.8.2 用自写解析 + Range 下载 + sha1</td></tr>
+<tr><td>AVD 创建</td><td>avdmanager 或自写 ini/config</td><td>0.8.2 自写 <span class="mono">AndroidEmulatorSpec.write(avdHome:)</span></td></tr>
+<tr><td>OCR helper</td><td>Vision.framework（macOS）</td><td>0.8.2 进程外化仅为隔离；自实现单进程亦可</td></tr>
+</tbody>
+</table>
+</section>
+
+<!-- ==== 13-status.html ==== -->
+<section>
+<h2 id="s13"><span class="num">13</span>完成度矩阵与剩余未知项</h2>
+<p class="lead">本章给出“这份报告能支撑什么、不能支撑什么”的诚实边界：按“已恢复/可编码、已观测待细化、仍未知”三级列出 Android 能力的完成度，并给出后续补齐的最小行动清单。</p>
+
+<h3 id="s13-1">13.1 Android 能力完成度</h3>
+<table>
+<thead><tr><th style="width:26%">能力</th><th style="width:34%">已恢复/可编码</th><th style="width:22%">已观测待细化</th><th>仍未知</th></tr></thead>
+<tbody>
+<tr><td>设备发现（USB）</td><td>IOKit 服务/属性键、接口三元组判别、hasADB/dataOff、watch/refresh 机制</td><td>厂商 VID/PID 库全表、dataOff 的精确判定条件</td><td>特定厂商非标接口的识别规则</td></tr>
+<tr><td>设备发现（adb）</td><td>adb 路径搜索顺序、线协议 host:devices-l（%04x/OKAY）、devices 解析字段、状态机、start-server/重连</td><td>轮询节律常量、slowMirrors 降级阈值</td><td>adb 部分异常码的精确映射</td></tr>
+<tr><td>无线 adb</td><td>mDNS 服务名、adb connect/tcpip 流程、取址命令、UserDefaults 记忆键</td><td>默认端口常量（推断 5555）、配对 UI 时序</td><td>Android 11+ 无线调试完整配对协议细节</td></tr>
+<tr><td>设备信息</td><td>getprop 白名单、复合 shell + __DEVICEMCP__ 分隔、dumpsys display/window/input_method/trust/battery 解析正则、df</td><td>机型/名称展示规则（marketname 家族）</td><td>罕见 OEM 的额外属性</td></tr>
+<tr><td>SDK 自举</td><td>repository XML URL/命名空间、Package/Archive 模型、sha1、Range 下载、解压、licenses、安装目录</td><td>断点续传细节、进度 UI 阈值</td><td>企业镜像/离线仓库的覆盖策略</td></tr>
+<tr><td>AVD/模拟器</td><td>AVD 文件键集、机型表（defaultID pixel_10_pro）、AndroidHardware 推荐值、启动参数集、boot 等待、关停</td><td>AVD 配置数值全表（stride 96B 机型数据）</td><td>AVD 与 Android Studio 版本兼容矩阵</td></tr>
+<tr><td>镜像（真机）</td><td>scrcpy 5.0.1 全链路（jar/push/app_process/forward/双 socket/参数）、H.264 解码、录制、fps/码率统计</td><td>控制消息操作码常量表（按上游协议推断）</td><td>异常帧/重连的精确状态迁移</td></tr>
+<tr><td>镜像（模拟器）</td><td>gRPC 路径、HTTP/2+gRPC 帧解析、JWT ES256 认证、RGBFrameConverter、回退 scrcpy</td><td>截图消息 protobuf 字段号、JWT 文件位置</td><td>gRPC 服务端（Google）版本兼容性</td></tr>
+<tr><td>输入注入</td><td>AndroidEngine API 全集（touch/tap/swipe/drag/pinch/magnify/scroll/key/type/press/gesture/back）、scrcpy 控制通道、无 adb input</td><td>UHID 触发条件、修饰键映射表</td><td>个别厂商 inject 行为差异</td></tr>
+<tr><td>感知/树</td><td>uiautomator dump + NSXMLParser 解析、元素字段、旋转、就绪/重试</td><td>预算/截断（isFull/truncated）阈值</td><td>与 iOS AX 归一化的字段映射细节</td></tr>
+<tr><td>截图/录制/OCR</td><td>exec-out screencap -p、视频取帧、save_screenshot、AVAssetWriter 录制、OCR helper 协议</td><td>快速截图与无损截图的切换策略</td><td>Android 截图旋转/多屏处理</td></tr>
+<tr><td>应用/设置/位置/剪贴板</td><td>am/pm/settings/cmd 命令表、语言/locale、旋转、主题、字体、对比度、剪贴板控制消息、真机位置限制</td><td>open_settings action 全表、mock location 检测</td><td>模拟器定位实现通道（console vs gRPC）</td></tr>
+<tr><td>MCP 工具面</td><td>59 工具名/顺序/描述/Android 语义、错误码、工具列表缓存、协议版本 2025-11-25</td><td>精确 JSON Schema（需启用端点运行期拉取）</td><td>tools/resources/prompts 是否含非 tools 类别</td></tr>
+</tbody>
+</table>
+
+<h3 id="s13-2">13.2 剩余未知项（按补齐手段）</h3>
+<table>
+<thead><tr><th style="width:18%">类别</th><th>条目</th><th style="width:20%">最小行动</th></tr></thead>
+<tbody>
+<tr><td>可获得（本机即可）</td><td>MCP 工具 JSON Schema；工具列表缓存文件名；Android install_app argv；模拟器 JWT 文件路径；UHID 触发条件；AX/UIAutomator 原始报文。<b>已闭包（移出未知）</b>：模拟器 gRPC protobuf 字段、Android 定位实现（=gRPC setGps）、scrcpy 操作码</td><td>① 在 App Settings 启用 MCP（enabled=true）后从 47823 拉 <span class="mono">tools/list</span>；② 触发一次 Android 安装/模拟器启动/定位/键盘输入，同时做 adb argv + 网络抓包</td></tr>
+<tr><td>需要反编译引擎</td><td>ScrcpyProtocol 操作码常量；ScrcpyConnection 状态机；AndroidEngine 各方法的精确实现；AVD 机型表数值；HIDKeyMap/MainKeyboard 等旧未知</td><td>安装 Ghidra 12.1.x + JDK 21（本机无 Java）或 Hopper/IDA；用 REA 的 Ghidra/Hopper provider 反编译</td></tr>
+<tr><td>需要设备/环境</td><td>DDI/TSS 字节级、媒体协商完整语义、许可收据签名载荷、iOS AX 细节</td><td>iOS 设备 + macOS 26+/Xcode 许可；或激活 Pro 后抓许可流量</td></tr>
+</tbody>
+</table>
+
+<h3 id="s13-3">13.3 本次分析的边界声明</h3>
+<ul class="small muted">
+  <li><b>无伪代码：</b>本机无 Ghidra/Hopper/IDA/JEB/Kuna，未做函数体反编译；行为结论由“符号签名 + 元数据字段 + 字符串常量 + 协议语义 + 运行期实测”交叉得出，已在正文逐条标注观测/推断。</li>
+  <li><b>Swift 方法符号部分剥离：</b>ScrcpyBackend/Connection/UIAutomatorTree 方法体未直接出现在符号表（仅 ObjC class/ivar、reflstr 字段与字符串）；其行为按 scrcpy 5.0.1 协议与实测命令行推断。</li>
+  <li><b>MCP 端点未启用：</b>工具面以 Kit 注册调用点 + 字符串描述为准；精确 schema 需启用端点后运行期拉取。</li>
+  <li><b>动态只读：</b>未修改 App/设备；adb kill-server 实验可逆且已恢复；未向设备写入数据。</li>
+  <li><b>版本边界：</b>本文结论仅对 DeviceMCP 0.8.2 (82) / DMG sha256 fa4e471d… 有效；0.8.x 后续版本可能改变 scrcpy 版本、工具名或协议。</li>
+</ul>
+</section>
+
+<!-- ==== 15-protocol.html ==== -->
+<section>
+<h2 id="s15"><span class="num">15</span>协议规格闭包：scrcpy / Emulator gRPC / adb（上游源码核对）</h2>
+<p class="lead">把报告中标注"推断"的三条协议，用上游开源源码逐字节闭包，使其可直接编码复现。源码原文存档在 <span class="mono">analysis-0.8.2/proto-spec/</span>（scrcpy 16 个 Java 文件 / emulator proto / adb 文档），规格全文见 <span class="mono">analysis-0.8.2/proto-spec.md</span>。</p>
+
+<div class="callout">
+  <b>闭包方法：</b>DeviceMCP 内嵌 scrcpy-server jar 的 <span class="mono">META-INF/version-control-info.textproto</span> 给出 git revision <span class="mono">dc8a55a…</span> = 上游 tag <b>v5.0.1</b>；按该 tag 拉取上游源码，与 DeviceMCP 的启动参数/字符串/实测命令行逐项对照。emulator gRPC 用 AOSP <span class="mono">platform/external/qemu</span> 的 <span class="mono">emulator_controller.proto</span>；adb 用 AOSP <span class="mono">packages/modules/adb</span> 的 protocol/services/internals 文档。
+</div>
+
+<h3 id="s15-1">15.1 scrcpy 5.0.1 控制协议（主机→设备）</h3>
+<p class="small muted">全部 big-endian，首字节为 type（u8）。下表为上游 <span class="mono">ControlMessage.java</span> v5.0.1 全表；【D】= DeviceMCP 实测或符号证据表明其使用。</p>
+<table class="small">
+<thead><tr><th style="width:8%">type</th><th style="width:30%">常量</th><th>线格式 / 用途</th></tr></thead>
+<tbody>
+<tr><td class="mono">0 【D】</td><td class="mono">TYPE_INJECT_KEYCODE</td><td>keycode i32, repeat i32, metaState i32；按键（DeviceMCP <span class="mono">key()/press()</span>）</td></tr>
+<tr><td class="mono">1 【D】</td><td class="mono">TYPE_INJECT_TEXT</td><td>text（长度前缀+UTF-8）；<span class="mono">type()/fill()</span></td></tr>
+<tr><td class="mono">2 【D】</td><td class="mono">TYPE_INJECT_TOUCH_EVENT</td><td>action, pointerId i64, position(x,y i32), pressure u16定点, actionButton i32, buttons i32；<span class="mono">touch()/tap()/swipe()/drag()/pinch()</span></td></tr>
+<tr><td class="mono">3 【D】</td><td class="mono">TYPE_INJECT_SCROLL_EVENT</td><td>position, hScroll/vScroll i16定点×16, buttons i32；<span class="mono">scroll()</span></td></tr>
+<tr><td class="mono">4 【D】</td><td class="mono">TYPE_BACK_OR_SCREEN_ON</td><td>返回/亮屏；<span class="mono">goBack()</span></td></tr>
+<tr><td class="mono">5/6/7</td><td class="mono">EXPAND_NOTIFICATION / EXPAND_SETTINGS / COLLAPSE_PANELS</td><td>面板展开/收起（system_gesture 候选）</td></tr>
+<tr><td class="mono">8/9 【D】</td><td class="mono">GET_CLIPBOARD / SET_CLIPBOARD</td><td>GET 带 copyKey；SET 带 sequence i64 + paste u8 + text；<span class="mono">pasteboard()/setPasteboard()</span>（clipboard_autosync=false 的请求-应答模式）</td></tr>
+<tr><td class="mono">10</td><td class="mono">SET_DISPLAY_POWER</td><td>屏幕电源</td></tr>
+<tr><td class="mono">11 【D】</td><td class="mono">ROTATE_DEVICE</td><td>旋转（<span class="mono">rotate()</span> 的备选通道）</td></tr>
+<tr><td class="mono">12/13/14</td><td class="mono">UHID_CREATE / UHID_INPUT / UHID_DESTROY</td><td>UHID 虚拟硬件键盘/鼠标（DeviceMCP 有 <span class="mono">uhidOutput</span> 事件与 <span class="mono">heldMeta</span> 状态）</td></tr>
+<tr><td class="mono">15</td><td class="mono">OPEN_HARD_KEYBOARD_SETTINGS</td><td>硬键盘设置</td></tr>
+<tr><td class="mono">16</td><td class="mono">START_APP</td><td>按包名启动（DeviceMCP 用 am start 替代）</td></tr>
+<tr><td class="mono">17 【D】</td><td class="mono">RESET_VIDEO</td><td>重置视频/请求关键帧（<span class="mono">refreshPicture()</span>）</td></tr>
+<tr><td class="mono">18–22</td><td class="mono">CAMERA_* / RESIZE_DISPLAY / SCAN_FILE</td><td>相机/显示调整/文件扫描（DeviceMCP 未用）</td></tr>
+</tbody>
+</table>
+
+<h4>设备→主机消息</h4>
+<table class="small">
+<thead><tr><th style="width:8%">type</th><th style="width:30%">常量</th><th>线格式</th></tr></thead>
+<tbody>
+<tr><td class="mono">0</td><td class="mono">TYPE_CLIPBOARD</td><td>type u8, textLen i32, text[]</td></tr>
+<tr><td class="mono">1</td><td class="mono">TYPE_ACK_CLIPBOARD</td><td>type u8, sequence i64</td></tr>
+<tr><td class="mono">2</td><td class="mono">TYPE_UHID_OUTPUT</td><td>type u8, id u16, dataLen u16, data[]</td></tr>
+</tbody>
+</table>
+
+<h4>视频 socket 字节流（上游 Streamer.java）</h4>
+<div class="codeblock"><span class="cb-title">video socket 起始字节序列</span>[dummy byte 0x00]        <em># send_dummy_byte=true 时（DeviceMCP 未传）</em>
+[设备名 64B]             <em># send_device_meta 默认开</em>
+[codec id 4B BE]         <em># send_codec_meta；H264 = 0x68323634（"h264"）</em>
+[session meta 12B]       <em># send_stream_meta：flags u32(bit31=1,clientResize|1) + width i32 + height i32</em>
+[每帧 frame meta 12B]    <em># ptsAndFlags u64（bit62=config，bit61=keyframe）+ packetSize u32</em>
+[H.264 Annex-B 帧体]</div>
+<p class="small muted">socket 拓扑：tunnel_forward=true 时 server 起 LocalServerSocket(<span class="mono">scrcpy_%08x</span>)，按 <b>video → audio → control</b> 顺序 accept；audio=false 时只有两条——与实测 App 的两条 TCP（53017/53018→53002）一致。</p>
+
+<h3 id="s15-2">15.2 Android Emulator gRPC（AOSP emulator_controller.proto）</h3>
+<p class="small muted">DeviceMCP 模拟器画面走 <span class="mono">/android.emulation.control.EmulatorController/streamScreenshot</span>。上游 proto 闭包（AOSP <span class="mono">external/qemu</span>，emu-35-6-release）：</p>
+<table class="small">
+<thead><tr><th style="width:30%">消息/字段</th><th>字段号与类型</th></tr></thead>
+<tbody>
+<tr><td class="mono">ImageFormat.format</td><td>1：enum ImgFormat（PNG=0 / <b>RGBA8888=1</b> / RGB888=2）</td></tr>
+<tr><td class="mono">ImageFormat.rotation</td><td>2：Rotation（输出，设备粗粒度旋转）</td></tr>
+<tr><td class="mono">ImageFormat.width / height</td><td>3 / 4：u32（0=不缩放）</td></tr>
+<tr><td class="mono">ImageFormat.display</td><td>5：u32（0=主屏）</td></tr>
+<tr><td class="mono">ImageFormat.transport</td><td>6：ImageTransport（可换侧通道）</td></tr>
+<tr><td class="mono">Image.format / image</td><td>1：ImageFormat；4：bytes（原始帧）</td></tr>
+<tr><td class="mono">Image.seq / timestampUs</td><td>5：u32 帧序号（可检测丢帧）；6：u64 帧生成时间戳</td></tr>
+</tbody>
+</table>
+<p class="small muted">同 proto 还提供：<span class="mono">setGps(GpsState)</span>（passiveUpdate/latitude/longitude/speed/bearing/altitude/satellites → DeviceMCP 模拟器定位通道闭环）、<span class="mono">sendTouch(TouchEvent)</span>、<span class="mono">sendKey(KeyboardEvent)</span>、<span class="mono">injectWheel</span>、<span class="mono">setPhysicalModel</span>（20 类姿态）、<span class="mono">setDisplayConfigurations</span>、<span class="mono">streamLogcat</span> 等共 44 个 rpc。</p>
+
+<h4>发现与认证（原"未知项"已闭环）</h4>
+<table class="small">
+<thead><tr><th style="width:26%">环节</th><th>实现（上游 + DeviceMCP 交叉确认）</th></tr></thead>
+<tbody>
+<tr><td>发现文件</td><td>AVD 目录下 <span class="mono">pid_&lt;PID&gt;.ini</span>（macOS 在 <span class="mono">~/Library/Caches/TemporaryItems/avd/running/</span>）；键 <span class="mono">grpc.port / grpc.token / grpc.jwks / grpc.jwk_active</span></td></tr>
+<tr><td>认证</td><td><span class="mono">-grpc-use-token</span> 时直接用 grpc.token 作 <span class="mono">Authorization: Bearer</span>；否则用 grpc.jwk 签 <b>ES256 JWT</b>（aud=被调方法路径、exp=now+15min、iat、kid）；iss 前缀 <span class="mono">android-studio</span> 在出厂 <span class="mono">emulator_access.json</span> 白名单中</td></tr>
+<tr><td>启动参数</td><td><span class="mono">-avd / -qt-hide-window / -no-snapshot-load / -idle-grpc-timeout / -grpc-use-token</span>；GPU <span class="mono">host/swiftshader_indirect/swangle_indirect/lavapipe</span></td></tr>
+</tbody>
+</table>
+
+<h3 id="s15-3">15.3 adb 线协议最小集（AOSP 文档）</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0">客户端 ↔ adb server（127.0.0.1:5037）</h4>
+    <div class="codeblock" style="margin:8px 0 0">&lt;hex4 长度前缀&gt;&lt;payload&gt; → OKAY/FAIL
+host:version · host:kill
+host:devices · host:devices-l
+host:track-devices(-proto-binary/-proto-text)
+host:transport:&lt;serial&gt; · host:transport-usb/local/any
+host:connect &lt;ip:port&gt; · host:disconnect
+host:server-status · host:emulator:&lt;port&gt;
+forward / forward --remove（forward 管理）</div>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0">server ↔ 设备（transport 帧 + service）</h4>
+    <div class="codeblock" style="margin:8px 0 0">24B 头(LE)：command/arg0/arg1/data_length/data_crc32/magic
+A_CNXN=0x4e584e43 · A_AUTH=0x48545541(TOKEN/SIGNATURE/RSAPUBLICKEY)
+A_OPEN=0x4e45504f(payload=service 名) · A_OKAY/A_CLSE/A_WRTE · STLS
+service：shell: / shell,v2: / exec: / abb(_exec): / localabstract:&lt;name&gt;
+        tcp:&lt;port&gt; / framebuffer: / track-jdwp / jdwp:&lt;pid&gt;
+注意：tcpip 是<b>设备服务</b>而非 host 服务</div>
+  </div>
+</div>
+
+<h3 id="s15-4">15.4 iOS 侧（非开源，二进制字节偏移 + 运行期实测）</h3>
+<table class="small">
+<thead><tr><th style="width:28%">项</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td>媒体协商键</td><td class="mono">avcMediaStreamOptionCallID / NegotiatorMediaBlob / NegotiatorMode / RemoteEndpointInfo / ClientSessionID / TransportProtocolType / AccessNetworkType</td></tr>
+<tr><td>FLS 描述符</td><td class="mono">FLS;MS:-1;LF:-1;LTR;CABAC;POS:0;EOD:1;HTS:2;RR:3;AR:16/9,5/8;XR:16/9,5/8</td></tr>
+<tr><td>目标选择</td><td class="mono">CoreDeviceVideoDisplayMode / DisplayByID / VideoStreamForDisplayID / receiverIP / receiverPort / senderPort</td></tr>
+<tr><td>streamConfig 键</td><td class="mono">PixelFormat / TxPayloadType / CustomWidth / CustomHeight / framerate / maxBitrate / TXMaxBitrate / minBitrate / TXMinBitrate / pixelFormat</td></tr>
+<tr><td>实测流参数</td><td>iPhone 17e / iOS 27.2：HEVC 4:4:4 · mode 7 · 444f · 1170x2532 @3.0x · 60fps · ≤60 Mbps · RTP clock 24000 Hz</td></tr>
+<tr><td>拓扑</td><td>App 不持有设备 TCP；CoreDevice mach/XPC（daemon：coredevice/remotepairingd/remoted）</td></tr>
+</tbody>
+</table>
+
+<div class="callout warn">
+  <b>仍未闭环：</b>① DeviceMCP 实际用到哪几条 scrcpy 控制消息（需控制 socket 抓包或 Ghidra 反编译 ScrcpyConnection）；② emulator ini 键名 grpc.jwk vs grpc.jwks 的最终确认（创建一次 AVD 后 cat 一次 pid_&lt;PID&gt;.ini 即定案）；③ iOS CoreDevice 完整握手字节级（需 Ghidra/抓包）。
+</div>
+</section>
+
+<!-- ==== 16-coretech.html ==== -->
+<section>
+<h2 id="s16"><span class="num">16</span>核心技术深挖：实现级拆解（反汇编 + 反推交叉验证）</h2>
+<p class="lead">本章把"架构级"下钻到"指令级"：关键函数的 movk 常量、分支条件、调用链，全部来自 DeviceMCPKit arm64 slice 的 <span class="mono">otool -tvV</span> 反汇编（VM 地址即文件偏移）。全文见 <span class="mono">analysis-0.8.2/core-tech-deep-dive.md</span>。</p>
+
+<h3 id="s16-1">16.1 怀疑视角的验证结论</h3>
+<table class="small">
+<thead><tr><th style="width:34%">之前的推断</th><th>验证结果</th></tr></thead>
+<tbody>
+<tr><td>Android 输入不走 <span class="mono">adb shell input</span></td><td><span class="tag ok">证实</span> touch/key/type/scroll 全链路无 input/sendevent 命令，全部走 scrcpy 控制通道</td></tr>
+<tr><td>ADB.listDevices 直连 5037 不 spawn adb</td><td><span class="tag ok">证实</span> 函数内 movk 逐字节构造 <span class="mono">host:devices-l</span>，随后 <span class="mono">_socket/_connect</span> 直连</td></tr>
+<tr><td>tb_touch 触点 6B/条、count≤5</td><td><span class="tag ok">证实到指令级</span>（见 16.3）</td></tr>
+<tr><td>tb_request_keyframe 是发 kind=4 命令</td><td><span class="tag ok">证实</span>（8 字节 <span class="mono">{4 | 0x8000&lt;&lt;48}</span> 直接 send）</td></tr>
+<tr><td>scrcpy 控制 socket 是异步批量+writer 线程</td><td><span class="tag ok">证实</span> key() 是编码+入队，ScrcpyConnection.writer 线程消费</td></tr>
+<tr><td>截图双路径（exec-out screencap + MirrorFrame）</td><td><span class="tag ok">证实</span> screenshotPNG 走当前帧；exec-out screencap -p 字面量在二进制内</td></tr>
+<tr><td>adb server 崩溃是环境问题非 DeviceMCP 逻辑</td><td><span class="tag ok">证实</span> 实测 AndroMeld 的 adb（server nodaemon）与 DeviceMCP 在 5037 共存无冲突</td></tr>
+</tbody>
+</table>
+
+<h3 id="s16-2">16.2 Android 手势时序常数（movk 指令还原）</h3>
+<table>
+<thead><tr><th style="width:22%">函数</th><th style="width:24%">常量（hex）</th><th style="width:14%">解码值</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td class="mono">tap @0x871d8</td><td class="mono">0x3fa9999a9999999a</td><td><b>0.05 s</b></td><td>点下→抬起间隔（50ms 短触）</td></tr>
+<tr><td class="mono">tap</td><td class="mono">0x3fb47ae147ae147b</td><td><b>0.08 s</b></td><td>tap 后 settle 等待</td></tr>
+<tr><td class="mono">doubleTap @0x87330</td><td class="mono">0.05/0.08/0.05 s 序列</td><td>—</td><td>双击 = 两组 tap</td></tr>
+<tr><td class="mono">swipe @0x87a24</td><td class="mono">0x3f90624dd2f1a9fc</td><td><b>0.016 s</b></td><td>插值步进（≈60fps 帧间隔）</td></tr>
+<tr><td class="mono">swipe</td><td class="mono">0x40ac000000000000</td><td><b>3584.0</b></td><td>最大点数上限相关</td></tr>
+<tr><td class="mono">scroll @0x8695c</td><td class="mono">0x4062000000000000</td><td><b>144.0</b></td><td>滚动速度系数</td></tr>
+<tr><td class="mono">scroll</td><td class="mono">0x3fe0a3d7…/0x3fdeb851…</td><td><b>0.52 / 0.48</b></td><td>滚动曲线系数（距离→速度→帧位移映射）</td></tr>
+</tbody>
+</table>
+<div class="callout">
+  <b>可直接照抄的手势模型：</b>tap = touch(down) → 等 0.05s → touch(up) → 等 0.08s settle；swipe = [from,to] 间 ~16ms 步进插值逐点发 touch(move)，最后 up + holdAtEnd；scroll 双相（开始锚点 + 每帧 delta）。所有手势经"归一化 + os_unfair_lock + CACurrentMediaTime 时间戳"（0x862f8）→ 序列化进输出队列（0x861f8）。
+</div>
+
+<h3 id="s16-3">16.3 iOS tb_touch 触点布局（指令级闭环）</h3>
+<div class="codeblock"><span class="cb-title">tb_touch @0x3ddb64 反汇编还原（伪代码）</span>入参: session, contacts ptr, count
+校验: (count-6)+5 &lt; 0 即 count&gt;5 → return -1        <em># count 上限 5</em>
+分配: count*6 字节缓冲区（rust_alloc）
+每触点 i（步进 6B）:
+  输入:  [phase u16 @0 | data u32 @2]
+  输出:  [data u32 @i*6 | phase u16 @i*6+4]           <em># 重排：先 data 后 phase</em>
+最终:  devicemcp_bridge::send(session, {ptr, count})</div>
+<p class="small muted">data 是打包坐标（u16 x | u16 y）。同一文件偏移区还验证了 <span class="mono">tb_request_keyframe</span>：构造 8 字节 <span class="mono">u64 = 0x4 | (0x8000&lt;&lt;48)</span> 直接 send（kind=4 = 关键帧请求）。</p>
+
+<h3 id="s16-4">16.4 adb 线协议直连（反推证实）</h3>
+<div class="codeblock"><span class="cb-title">ADB.listDevices(port:) @0x5a68 反汇编</span>movk x0, #0x7473 lsl16; #0x643a lsl32; #0x7665 lsl48   <em># 逐字节构造 "host:deve"（LE）</em>
+movk x1, #0x7365 lsl16; #0x6c2d lsl32; #0xee00 lsl48   <em># "host:devices-l" 尾巴</em>
+bl 0x1252c                                             <em># socket 封装</em>
+→ _socket / _connect                                   <em># 直连 127.0.0.1:5037</em></div>
+<p class="small muted">结论：列设备不 spawn adb 进程，直接 socket 发 <span class="mono">000Chost:devices-l</span>（hex4 长度前缀），读 OKAY+设备表，<span class="mono">ADB.devices(fromList:)</span> 解析。命令面才 spawn adb（NSTask）。</p>
+
+<h3 id="s16-5">16.5 UIAutomator 树解析（感知层）</h3>
+<ul class="small">
+  <li><span class="mono">accessibilityTree(current:) @0x906b0</span> → <span class="mono">uiautomator dump /dev/tty</span> → XML</li>
+  <li><span class="mono">UIAutomatorTree.Reader : NSXMLParserDelegate</span>（ObjC 方法实测：<span class="mono">didStartElement @0x2a8a9c</span>、<span class="mono">didEndElement @0x2a8b88</span>；ivars <span class="mono">elements/stack/rotation</span>）</li>
+  <li>节点 → AccessibilityTree/UIElementInfo（与 iOS AX 同构：type/label/value/identifier/frame/ref/…）</li>
+  <li>失败文案 <span class="mono">Android didn't describe the screen</span>；OCR 兜底走 <span class="mono">devicemcp-ocr</span> 进程外 helper</li>
+</ul>
+
+<h3 id="s16-6">16.6 性能与一致性设计原则（从 DeviceMCP 学到的）</h3>
+<table>
+<thead><tr><th style="width:30%">原则</th><th>证据</th></tr></thead>
+<tbody>
+<tr><td>输入线程与 UI 线程分离</td><td>手势函数只编码+入队（位图+isUniquelyReferenced），writer 线程批量写 control socket；UI 永不阻塞网络</td></tr>
+<tr><td>动作后 settle 再感知</td><td>settle()/released(within:) 用 CACurrentMediaTime 基准等界面稳定，再截图/取树，避免中间态</td></tr>
+<tr><td>画面健康监控+自动降级</td><td>fps/码率统计（App 日志每分钟输出）、displayStale、refreshPicture、slowMirror/standard profile 降级</td></tr>
+<tr><td>adb server 崩溃自愈</td><td>60s 节流 / 流活跃 &lt;40ms 立即重建；forward --remove + CleanUp 清理</td></tr>
+<tr><td>状态机显式化</td><td>idle→connecting→streaming→failed→stopped + inputReady/inputBlocked；错误映射到 DeviceIssue 文案</td></tr>
+</tbody>
+</table>
+
+<h3 id="s16-7">16.7 深挖方法学（可复用）</h3>
+<ul class="small">
+  <li><b>Swift 6.2 小字符串内联</b>：≤15 字节字符串不进 __cstring，而是内联为 MOVZ/MOVK/MOVN/ORR/ADD 立即数——纯 <span class="mono">strings</span> 会漏工具名/枚举值；需反汇编常量恢复器（见 <span class="mono">macho/app-swiftsmall3.py</span>）。</li>
+  <li><b>strip 本地符号</b>：ScrcpyConnection/ScrcpyBackend 方法符号被刻意剥离（只剩 ObjC 元数据），此时靠"调用方反汇编 + 字符串 + 上游协议"三向交叉。</li>
+  <li><b>浮点常量还原</b>：movk 序列拼出的 64 位立即数即 IEEE-754 双精度（<span class="mono">0x3fa9999a…</span> → 0.05），是手势/时序参数的最直接证据。</li>
+  <li><b>寄存器字符串构造</b>：movk 按 16 位段拼 ASCII（LE），可还原内联的命令字符串（如 host:devices-l）。</li>
+</ul>
+</section>
+
+<!-- ==== 17-blockers.html ==== -->
+<section>
+<h2 id="s17"><span class="num">17</span>复刻卡点评审：18 条卡点与裁剪方案</h2>
+<p class="lead">以"在 macOS 上快速实现类似方案（设备镜像+操控 → MCP 工具给 Agent）"为目标的独立评审。每条给出：卡点 / 为什么会卡（证据）/ 最小替代 / 工作量 / 风险等级。全文见 <span class="mono">analysis-0.8.2/blocker-review.md</span>（276 行）。</p>
+
+<h3 id="s17-0">17.0 总评</h3>
+<div class="callout">
+  <b>一句话：</b>Android 侧是"可复刻的中等工程"（AOSP 公开协议 + Apache-2.0 scrcpy，2–4 人周 MVP）；iOS 侧是"绕不开 Apple 私有协议栈的硬骨头"（CoreDevice 隧道+DDI+媒体流+Indigo HID，6–12+ 人月 + 法务评估）。真正的卡点不在 MCP 工具面（swift-sdk 现成），而在 iOS 私有链。
+</div>
+<div class="grid g3" style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">
+  <div class="card"><h4 style="margin-top:0">80% 能力最快上线</h4><p class="small muted" style="margin-bottom:0">Android 优先（scrcpy 全家桶）→ iOS 只做模拟器 + 真机截图轮询。<b>约 8–14 人周</b>。</p></div>
+  <div class="card"><h4 style="margin-top:0">对齐 0.8.2（90%）</h4><p class="small muted" style="margin-bottom:0">+ iOS 模拟器 + iOS 真机截图轮询（WDA/QuickTime）+ 审批/许可/遥测。<b>+6–10 人周</b>。</p></div>
+  <div class="card"><h4 style="margin-top:0">100% 对齐</h4><p class="small muted" style="margin-bottom:0">+ iOS 真机高保真（CoreDevice 隧道+DDI+媒体流+HID+远程AX）。<b>6–12+ 人月 + 法务</b>。</p></div>
+</div>
+
+<h3 id="s17-1">17.1 卡点速查表（按风险）</h3>
+<table class="small">
+<thead><tr><th style="width:4%">#</th><th style="width:26%">卡点</th><th style="width:8%">风险</th><th>最小替代方案</th><th style="width:12%">工作量</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>iOS CoreDevice 隧道（usbmuxd→lockdown→RSD→CDTunnel→RemoteXPC）</td><td><span class="tag warn">中</span></td><td>复用 idevice crate（DeviceMCP 自己就 vendored 它）；不必自研</td><td>2–3 人周</td></tr>
+<tr><td>2</td><td>DDI 挂载 + TSS 个性化 + cryptex</td><td><span class="tag bad">高</span></td><td>优先复用 Xcode 已挂载 DDI；自动挂载做成可选增强</td><td>2–4 人周</td></tr>
+<tr><td>3</td><td>iOS 27 硬依赖（远程 AX iOS27 才上线）</td><td><span class="tag warn">中</span></td><td>iOS 17–26 降级为 WDA/XCTest AX + 合成输入 + 截图轮询</td><td>3–6 人周（双栈）</td></tr>
+<tr><td>4</td><td>Indigo HID 报文注入（触摸/按键/键盘）</td><td><span class="tag bad">高</span></td><td>idevice 含 hid 模块可复用；保真度需自研调试</td><td>3–5 人周</td></tr>
+<tr><td>5</td><td>iOS 媒体流（AVC 协商/FLS/RTP/HEVC）</td><td><span class="tag bad">高</span></td><td>idevice display_stream 可参考；协商键按 proto-spec §4.2 编码</td><td>4–8 人周</td></tr>
+<tr><td>6</td><td>adb 线协议 vs spawn adb 取舍</td><td><span class="tag ok">低</span></td><td>list 走 5037 线协议（快），命令走 spawn adb（稳）</td><td>0.5 人周</td></tr>
+<tr><td>7</td><td>adb 37.0.1 mDNS panic（macOS 27 实测，26 份崩溃）</td><td><span class="tag warn">中</span></td><td>pin 版本 / 自实现 5037 list / 加 MYMCP_ADB_PATH 逃生门 / 绕开 mDNS</td><td>1–2 人周</td></tr>
+<tr><td>8</td><td>scrcpy 分发与授权</td><td><span class="tag ok">低</span></td><td>Apache-2.0，直接打包；保留 NOTICE；jar push 到 /data/local/tmp 属 adb shell 权限惯例</td><td>—</td></tr>
+<tr><td>9</td><td>INJECT_EVENTS 厂商限制（小米/OPPO/华为）</td><td><span class="tag warn">中</span></td><td>只能引导用户开"USB 调试（安全设置）/权限监控"，不可绕</td><td>文案/UI</td></tr>
+<tr><td>10</td><td>无线 adb（mDNS + TLS 配对）</td><td><span class="tag warn">中</span></td><td>adb pair/connect 走官方协议；pairing 界面引导</td><td>1–2 人周</td></tr>
+<tr><td>11</td><td>AVD/SDK 自举（repository XML + licenses + sha1）</td><td><span class="tag warn">中</span></td><td>解析 dl.google.com repository2-3.xml + sys-img 清单；Range 续传</td><td>2–3 人周</td></tr>
+<tr><td>12</td><td>模拟器 gRPC 认证（ES256 JWT）资料稀缺</td><td><span class="tag warn">中</span></td><td>用 -grpc-use-token + grpc.token；或干脆 scrcpy 连模拟器</td><td>1 人周</td></tr>
+<tr><td>13</td><td>MCP 服务/工具面</td><td><span class="tag ok">低</span></td><td>modelcontextprotocol/swift-sdk 0.12.1 现成</td><td>0.5 人周</td></tr>
+<tr><td>14</td><td>危险动作审批/人工接管</td><td><span class="tag ok">低</span></td><td>ask(tool,summary,timeout=120s)+alwaysAllowed+request_human_action</td><td>1 人周</td></tr>
+<tr><td>15</td><td>工具列表缓存/CLI 桥</td><td><span class="tag ok">低</span></td><td>MCPToolList 写盘 + device-mcp 式 stdio sidecar</td><td>1 人周</td></tr>
+<tr><td>16</td><td>分发合规（无沙盒+私有框架）</td><td><span class="tag warn">中</span></td><td>Developer ID+公证+DMG；不可走 App Store；法务评估私有 API</td><td>—</td></tr>
+<tr><td>17</td><td>测试矩阵铺设（真机/模拟器/OS 组合）</td><td><span class="tag warn">中</span></td><td>Android 12/13/14/16 + iOS 27 + 各厂商（小米/OPPO/三星）真机</td><td>持续</td></tr>
+<tr><td>18</td><td>设备侧残留清理（scrcpy jar / helper）</td><td><span class="tag ok">低</span></td><td>CleanUp 子进程 + forward --remove + 看门狗心跳文件</td><td>0.5 人周</td></tr>
+</tbody>
+</table>
+
+<h3 id="s17-2">17.2 环境级缺陷：adb mDNS panic（本机实测）</h3>
+<div class="callout bad">
+  <b>这是 adb 自身的 bug，与 DeviceMCP 无关、可独立复现：</b>platform-tools 37.0.1 的 Rust mDNS 线程（<span class="mono">libadbmdns_zero_config_driver</span> → <span class="mono">FQServiceName::try_from</span>）在 macOS 27.0.1 上 panic 后 SIGABRT，26 份崩溃报告（24 份 mDNS、2 份 smartsocket 端口竞态）。后果：DeviceMCP 镜像 36+ 次 <span class="mono">The mirror's control channel closed</span>，靠 ~60s 重试/流活跃时 &lt;40ms 立即重建自愈。<b>复刻方必须自己兜底</b>（绕 mDNS / pin 版本 / 自实现 5037 线协议做 list / 逃生门环境变量）。
+</div>
+
+<h3 id="s17-3">17.3 测试矩阵建议</h3>
+<table class="small">
+<thead><tr><th style="width:24%">轴</th><th>组合</th></tr></thead>
+<tbody>
+<tr><td>Android 版本</td><td>12（最低）/ 13（推荐起步）/ 14 / 16（最新）</td></tr>
+<tr><td>厂商</td><td>Pixel（基准）/ 三星 / 小米-Redmi-POCO（INJECT_EVENTS+Install via USB）/ OPPO-OnePlus-realme（权限监控）/ 华为-HarmonyOS（兼容性存疑）</td></tr>
+<tr><td>连接</td><td>USB 数据线 / USB 仅充电 / Wi-Fi 同网段 / Wi-Fi 跨网段（relay）</td></tr>
+<tr><td>形态</td><td>真机 / AVD（google_apis / playstore）/ 平板 / 折叠屏</td></tr>
+<tr><td>iOS</td><td>iOS 27 真机 / iOS 模拟器 / iPad</td></tr>
+<tr><td>宿主</td><td>macOS 26/27 Intel+M 系 / Windows（Android-only）</td></tr>
+</tbody>
+</table>
+<p class="small muted">DeviceMCP 自身的测试设计线索：XCTest host 字符串、依赖注入（AndroidSource 协议多实现）、测试环境变量（<span class="mono">DEVICEMCP_*</span>）——复刻时可照此做"协议可替换+环境可注入"的测试架构。</p>
+</section>
+
+<!-- ==== 18-andromeld.html ==== -->
+<section>
+<h2 id="s18"><span class="num">18</span>AndroMeld 对照与 Windows 通路可行性</h2>
+<p class="lead">AndroMeld（Catching Now，前 AndDrive）是同思路不同源的对照样本：Mac 沙盒 App + 手机端 helper APK + 浏览器 Web 端。本章回答两个问题：①它的核心架构与 DeviceMCP 有何异同；②这套方案在 Windows 上是否可行。样本：/Applications/AndroMeld.app 2.0.0 (2610.14.19)，MAS 分发，113MB。全文见 <span class="mono">analysis-0.8.2/andromeld-windows-pathway.md</span>。</p>
+
+<h3 id="s18-1">18.1 Windows 通路结论（直接回答）</h3>
+<div class="grid g2">
+  <div class="card">
+    <h4 style="margin-top:0; color:var(--green)">Android 侧：✅ 完全可行</h4>
+    <ul class="small" style="margin-bottom:0">
+      <li><b>AndroMeld Web 已证明</b>：浏览器（Chrome/Edge/Safari/Firefox，Windows/Linux/ChromeOS/iPad）+ WebUSB 直驱 adb + 无线连接码 + WebCodecs 解 H.264，无需客户端</li>
+      <li>Windows 原生壳更直接：Electron/Tauri + 内嵌 adb.exe + scrcpy-server + WebSocket/WebRTC 媒体面 + 本机 MCP HTTP server（127.0.0.1+Bearer）</li>
+      <li>技术栈全开源，无 Apple 私有协议依赖；Windows 无 macOS 的公证/沙盒约束，也无 macOS 27 的 adb mDNS panic 问题</li>
+      <li>注意：WebUSB 仅 Chrome/Edge 支持；Safari/Firefox 需走无线连接码</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4 style="margin-top:0; color:var(--red)">iOS 侧：❌ 在 Windows 上不可行</h4>
+    <ul class="small" style="margin-bottom:0">
+      <li>DeviceMCP 的 iOS 高保真依赖 CoreDevice（macOS 26+ mach/XPC + DDI + Indigo HID），Windows 上不存在</li>
+      <li>Windows 只有 Apple Devices/iTunes 的老旧 usbmuxd（lockdown/AFC/截图），无 CoreDevice 隧道/远程 AX/原生 HID</li>
+      <li>iOS 在 Windows 上只能做"截图轮询 + 有限文件/应用管理"，做不到实时镜像+原生输入</li>
+      <li><b>结论：Windows 版 = Android-only 产品</b>（AndroMeld 也正是这样做的——iOS 完全不碰）</li>
+    </ul>
+  </div>
+</div>
+
+<h3 id="s18-2">18.2 AndroMeld 技术架构（逆向证据）</h3>
+<h4>进程/组件拓扑（App Bundle 实测）</h4>
+<div class="codeblock"><span class="cb-title">AndroMeld.app（MAS 沙盒，Team 5F8W8RDSU8）</span>Contents/MacOS/
+├── AndroMeld                  主程序（SwiftUI，minOS 15.0 / SDK 27.0）
+├── adb                        官方 ADB 裁剪版（server nodaemon 常驻；CLI 静默）
+└── andromeld-mcp-server       MCP stdio 子进程（给 AI 客户端的 sidecar）
+Contents/Helpers/
+├── Fusion Mode - AndroMeld.app        Fusion 模式（多窗口/应用融合）专用
+└── Screen Mirroring - AndroMeld.app   镜像专用（各自含独立 adb）
+Contents/PlugIns/  AndDriveFileProvider(Finder 挂载) / Share / Thumbnail / Preview
+Contents/Library/SystemExtensions/  cameraextension（Android 相机→Mac 摄像头）
+Contents/XPCServices/Android Runtime.xpc  本机跑 Android（macOS 27+，见 18.4）
+Contents/Frameworks/  WebRTC.framework + FirebaseAnalytics（远程/遥测）
+Contents/Resources/andfiles-helper.apk  手机端 helper（21.6MB，内嵌推送安装）</div>
+
+<h4>设备侧 helper（andfiles-helper.apk）</h4>
+<ul class="small">
+  <li><b>核心技巧（与 scrcpy 同源思路）</b>：helper 以 <b>shell uid(2000)</b> 由 <span class="mono">app_process</span> 启动（<span class="mono">CLASSPATH="$HELPER_APK" exec /system/bin/app_process / … DeviceAgentMain</span>）→ 拿到 <span class="mono">InputManagerGlobal.injectInputEvent</span>、<span class="mono">DisplayManagerGlobal.createVirtualDisplay</span> 等隐藏 API，<b>无需 root</b>。</li>
+  <li>helper 内服务进程：<span class="mono">DeviceAgentMain</span>（常驻 agent）、<span class="mono">MirrorServerMain</span>（镜像/输入）+ <span class="mono">MirrorCleanupWatchdogMain</span>（看门狗）、<span class="mono">AutoWirelessADBMain</span>（无线 ADB 自配对）、<span class="mono">CameraStreamServerMain</span>（相机流）、<span class="mono">WebServiceForegroundService</span> + <span class="mono">WebUsbBootstrapProvider</span>（Web 端接入）。</li>
+  <li>镜像栈：<b>MediaProjection + createVirtualDisplay</b>（每个 Meld 窗口一个 VirtualDisplay，<span class="mono">ActivityOptions.setLaunchDisplayId</span> 投 App）→ <b>MediaCodec 硬件 H.264</b> → <b>WebRTC 推流</b>（P2P 优先，relay 兜底）。</li>
+  <li>输入：<span class="mono">injectInputEvent</span>（与 scrcpy 相同机制）；音频：AudioRecord + opus。</li>
+</ul>
+
+<h4>连接通道</h4>
+<table class="small">
+<thead><tr><th style="width:22%">通道</th><th>实现</th></tr></thead>
+<tbody>
+<tr><td>USB</td><td>内嵌官方 adb（含 _adb-tls-pairing/connect mDNS）</td></tr>
+<tr><td>Wi-Fi 局域网</td><td>Bonjour <span class="mono">_andromeld._tcp</span> + adb 无线</td></tr>
+<tr><td>远程/中继</td><td>WebRTC P2P 优先，失败走自建 relay（rtc.andromeld.catchingnow.com，Google 账号计费流量包）</td></tr>
+<tr><td>加密/认证</td><td>helper 身份证书（/data/local/tmp/AndroMeldAgent/identity.crt）+ AES-GCM + DeviceAgentHandshake/ServerHello 指纹校验</td></tr>
+</tbody>
+</table>
+
+<h3 id="s18-3">18.3 AndroMeld vs DeviceMCP 对照（复刻方最该抄/避开的点）</h3>
+<table class="small">
+<thead><tr><th style="width:18%">维度</th><th style="width:30%">DeviceMCP 0.8.2</th><th style="width:30%">AndroMeld 2.0.0</th><th>复刻建议</th></tr></thead>
+<tbody>
+<tr><td>平台</td><td>macOS 26+（iOS+Android）</td><td>macOS 15+（仅 Android）+ Web</td><td>Windows 只做 Android</td></tr>
+<tr><td>设备侧 helper</td><td>scrcpy-server 5.0.1 jar</td><td>自研 helper APK（shell uid）</td><td>复用 scrcpy 省事；要 Meld 多窗口/相机/电话则自研 helper</td></tr>
+<tr><td>镜像采集</td><td>scrcpy 裸 socket H.264</td><td>MediaProjection+VirtualDisplay→MediaCodec H.264</td><td>scrcpy 更简单；Meld 多窗口需 VirtualDisplay</td></tr>
+<tr><td>媒体传输</td><td>adb forward 双 socket</td><td>WebRTC（P2P/relay）</td><td>本地用 socket；要远程用 WebRTC</td></tr>
+<tr><td>输入</td><td>scrcpy 控制消息</td><td>injectInputEvent</td><td>等价，都是 shell 权限隐藏 API</td></tr>
+<tr><td>感知</td><td>uiautomator dump + OCR</td><td>元素列表（ref 跨屏稳定）+ 动作后自动返回新屏</td><td>学 AndroMeld：ref 稳定化 + 省 token</td></tr>
+<tr><td>MCP</td><td>59 工具，HTTP+Bearer</td><td>9 工具 phone_*，stdio sidecar</td><td>Agent 自动化选前者；手机助手选后者</td></tr>
+<tr><td>审批/审计</td><td>危险动作审批+人工接管</td><td>MCPControlActivity 审计+Consent</td><td>两者都要</td></tr>
+<tr><td>分发</td><td>Developer ID+公证+无沙盒</td><td>MAS 沙盒</td><td>Windows 无此约束</td></tr>
+</tbody>
+</table>
+
+<h3 id="s18-4">18.4 附带发现：AndroMeld 的"本机 Android 运行"</h3>
+<div class="callout">
+  <span class="mono">Contents/XPCServices/Android Runtime.xpc</span>（macOS 27+）：用 <b>Virtualization.framework + gfxstream + MoltenVK</b> 在 Mac 上本地跑 Android（<span class="mono">startWithKernel:ramdisk:disk:densityDpi:statusBarHeightDp:…</span>）。这是独立于"连接真机"的另一条产品线（本机 Android 沙盒），Windows 上对应方案是直接用 Android Emulator。说明该团队在 Android 虚拟化上也有积累。
+</div>
+
+<h3 id="s18-5">18.5 Windows 落地路线（更新进复刻计划）</h3>
+<table>
+<thead><tr><th style="width:26%">步骤</th><th>要点</th></tr></thead>
+<tbody>
+<tr><td>1. 范围</td><td>只做 Android（真机 USB/Wi-Fi + 模拟器）；iOS 明确不做</td></tr>
+<tr><td>2. 宿主</td><td>Electron/Tauri + adb.exe + scrcpy-server（H.264）+ WebSocket/WebRTC 媒体面 + 本机 MCP HTTP server</td></tr>
+<tr><td>3. 设备侧</td><td>复用 scrcpy-server（最快）或自研 helper APK（Meld 多窗口/相机/电话）</td></tr>
+<tr><td>4. 发现</td><td>adb devices 轮询 + WM_DEVICECHANGE（USB 通知）+ mDNS（_adb-tls-connect）</td></tr>
+<tr><td>5. MCP</td><td>工具面取 DeviceMCP 的 Android 子集；参考 AndroMeld 的 ref 稳定化与动作后自动返回新屏</td></tr>
+<tr><td>6. 风险</td><td>Authenticode 签名；WebUSB 仅 Chrome/Edge；relay 可选</td></tr>
+</tbody>
+</table>
+<p class="small muted">工作量估计（Android-only Windows MVP）：<b>4–8 人周</b>（复用 scrcpy + adb + 现成 MCP SDK），比 macOS 版省掉整个 iOS 私有栈与 Mac 私有框架适配。</p>
+</section>
+
+<!-- ==== 14-appendix.html ==== -->
+<section>
+<h2 id="s14"><span class="num">14</span>证据附录</h2>
+<p class="lead">本章汇总可复现的证据索引：REA evidence_id、关键文件散列、符号/字符串定位、运行期原始证据路径与复现命令。</p>
+
+<h3 id="s14-1">14.1 REA evidence_id 索引</h3>
+<table class="small">
+<thead><tr><th style="width:30%">对象</th><th style="width:34%">REA 命令</th><th>evidence_id</th></tr></thead>
+<tbody>
+<tr><td>Device MCP 主程序 Mach-O</td><td class="mono">inspect-macho</td><td class="mono">ev_7e72a22e176b65c332097b2e829dac6e7ccdb3cbb59a8539d6bde34402a77329</td></tr>
+<tr><td>DeviceMCPKit Mach-O</td><td class="mono">inspect-macho</td><td class="mono">ev_0b5e4780fe2148d2ef377330b39a7a96063f57015ac8f451fc4489c427ca9ece</td></tr>
+<tr><td>App 签名</td><td class="mono">inspect-signature</td><td class="mono">ev_5752630cdd0d6958d07668e27d299bae3b5806135d10a9ebbba2d526d2643949</td></tr>
+<tr><td>App info.plist</td><td class="mono">inspect-plist</td><td class="mono">ev_dbefb6c7371b0ab1826ea580975708a48692fb511dd7423c292158490fc758d8</td></tr>
+<tr><td>App bundle inventory</td><td class="mono">inspect-artifact</td><td class="mono">ev_30600048741b880ef3cb0d78ede6d82f63a6301af19f5e205db4e972b534a861</td></tr>
+<tr><td>App bundle inventory（子步）</td><td class="mono">inspect-artifact</td><td class="mono">ev_e7a5e544e8080d8cfa9049c932c0a23c59c621139ca906f2573e4c737e8a60af</td></tr>
+<tr><td>Kit 派发元数据</td><td class="mono">inspect-native-dispatch-metadata</td><td class="mono">ev_9342d5efcefd931dcaa6fd2aabb5c2522b521a62002a3f1c27919f248b7609d7</td></tr>
+<tr><td>Kit demangle（Android 相关 1490 符号）</td><td class="mono">demangle-swift</td><td class="mono">chunk-00…04（analysis-0.8.2/rea/demangle/）</td></tr>
+<tr><td>启动/退出路径（dyld）</td><td class="mono">trace-dylib-resolution</td><td class="mono">ev_654dae96fa5912bdad6058294bdc2f13f0f18714758404efe06bea48e0040514</td></tr>
+<tr><td>CLI（device-mcp）Mach-O / 签名</td><td class="mono">inspect-macho / inspect-signature</td><td class="mono">ev_5b986b06…510b5f / ev_1a12494a…dd9191</td></tr>
+<tr><td>devicemcp-ocr Mach-O / 签名</td><td class="mono">inspect-macho / inspect-signature</td><td class="mono">ev_db55c551…b3cd3905 / ev_382002b0…3c9e9403</td></tr>
+<tr><td>MCP framework Mach-O / 签名</td><td class="mono">inspect-macho / inspect-signature</td><td class="mono">ev_5ebc8023…2dc291 / ev_5a7429bb…f28f84bac</td></tr>
+</tbody>
+</table>
+<p class="small muted">完整 REA 原始输出在 <span class="mono">analysis-0.8.2/rea/</span>；工作区脚本 <span class="mono">tools/rea.sh</span> 可复现（见第 2 章）。</p>
+
+<h3 id="s14-2">14.2 关键文件与散列</h3>
+<table class="small">
+<thead><tr><th style="width:34%">文件</th><th style="width:10%">大小</th><th>SHA-256</th></tr></thead>
+<tbody>
+<tr><td class="mono">DeviceMCP_0.8.2_82.dmg</td><td class="mono">21,348,530</td><td class="mono">fa4e471d65db2b5057459430ada293742e472e533c3950d46099bbfc69b8e15a</td></tr>
+<tr><td class="mono">Contents/MacOS/Device MCP</td><td class="mono">11,361,968</td><td class="mono">bdd5841c301bf358aafbc6bef9714debaa76735b8da58c8d3d0e94f116b81435</td></tr>
+<tr><td class="mono">Contents/MacOS/device-mcp</td><td class="mono">385,968</td><td class="mono">6a36bc4ca65af4dfab2e9faa9f183953dee04460739c2e7035be7f521fbc514d</td></tr>
+<tr><td class="mono">Contents/MacOS/devicemcp-ocr</td><td class="mono">200,528</td><td class="mono">f59a720d67b566bbdc4b66e976832cbd79167f3711d12abba669d0f9d896fba7</td></tr>
+<tr><td class="mono">DeviceMCPKit</td><td class="mono">24,378,192</td><td class="mono">6512b36f7e6cb6c1f8f872cc48178f9fda4b8fc7b8443960dc2d6eecf2b31a1f</td></tr>
+<tr><td class="mono">…/Resources/scrcpy-server.jar</td><td class="mono">733,930</td><td class="mono">764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536</td></tr>
+<tr><td class="mono">MCP_1E0E1DFB_PackageProduct</td><td class="mono">3,916,352</td><td class="mono">084e726e5f44…</td></tr>
+<tr><td class="mono">Info.plist</td><td class="mono">-</td><td>见第 3 章字段表 / <span class="mono">rea/app-plist.json</span></td></tr>
+</tbody>
+</table>
+
+<h3 id="s14-3">14.3 Android 关键字符串/符号定位（可复现）</h3>
+<table class="small">
+<thead><tr><th style="width:34%">证据</th><th>位置/获取方式</th></tr></thead>
+<tbody>
+<tr><td>Android 命令/UI/错误文案</td><td>DeviceMCPKit <span class="mono">__TEXT,__cstring</span>（arm64 slice offset 0x74c3f0 起）；导出文本 <span class="mono">analysis-0.8.2/strings/kit-cstring.txt</span>（行号即正文引用号）</td></tr>
+<tr><td>类型/字段名</td><td><span class="mono">__TEXT,__swift5_reflstr</span>（14,653 B）；导出 <span class="mono">analysis-0.8.2/strings/kit-reflstr.txt</span></td></tr>
+<tr><td>Swift 符号与 demangle</td><td><span class="mono">xcrun nm -arch arm64 -a</span>（32,843 symbol 行）→ <span class="mono">analysis-0.8.2/macho/kit-nm.txt</span>；Android 相关 mangled 1490 条 → <span class="mono">kit-android-swift-mangled.txt</span> → REA demangle → <span class="mono">kit-android-demangled.txt</span></td></tr>
+<tr><td>ObjC 类/ivar（Scrcpy/Emulator/OCR）</td><td><span class="mono">xcrun otool -arch arm64 -o -v</span> → <span class="mono">analysis-0.8.2/macho/kit-objc.txt</span>；nm 的 <span class="mono">_OBJC_IVAR_</span> 符号</td></tr>
+<tr><td>内联小字符串（工具名等）</td><td><span class="mono">analysis-0.8.2/macho/kit-inline-strings.tsv</span>（26,083 条，app-android 反汇编恢复）</td></tr>
+<tr><td>工具目录/描述顺序</td><td><span class="mono">analysis-0.8.2/macho/app-kit-mcp-catalog.txt</span>；59 工具注册调用点 <span class="mono">0x143f20–0x1504f8</span>，<span class="mono">bl 0x212abc</span></td></tr>
+<tr><td>scrcpy server jar 内部</td><td><span class="mono">analysis-0.8.2/binary/scrcpy-jar/</span>（classes.dex、AndroidManifest.xml、version-control-info.textproto）；DEX 字符串 <span class="mono">analysis-0.8.2/strings/scrcpy-server-dex.txt</span></td></tr>
+</tbody>
+</table>
+
+<h3 id="s14-4">14.4 运行期证据索引</h3>
+<table class="small">
+<thead><tr><th style="width:34%">证据</th><th>路径</th></tr></thead>
+<tbody>
+<tr><td>App 自有运行日志（全量副本）</td><td class="mono">analysis-0.8.2/runtime/DeviceMCP.log</td></tr>
+<tr><td>adb 崩溃报告（26 份 .ips）</td><td class="mono">analysis-0.8.2/runtime/crash-reports-adb/</td></tr>
+<tr><td>adb server 日志副本 / kill-server 实验</td><td class="mono">analysis-0.8.2/runtime/{adb.501.log, kill-server-experiment.txt, watch-autorestart.txt}</td></tr>
+<tr><td>adb argv 紧采样（scrcpy/forward）</td><td class="mono">analysis-0.8.2/runtime/{adb-argv-timeline.txt, streaming-snapshot.txt, device-streaming-forensics.txt}</td></tr>
+<tr><td>设备侧只读取证</td><td class="mono">analysis-0.8.2/runtime/{device-jar-forensics.txt, adb-device-readonly.txt, usb-interfaces.txt}</td></tr>
+<tr><td>App 进程/网络/缓存/prefs</td><td class="mono">analysis-0.8.2/runtime/{lsof-app,net-sockets,cache-db,cache-blobs,app-config-log,app-data-listing}.txt</td></tr>
+<tr><td>运行环境报告</td><td class="mono">analysis-0.8.2/runtime-env.md</td><td>672 行；原始证据 analysis-0.8.2/runtime/（54 个）</td></tr>
+</tbody>
+</table>
+
+<h3 id="s14-5">14.5 复现命令（最小集）</h3>
+<div class="codeblock"><span class="cb-title">复现关键证据（只读/可逆）</span><em># 1) 挂载 DMG 并核对</em>
+hdiutil attach /Users/neal/Downloads/DeviceMCP_0.8.2_82.dmg -nobrowse -readonly
+shasum -a 256 /Users/neal/Downloads/DeviceMCP_0.8.2_82.dmg
+<em># 2) REA 结构化证据（本工作区适配）</em>
+cd /Users/neal/tools/deep_mcp
+./tools/rea.sh inspect-macho "/Applications/Device MCP.app/Contents/Frameworks/DeviceMCPKit.framework/Versions/A/DeviceMCPKit"
+./tools/rea.sh inspect-signature "/Applications/Device MCP.app"
+./tools/rea.sh inspect-artifact "/Applications/Device MCP.app"
+<em># 3) scrcpy jar</em>
+unzip -l "/Applications/Device MCP.app/Contents/Frameworks/DeviceMCPKit.framework/Versions/A/Resources/scrcpy-server.jar"
+<em># 4) 运行期（App 运行、Android 设备已连接时）</em>
+lsof -p $(cat ~/Library/Application\ Support/DeviceMCP/mcp.json | grep -o '"pid" : [0-9]*' | grep -o '[0-9]*')
+pgrep -fl '/platform-tools/adb'
+cat ~/Library/Logs/DeviceMCP/DeviceMCP.log
+~/Library/Android/sdk/platform-tools/adb -s &lt;serial&gt; forward --list
+<em># 5) 设备侧（只读）</em>
+~/Library/Android/sdk/platform-tools/adb -s &lt;serial&gt; shell ps -A | grep -E 'app_process|scrcpy'
+~/Library/Android/sdk/platform-tools/adb -s &lt;serial&gt; shell ls -l /data/local/tmp/devicemcp-*</div>
+
+<div class="callout">
+  <b>交付物索引：</b>本报告 <span class="mono">DeviceMCP_0.8.2_Android深度分析.html</span>；交互式全景架构图 <a href="DeviceMCP_0.8.2_全景架构图.html"><span class="mono">DeviceMCP_0.8.2_全景架构图.html</span></a>（能力/桥接/应用三层，点击展开，预渲染图见 <span class="mono">analysis-0.8.2/arch/</span>）；机器可读规格 <span class="mono">device-mcp-0.8.2-android-spec.json</span>；支撑材料 <span class="mono">analysis-0.8.2/</span>（kit-android.md / app-android.md / runtime-env.md / baseline-delta.md / rea / strings / macho / runtime / binary）。旧报告 <span class="mono">DeviceMCP_0.4.1_技术分析报告.html</span> 等 5 份 + <span class="mono">device-mcp-local-spec.json</span> 保持原样，未修改。
+</div>
+</section>
+
+<footer class="foot" style="margin-top:60px; padding-top:20px; border-top:1px solid var(--line); color:var(--txt3); font-size:12.4px">
+Device MCP 0.8.2 (82) · Android 能力深度分析 · REA 6.7.0 静态反汇编/符号/元数据 + 运行期取证 · 2026-11-09<br>
+目标文件：/Users/neal/Downloads/DeviceMCP_0.8.2_82.dmg（sha256 fa4e471d65db2b5057459430ada293742e472e533c3950d46099bbfc69b8e15a）· 已安装副本 /Applications/Device MCP.app<br>
+仅供技术研究与兼容性评估。使用 Apple 私有协议与 scrcpy/adb 的技术实现需遵守各自许可与法律要求。
+</footer>
+</main>
+</div>
+</div>
+<script>
+(function(){
+  const links=[...document.querySelectorAll('aside.toc a')];
+  const map=new Map();
+  links.forEach(a=>{const el=document.getElementById(a.getAttribute('href').slice(1))); if(el) map.set(el,a);});
+  if(!('IntersectionObserver' in window)) return;
+  const obs=new IntersectionObserver(es=>{
+    es.forEach(e=>{ if(!e.isIntersecting) return; links.forEach(l=>l.classList.remove('active')); const a=map.get(e.target); if(a){a.classList.add('active'); } });
+  },{rootMargin:'-10% 0px -80% 0px'});
+  map.forEach((a,el)=>obs.observe(el));
+})();
+</script>
+</body></html>

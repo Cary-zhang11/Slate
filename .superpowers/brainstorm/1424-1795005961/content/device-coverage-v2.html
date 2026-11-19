@@ -1,0 +1,121 @@
+<div id="device-coverage-draft">
+  <style>
+    #device-coverage-draft {
+      --font-size-base: 14px;
+      color: var(--foreground, var(--text-primary));
+      display: grid;
+      gap: calc(var(--font-size-base) * 1.2);
+    }
+    #device-coverage-draft .heading { display: grid; gap: calc(var(--font-size-base) * .5); }
+    #device-coverage-draft h2, #device-coverage-draft h3 { font-weight: 500; }
+    #device-coverage-draft .host-control { display: flex; align-items: center; flex-wrap: wrap; gap: calc(var(--font-size-base) * .75); }
+    #device-coverage-draft .routes { display: grid; gap: calc(var(--font-size-base) * 1.5); }
+    #device-coverage-draft .route { display: grid; grid-template-columns: 1fr 32px 1.35fr 32px 1fr; align-items: center; gap: calc(var(--font-size-base) * .5); }
+    #device-coverage-draft .route-item { display: grid; gap: calc(var(--font-size-base) * .4); min-width: 0; }
+    #device-coverage-draft .route-item small { font: inherit; }
+    #device-coverage-draft .connector { width: 100%; height: 24px; display: block; color: inherit; }
+    #device-coverage-draft .connector .down { display: none; }
+    #device-coverage-draft .is-unavailable .connector { visibility: hidden; }
+    #device-coverage-draft .core-flow { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--font-size-base) * .8); }
+    #device-coverage-draft .limits { display: grid; gap: calc(var(--font-size-base) * .5); }
+    @media (max-width: 580px) {
+      #device-coverage-draft .route { grid-template-columns: 1fr; }
+      #device-coverage-draft .connector { height: 28px; width: 28px; }
+      #device-coverage-draft .connector .across { display: none; }
+      #device-coverage-draft .connector .down { display: inline; }
+    }
+  </style>
+  <div class="heading">
+    <h2>平台范围已确认 · 架构草案 v2</h2>
+    <div class="host-control">
+      <label class="form-label" for="coverage-host">应用运行平台</label>
+      <select class="form-select" id="coverage-host">
+        <option value="windows">Windows</option>
+        <option value="macos">macOS</option>
+      </select>
+      <span>仅本机设备 · 不包含跨机桥接</span>
+    </div>
+  </div>
+  <div class="routes" aria-label="设备到平台的连接关系">
+    <div class="route">
+      <div class="route-item"><h3>Android 手机 / 平板</h3><small>USB / 无线调试</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5">
+        <defs><marker id="coverage-arrow" markerUnits="userSpaceOnUse" orient="auto" refX="8" refY="5" markerWidth="10" markerHeight="10"><path d="M1 1L8 5 1 9" fill="none"/></marker></defs>
+        <line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/>
+        <line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/>
+      </svg>
+      <div class="route-item"><strong>Android Backend</strong><small>ADB · scrcpy · UIAutomator</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong>本机直接控制</strong><small class="host-name">Windows App</small></div>
+    </div>
+    <div class="route">
+      <div class="route-item"><h3>Android 模拟器</h3><small>AVD 生命周期</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong>Emulator + Android Backend</strong><small>SDK · 启停 · 同一控制协议</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong>本机直接控制</strong><small class="host-name">Windows App</small></div>
+    </div>
+    <div class="route mac-only">
+      <div class="route-item"><h3>iPhone / iPad</h3><small>仅 macOS 版</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong id="iphone-route">不提供 iOS 后端</strong><small id="iphone-detail">Windows 版不支持 iOS 真机</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong id="iphone-state">不支持</strong><small class="host-name"></small></div>
+    </div>
+    <div class="route mac-only">
+      <div class="route-item"><h3>iOS / iPadOS 模拟器</h3><small>仅 macOS 版</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong id="simulator-route">不提供 iOS 模拟器后端</strong><small id="simulator-detail">Windows 版不支持 iOS 模拟器</small></div>
+      <svg class="connector" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.5"><line class="across" x1="1" y1="12" x2="90%" y2="12" marker-end="url(#coverage-arrow)"/><line class="down" x1="14" y1="1" x2="14" y2="24" marker-end="url(#coverage-arrow)"/></svg>
+      <div class="route-item"><strong id="simulator-state">不支持</strong><small class="host-name"></small></div>
+    </div>
+  </div>
+  <hr>
+  <div class="heading">
+    <h3>统一控制面</h3>
+    <div class="core-flow" aria-label="统一控制路径">
+      <span>外部 AI Agent / GUI</span><span>→</span><span>MCP / 本地 API</span><span>→</span><span>审批 · 会话 · 审计</span><span>→</span><span>DeviceEngine</span><span>→</span><span>平台 Backend</span>
+    </div>
+  </div>
+  <div class="limits">
+    <strong>共享 Android 栈 · iOS 栈仅在 macOS 构建与启用</strong>
+    <div id="coverage-detail" aria-live="polite">Windows：Android 真机 / 平板 + Android 模拟器；不包含 iOS 与跨机桥接。</div>
+  </div>
+  <script>
+    (() => {
+      const root = document.getElementById('device-coverage-draft');
+      const host = root.querySelector('#coverage-host');
+      function update() {
+        const mac = host.value === 'macos';
+        root.querySelectorAll('.host-name').forEach(el => { el.textContent = mac ? 'macOS App' : 'Windows App'; });
+        root.querySelectorAll('.mac-only').forEach(row => {
+          row.classList.toggle('is-unavailable', !mac);
+          row.querySelector('.host-name').textContent = mac ? 'macOS App' : '';
+        });
+        root.querySelector('#iphone-route').textContent = mac ? 'iOS Backend · 驱动路径待设计确认' : '不提供 iOS 后端';
+        root.querySelector('#iphone-detail').textContent = mac ? '发现 · 镜像 · 操控 · 元素识别' : 'Windows 版不支持 iOS 真机';
+        root.querySelector('#iphone-state').textContent = mac ? '本机直接控制' : '不支持';
+        root.querySelector('#simulator-route').textContent = mac ? 'Simulator Backend · Xcode / WDA' : '不提供 iOS 模拟器后端';
+        root.querySelector('#simulator-detail').textContent = mac ? '发现 · 启停 · 镜像 · 操控' : 'Windows 版不支持 iOS 模拟器';
+        root.querySelector('#simulator-state').textContent = mac ? '本机直接控制' : '不支持';
+        root.querySelector('#coverage-detail').textContent = mac ? 'macOS：Android 真机 / 平板、iPhone / iPad、Android 与 iOS 模拟器。' : 'Windows：Android 真机 / 平板 + Android 模拟器；不包含 iOS 与跨机桥接。';
+      }
+      const savedHost = window.openai?.widgetState?.modelContent?.host;
+      if (savedHost === 'windows' || savedHost === 'macos') host.value = savedHost;
+      host.addEventListener('change', () => {
+        update();
+        if (window.openai?.setWidgetState) {
+          window.openai.setWidgetState({ modelContent: { host: host.value }, privateContent: null }).catch(() => {});
+        }
+      });
+      window.addEventListener('openai:set_globals', event => {
+        const nextHost = event.detail?.globals?.widgetState?.modelContent?.host;
+        if (nextHost === 'windows' || nextHost === 'macos') {
+          host.value = nextHost;
+          update();
+        }
+      });
+      update();
+    })();
+  </script>
+</div>
