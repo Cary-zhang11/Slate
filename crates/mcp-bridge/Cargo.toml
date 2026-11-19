@@ -1,0 +1,8 @@
+[package]
+name = "device-console-mcp-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+device-console-domain = { path = "../domain" }
+device-console-session = { path = "../session" }

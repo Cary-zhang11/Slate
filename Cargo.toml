@@ -2,6 +2,9 @@
 members = [
   "crates/domain",
   "crates/session",
+  "crates/android",
+  "crates/projects",
+  "crates/mcp-bridge",
   "apps/desktop/src-tauri"
 ]
 resolver = "2"
