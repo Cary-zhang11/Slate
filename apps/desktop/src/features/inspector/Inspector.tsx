@@ -1,4 +1,4 @@
-import type { Dispatch, ReactElement } from "react";
+import { useEffect, useState, type Dispatch, type ReactElement } from "react";
 import {
   APP_ROWS,
   DEVICES,
@@ -9,6 +9,7 @@ import {
   type ConsoleState,
   type InspectorTab
 } from "../../consoleState";
+import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
 
 interface Props {
   state: ConsoleState;
@@ -16,6 +17,18 @@ interface Props {
 }
 
 export function Inspector({ state, dispatch }: Props) {
+  const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    readCapabilities().then(value => {
+      if (!cancelled) setCapabilities(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const device = DEVICES[state.deviceKey];
   const isIos = !["android", "avd"].includes(state.deviceKey);
   const feedback = (value: string) => dispatch({ type: "feedback", value });
@@ -95,6 +108,17 @@ export function Inspector({ state, dispatch }: Props) {
         {infoRow("编码", device.codec)}
         {infoRow("输入", "未连接 · 演示")}
         {infoRow("状态", "演示")}
+      </div>
+      <h3>宿主能力</h3>
+      <div className="dc-group">
+        {capabilities.length
+          ? capabilities.map(capability =>
+              infoRow(
+                capability.name,
+                `${capability.state}${capability.reason ? ` · ${capability.reason}` : ""}`
+              )
+            )
+          : infoRow("后端", "未获取 · 预览环境未运行 Tauri 命令")}
       </div>
       <div className="dc-group">
         <div className="dc-row">
