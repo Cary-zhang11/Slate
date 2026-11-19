@@ -104,10 +104,10 @@ Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通
 ## 阶段 02：共享域、命令服务与控制权
 
 **文件：** `crates/domain/`、`crates/session/`、`tests/contract/`。
-**进度口径：** Node 离线契约实验已封口，不再追加探索性边界；产品阶段 02 尚未完成。桌面应用骨架、Tauri shell 与 Rust domain/session 源码已按现有目录责任写入，但本机缺 Rust/CMake/Windows SDK，未编译、未运行、未计入产品阶段完成。IPC 身份与授权、跨进程并发及产品 adapter 契约仍未实现。下一步按阶段 01W Gate 处理主机/上游阻塞，同时继续推进不依赖工具链与设备的产品源码。
+**进度口径：** Node 离线契约实验已封口，不再追加探索性边界；产品阶段 02 尚未完成。桌面应用骨架、Tauri shell 与 Rust domain/session 源码已按现有目录责任写入，覆盖身份、能力、快照、结构化错误、控制租约、调用方授权与操作账本；前端已消费 Tauri 状态命令。本机缺 Rust/CMake/Windows SDK，未编译、未运行、未计入产品阶段完成。跨进程并发及产品 adapter 契约仍未实现。下一步按阶段 01W Gate 处理主机/上游阻塞，同时继续推进不依赖工具链与设备的产品源码。
 
-- [ ] 定义 `DeviceId`、`EndpointId`、`SessionId`、`TaskId`、`SnapshotGeneration`，不用字符串 serial 兼任所有身份。`experiments/device-domain/src/identity.mjs` 的 6 项离线契约测试覆盖身份种类不可混用、非空值、严格 wire 往返/接收方类型校验与 generation 范围；快照身份分离也有离线验证。Rust newtype、持久存储、IPC 与产品 Session/Task ID 尚未实现。
-- [ ] 设备发现状态、各能力 readiness、权限与错误类型完整；USB/无线只在证据足够时合并。已有 `experiments/device-domain/` 的离线快照契约（身份分离、端点唯一性、能力原因及不可变快照），尚非 Rust 产品域、设备发现实现或 Gate 证据。
+- [ ] 定义 `DeviceId`、`EndpointId`、`SessionId`、`TaskId`、`SnapshotGeneration`，不用字符串 serial 兼任所有身份。`experiments/device-domain/src/identity.mjs` 的 6 项离线契约测试覆盖身份种类不可混用、非空值、严格 wire 往返/接收方类型校验与 generation 范围；快照身份分离也有离线验证。Rust newtype 已写入 `crates/domain/src/identity.rs`（尚无 `TaskId`），未编译；持久存储、IPC 产品 Session/Task ID 与产物验证仍未实现。
+- [ ] 设备发现状态、各能力 readiness、权限与错误类型完整；USB/无线只在证据足够时合并。已有 `experiments/device-domain/` 的离线快照契约（身份分离、端点唯一性、能力原因及不可变快照）；Rust 产品域已写入 `capability.rs`、`snapshot.rs`、`error.rs` 与 `session` 授权/操作账本源码，未编译，设备发现实现或 Gate 证据仍无。
 - [ ] 坐标定义到设备像素、显示、旋转、letterbox、DPI，测试四方向和旧快照失效。`experiments/windows-media/src/input/viewport.mjs` 有离线 CSS/编码像素映射、横竖方向边缘、letterbox、布局 generation 失效与缩放测试；尚无 Rust/原生 DPI 和真实输入验证。
 - [ ] 单设备输入队列、取消、人工 lease、Agent lease；接管后排队动作失效。`experiments/device-domain/src/control-session.mjs` 有离线 FIFO 单飞与 lease/取消策略测试；已派发操作结果未知时占用执行槽直到底层 executor 结束。Rust 服务、IPC/跨进程并发及真实按键/触点释放仍未实现/验证。
 - [ ] 明确 timeout、cancelled、unsupported、permission-required、unknown-result；禁止盲重放非幂等动作。`control-session.mjs` 已有离线 timeout/cancelled/unknown-result 及不重放契约；timeout 结果不释放未完成的 adapter FIFO 槽，且等待共享 adapter 时超时或取消的旧请求不会迟到派发（42 项 control-session 测试通过）。Adapter 对 `unsupported` / `permission-required` 强制非空原因，明确 unsupported 不降级传输状态；畸形结果 fail-closed，异常原文不外泄。`errors.mjs` 和 `command-service.mjs` 有离线共享错误 schema、显式目标、grant scope 检查及 GUI/MCP 共用 dispatcher；所有写命令强制接入 lease/operationId/FIFO，取消按 caller/session 授权。产品 Rust 服务集成、IPC grant 认证、GUI/MCP 实际 transport 集成和真实执行 deadline 仍未实现。
