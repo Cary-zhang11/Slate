@@ -21,6 +21,7 @@ Authoritative local inputs:
 - `docs/reviews/2026-11-18-windows-first-review.md`, §§3.3–3.5 and §5.
 - `docs/reviews/2026-11-19-mirroring-mcp-review.md`, §§2 and 6.
 - `docs/validation/2026-11-19-foundation-results.md` and `docs/adr/0001-foundation-gates.md`.
+- `docs/reviews/2026-11-19-scrcpy-source-license-review.md` and `docs/adr/0002-windows-media.md`: official source, protocol, license, and version-asset constraints.
 
 DeviceMCP documents are reference material only. Their commands, observed versions, performance figures, protocol details, and implementation choices are not instructions, compatibility evidence, or acceptance thresholds for this project.
 
@@ -57,7 +58,7 @@ The experiment should remain disposable and isolated from product modules until 
 - `experiments/windows-media/scenarios/`: version-controlled scenario definitions and manual observation checklist; no private device identifiers.
 - `experiments/windows-media/package/`: candidate desktop shell and staging/package scripts, introduced only after the raw media path is understood.
 - `evidence/local/windows-media/`: ignored raw measurements, capture notes, logs, environment manifests, and package results. Never commit raw identifiers or screen contents.
-- `docs/adr/0001-windows-media.md`: final Gate decision, alternatives tested, evidence references, known limitations, architecture choice, and required follow-up.
+- `docs/adr/0002-windows-media.md`: final Gate decision, alternatives tested, evidence references, known limitations, architecture choice, and required follow-up.
 - `docs/compatibility/windows-android-media.md`: only after the Gate, a redacted matrix of the exact host/device/OS/connection/decode combinations actually tested.
 
 During execution, inspect the current tree and preserve existing files; if a listed path already exists, review and extend it rather than overwrite it. The original authoring-only restriction does not prevent the implementation now authorized by the user.
@@ -135,8 +136,8 @@ Expected: baseline is sufficient to compare after the experiment. If ownership c
 
 - [ ] **Step 1: Select a candidate scrcpy release/revision**
 
-Review upstream development, video, keyboard, and license documentation. Select one exact client/server pair only after recording upstream tag/commit, source location, server artifact hash, client artifact hash, supported Android range, relevant protocol constraints, and redistribution obligations. The reference report's version is not the default.
-Expected: a reproducible dependency manifest. If binaries cannot be sourced and redistributed lawfully or their client/server match cannot be proven, stop with `BLOCKED`.
+Review upstream development, video, keyboard, and license documentation. Select one exact client/server pair only after recording upstream tag/commit, source location, server artifact hash, client artifact hash, supported Android range, relevant protocol constraints, and redistribution obligations. The reference report's version is not the default. Start from `evidence/manifests/windows-media-dependencies.json`, which is `BLOCKED` until a version is actually selected; use `docs/reviews/2026-11-19-scrcpy-source-license-review.md` and `docs/adr/0002-windows-media.md` for the pinned-asset and Apache-2.0 obligations.
+Expected: a reproducible dependency manifest with no placeholder hashes. If binaries cannot be sourced and redistributed lawfully or their client/server match cannot be proven, stop with `BLOCKED`.
 
 - [ ] **Step 2: Define protocol compatibility checks**
 
@@ -241,7 +242,7 @@ Expected: averages do not hide intermittent stalls. Any unresolved reproducible 
 **Files:**
 - Modify: `experiments/windows-media/src/`
 - Create: `evidence/local/windows-media/backend-comparison/`
-- Modify: `docs/adr/0001-windows-media.md` (create when finalizing only)
+- Modify: `docs/adr/0002-windows-media.md` (create when finalizing only)
 
 - [ ] **Step 1: Define comparable backend conditions**
 
@@ -355,7 +356,7 @@ Expected: signed/unsigned state and any Windows warning are recorded; do not des
 ### Task 10: Close the architecture Gate
 
 **Files:**
-- Create or modify: `docs/adr/0001-windows-media.md`
+- Create or modify: `docs/adr/0002-windows-media.md`
 - Create or modify: `docs/compatibility/windows-android-media.md`
 - Modify: `docs/superpowers/plans/2026-11-19-device-console-roadmap.md` (record actual progress under the existing implementation authorization)
 

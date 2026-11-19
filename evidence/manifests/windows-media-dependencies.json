@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "status": "BLOCKED",
+  "generatedOn": "2026-11-19",
+  "component": "scrcpy-client-server",
+  "officialRepository": "https://github.com/Genymobile/scrcpy",
+  "selectedVersion": null,
+  "selectionDecision": "No version selected. Candidates below are evidence records only.",
+  "candidates": [
+    {
+      "tag": "v5.0.1",
+      "tagObject": "a0c27ff382c411af1301dcc1cd8205c9aeb81996",
+      "peeledCommit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "status": "CANDIDATE_NOT_SELECTED",
+      "source": "experiments/windows-media/README.md; git ls-remote only, no source review or artifacts"
+    },
+    {
+      "tag": "3.3.1",
+      "status": "REFERENCE_ONLY",
+      "source": "web search summary of official repository release-related files; not selected"
+    },
+    {
+      "protocolDocumentVersion": "4.0",
+      "status": "MASTER_DOC_NOT_PINNED",
+      "source": "https://raw.githubusercontent.com/Genymobile/scrcpy/master/doc/develop.md"
+    }
+  ],
+  "requiredFieldsBeforeSelection": [
+    "officialRepository",
+    "tag",
+    "tagObject",
+    "peeledCommit",
+    "clientArtifactSha256",
+    "serverArtifactSha256",
+    "protocolDocCommit",
+    "supportedAndroidRange",
+    "codecIds",
+    "sourceRecordedAt",
+    "reviewProcess",
+    "licenseArchivePath",
+    "noticeArchivePathOrExplicitAbsence"
+  ],
+  "license": {
+    "spdxId": "Apache-2.0",
+    "source": "https://raw.githubusercontent.com/Genymobile/scrcpy/master/LICENSE",
+    "copyright": [
+      "Copyright (C) 2018 Genymobile",
+      "Copyright (C) 2018-2026 Romain Vimont"
+    ],
+    "distributionObligations": [
+      "provide a copy of the license",
+      "mark modified files with prominent change notices",
+      "retain copyright, patent, trademark and attribution notices where applicable",
+      "include relevant NOTICE attributions if upstream NOTICE exists",
+      "do not imply trademark or endorsement use"
+    ],
+    "legalReviewStatus": "engineering review only, not legal advice"
+  },
+  "protocolConstraints": {
+    "source": "https://raw.githubusercontent.com/Genymobile/scrcpy/master/doc/develop.md",
+    "internalProtocol": true,
+    "clientServerVersionMustMatchExactly": true,
+    "forwardBackwardCompatibility": "none",
+    "socketOrder": [
+      "video",
+      "audio",
+      "control"
+    ],
+    "defaultVideoCodec": "h264",
+    "documentedCodecIds": [
+      "h264",
+      "h265",
+      "av1",
+      "vp8",
+      "vp9"
+    ],
+    "upgradeRegressionRequired": true
+  },
+  "blockers": [
+    "No selected client/server pair with proven version match",
+    "No client or server SHA-256 record",
+    "No source/protocol document pinned to a selected commit",
+    "No verified license/NOTICE archive for the selected version",
+    "Rust/Cargo, CMake, Windows SDK and VS2022 BuildTools not found in standard checks",
+    "No authorized physical Android device or official AVD for live Gate"
+  ]
+}

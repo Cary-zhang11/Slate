@@ -33,6 +33,23 @@ npm run test:media
 
 **不能将这一淘汰策略用于编码包。** 编码帧可能依赖前帧，任意丢包会破坏解码链；编码包处理尚未实现。
 
+### scrcpy 版本资产
+
+`src/scrcpy/version-assets.mjs` 的 `pinScrcpyAssets` 只接受 `status: "PINNED"` 的清单，并要求 client/server 版本与 `selectedVersion` 完全一致、两者都有 64 位 SHA-256，然后返回可追踪的版本身份。
+
+- `BLOCKED` 清单、版本不一致、缺少哈希都会抛出带 `code` 的错误。
+- 这不下载、不验证真实二进制，也不代表某个 scrcpy 版本已被选择；实际来源与许可仍以 [依赖清单](../../evidence/manifests/windows-media-dependencies.json) 为准。
+- 该契约只锁定身份，不解析协议；视频头、控制序列化等仍需在选定 commit 后单独实现和验证。
+
+### scrcpy 流元数据
+
+`src/scrcpy/stream-metadata.mjs` 的 `assertStreamMetadata` 接收由上游适配器提供的结构化元数据，并对照已固定版本做最小校验。
+
+- 版本必须等于 `expectedVersion`。
+- `codecId` 只接受官方文档列出的 `h264`、`h265`、`av1`、`vp8`、`vp9`。
+- 宽高必须是正整数；旋转必须是 `0`、`90`、`180` 或 `270`。
+- 这不解析线上字节、不复制私有协议假设，也不代表真实 scrcpy 流已经验证；它只在本实验里固定输入边界。
+
 ## 工具和上游状态
 
 本机只读检查发现 Android SDK、Android 35 x86_64 镜像和 MSVC 19.29 编译器文件；Windows SDK、Rust/Cargo、CMake 和 scrcpy 当前不可用或未在检查位置/PATH 找到。MSVC 文件不构成完整可用的原生构建环境。未运行原生构建。
@@ -43,6 +60,8 @@ npm run test:media
 - peeled source commit: `a60891aea193d92e7e5c3942700eca63f9d19a5f`
 
 这只是候选来源记录，并未选择产品发行版本。随后 raw 源码读取与浅克隆超时，尚未完成源码审查、client/server 匹配、产物 SHA-256 或协议兼容验证。因此本轮没有依据该版本编写视频解析器，也没有下载或运行 scrcpy 二进制。
+
+2026-11-19 后续只读取证见 [scrcpy 源码/协议/许可复核](../../docs/reviews/2026-11-19-scrcpy-source-license-review.md)：官方许可证为 Apache-2.0；client/server 协议是内部协议且必须完全同版本；`master/doc/develop.md` 当前自述协议 4.0，而搜索摘要出现 release 3.3.1。候选 `v5.0.1` 仍是未选择记录，不得据此直接写解析器。版本资产与 Gate 状态见 [ADR 0002](../../docs/adr/0002-windows-media.md) 和 [依赖清单](../../evidence/manifests/windows-media-dependencies.json)。
 
 ## 真实 Gate 状态
 
@@ -58,4 +77,4 @@ npm run test:media
 
 投屏目标是画面连续、操作跟手；FPS、帧间隔、队列与资源趋势只作诊断，不设固定帧率门槛。
 
-后续按 [Windows Gate](../../docs/superpowers/plans/2026-11-19-windows-media-gate.md) 和 [场景矩阵](scenarios/mirror-stutter-matrix.md) 推进。Mac/iOS 使用 [独立矩阵](../macos-device/README.md)，不能从 Windows 离线测试推定通过。
+后续按 [Windows Gate](../../docs/superpowers/plans/2026-11-19-windows-media-gate.md) 和 [场景矩阵](scenarios/mirror-stutter-matrix.md) 推进；版本资产约束见 [ADR 0002](../../docs/adr/0002-windows-media.md)。Mac/iOS 使用 [独立矩阵](../macos-device/README.md)，不能从 Windows 离线测试推定通过。
