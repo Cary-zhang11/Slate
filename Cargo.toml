@@ -3,6 +3,10 @@ members = [
   "crates/domain",
   "crates/session",
   "crates/android",
+  "crates/host-windows",
+  "crates/host-macos",
+  "crates/ios-device",
+  "crates/ios-simulator",
   "crates/projects",
   "crates/mcp-bridge",
   "apps/desktop/src-tauri"

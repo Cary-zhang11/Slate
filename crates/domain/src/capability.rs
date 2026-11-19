@@ -2,12 +2,21 @@
 pub enum CapabilityState {
     Supported,
     Ready,
+    Unknown { reason: String },
     Unsupported { reason: String },
     PermissionRequired { reason: String },
     VersionLimited { reason: String },
 }
 
 impl CapabilityState {
+    pub fn unknown(reason: impl Into<String>) -> Result<Self, &'static str> {
+        let reason = reason.into();
+        if reason.trim().is_empty() {
+            return Err("unknown reason must not be empty");
+        }
+        Ok(Self::Unknown { reason })
+    }
+
     pub fn unsupported(reason: impl Into<String>) -> Result<Self, &'static str> {
         let reason = reason.into();
         if reason.trim().is_empty() {
@@ -34,7 +43,8 @@ impl CapabilityState {
 
     pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::Unsupported { reason }
+            Self::Unknown { reason }
+            | Self::Unsupported { reason }
             | Self::PermissionRequired { reason }
             | Self::VersionLimited { reason } => Some(reason),
             Self::Supported | Self::Ready => None,
@@ -51,6 +61,7 @@ mod tests {
         assert!(CapabilityState::unsupported(" ").is_err());
         assert!(CapabilityState::permission_required("").is_err());
         assert!(CapabilityState::version_limited("  ").is_err());
+        assert!(CapabilityState::unknown("").is_err());
     }
 
     #[test]
