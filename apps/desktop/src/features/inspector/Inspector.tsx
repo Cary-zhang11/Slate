@@ -1,76 +1,251 @@
-import { useEffect, useMemo, useState } from "react";
-import { McpPanel } from "../mcp/McpPanel";
-import { ProjectsPanel } from "../projects/ProjectsPanel";
-import { readFeatureStatus, type FeatureStatus } from "../../hooks/useFeatureStatus";
-import { EMPTY_COPY, INSPECTOR_TABS, type InspectorTab } from "./tabs";
+import type { Dispatch, ReactElement } from "react";
+import {
+  APP_ROWS,
+  DEVICES,
+  TABS,
+  type AgentKind,
+  type Appearance,
+  type ConsoleAction,
+  type ConsoleState,
+  type InspectorTab
+} from "../../consoleState";
 
-const FALLBACK: FeatureStatus = {
-  mcpEnabled: false,
-  trustedProjects: 0,
-  activeSessions: 0
-};
+interface Props {
+  state: ConsoleState;
+  dispatch: Dispatch<ConsoleAction>;
+}
 
-export function Inspector() {
-  const [activeTab, setActiveTab] = useState<InspectorTab>("settings");
-  const [features, setFeatures] = useState<FeatureStatus>(FALLBACK);
-  const active = useMemo(
-    () => INSPECTOR_TABS.find(tab => tab.id === activeTab) ?? INSPECTOR_TABS[0],
-    [activeTab]
+export function Inspector({ state, dispatch }: Props) {
+  const device = DEVICES[state.deviceKey];
+  const isIos = !["android", "avd"].includes(state.deviceKey);
+  const feedback = (value: string) => dispatch({ type: "feedback", value });
+  const command = state.platform === "mac"
+    ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp"
+    : "C:\\Apps\\DeviceConsole\\device-console-mcp.exe";
+  const config = state.agent === "Codex"
+    ? `[mcp_servers.device-console]\ncommand = ${JSON.stringify(command)}\nargs = []`
+    : JSON.stringify({ mcpServers: { "device-console": { command, args: [] } } }, null, 2);
+
+  const infoRow = (key: string, value: string) => (
+    <div className="dc-row" key={key}>
+      <span>{key}</span>
+      <span className="dc-value">{value}</span>
+    </div>
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    readFeatureStatus().then(value => {
-      if (!cancelled) setFeatures(value);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const settingsPane = () => (
+    <div className="dc-group">
+      <div className="dc-row">
+        <label htmlFor="dc-appearance">外观</label>
+        <select
+          id="dc-appearance"
+          value={state.appearance}
+          onChange={event => dispatch({ type: "settings", patch: { appearance: event.target.value as Appearance } })}
+        >
+          <option>浅色</option><option>深色</option><option>跟随系统</option>
+        </select>
+      </div>
+      <div className="dc-row">
+        <label htmlFor="dc-scale">文字大小</label>
+        <input
+          id="dc-scale"
+          type="range"
+          min={85}
+          max={130}
+          value={state.scale}
+          onChange={event => dispatch({ type: "settings", patch: { scale: Number(event.target.value) } })}
+        />
+      </div>
+      <div className="dc-row">
+        <label htmlFor="dc-motion">减少动态效果</label>
+        <input
+          id="dc-motion"
+          type="checkbox"
+          checked={state.motion}
+          onChange={event => dispatch({ type: "settings", patch: { motion: event.target.checked } })}
+        />
+      </div>
+      <div className="dc-row">
+        <label htmlFor="dc-contrast">提高对比度</label>
+        <input
+          id="dc-contrast"
+          type="checkbox"
+          checked={state.contrast}
+          onChange={event => dispatch({ type: "settings", patch: { contrast: event.target.checked } })}
+        />
+      </div>
+    </div>
+  );
+
+  const infoPane = () => (
+    <>
+      <h3>设备</h3>
+      <div className="dc-group">
+        {infoRow("名称", device.name)}
+        {infoRow("型号", device.model)}
+        {infoRow("系统", device.os)}
+        {infoRow("制造商", device.manufacturer)}
+        {infoRow("连接", device.transport)}
+        {infoRow("显示", device.size)}
+      </div>
+      <h3>会话</h3>
+      <div className="dc-group">
+        {infoRow("引擎", device.engine)}
+        {infoRow("镜像", device.mirror)}
+        {infoRow("编码", device.codec)}
+        {infoRow("输入", "未连接 · 演示")}
+        {infoRow("状态", "演示")}
+      </div>
+      <div className="dc-group">
+        <div className="dc-row">
+          <button type="button" className="dc-small-button" onClick={() => feedback(`已演示重新连接 ${device.name} · 未连接真实设备`)}>重新连接</button>
+          <button type="button" className="dc-link" onClick={() => feedback(`${device.name}：无线配对与连接入口 · 演示`)}>无线连接</button>
+        </div>
+      </div>
+    </>
+  );
+
+  const appsPane = () => (
+    <div className="dc-app-list">
+      {APP_ROWS.map(app => {
+        const bundleId = isIos ? app.ios : app.bundleId;
+        return (
+          <button key={bundleId} type="button" className="dc-app-row" onClick={() => dispatch({ type: "launch-app", value: app.name })}>
+            <span className="dc-app-tile" aria-hidden="true">{app.icon}</span>
+            <span><strong>{app.name}</strong><small>{bundleId}</small></span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  const crashesPane = () => (
+    <div className="dc-empty">
+      <span aria-hidden="true">◌</span>
+      <span>暂无崩溃报告</span>
+      <button type="button" className="dc-link" onClick={() => feedback("设备日志入口 · 真实日志将按设备和应用过滤")}>查看设备日志</button>
+    </div>
+  );
+
+  const projectsPane = () => (
+    <>
+      <h3>项目</h3>
+      <div className="dc-group">
+        <div className="dc-row"><span className="dc-key">{device.app}</span><span className="dc-value">{isIos ? "Xcode" : "Gradle"}</span></div>
+        <div className="dc-project-path">{state.platform === "mac" ? "~/Projects/" : "D:\\Projects\\"}{isIos ? "Sample-iOS" : "Sample-Android"}</div>
+        <div className="dc-project-fields">
+          <label>{isIos ? "Scheme" : "模块"}<select defaultValue={isIos ? "Sample-iOS" : ":app"}><option>{isIos ? "Sample-iOS" : ":app"}</option>{isIos ? null : <option>:demo</option>}</select></label>
+          <label>配置<select defaultValue="Debug"><option>Debug</option><option>Release</option></select></label>
+        </div>
+      </div>
+      <p className="dc-build-note">运行目标：{device.name}。首次执行需要信任项目；此处仅演示构建流程。</p>
+      <button type="button" className="dc-small-button primary" disabled={state.building} onClick={() => dispatch({ type: "build-start" })}>
+        {state.building ? "正在演示…" : "Build & Run"}
+      </button>
+      <ol className="dc-build-steps">
+        {["信任项目与检查工具链", "构建应用", "安装至当前设备", "启动并连接镜像"].map((label, index) => (
+          <li key={label} className={index < state.buildPhase ? "done" : ""}><span aria-hidden="true">{index < state.buildPhase ? "✓" : "○"}</span>{label}</li>
+        ))}
+      </ol>
+      <button type="button" className="dc-link" onClick={() => feedback("添加本地项目文件夹入口 · 原型不会读取你的文件")}>添加项目文件夹</button>
+    </>
+  );
+
+  const copyConfig = () => {
+    const writer = navigator.clipboard?.writeText;
+    if (writer) {
+      writer(config).then(
+        () => feedback("已复制示例配置 · 路径仅为演示"),
+        () => feedback("请选中配置文本后复制 · 示例路径需替换")
+      );
+    } else {
+      feedback("请选中配置文本后复制 · 示例路径需替换");
+    }
+  };
+
+  const mcpPane = () => (
+    <>
+      <div className="dc-group">
+        <div className="dc-compact-title">
+          <label htmlFor="dc-mcp-enabled">MCP Server</label>
+          <input id="dc-mcp-enabled" type="checkbox" checked={state.mcpEnabled} onChange={event => dispatch({ type: "mcp", value: event.target.checked })} />
+        </div>
+        <div className="dc-server-status">
+          <i className={state.mcpEnabled ? "dc-led" : "dc-led muted"} aria-hidden="true" />
+          <span>{state.mcpEnabled ? "本地 MCP 已启用 · 演示状态" : "已关闭 · Agent 无法操作设备"}</span>
+        </div>
+      </div>
+      <h3>连接 Agent</h3>
+      <div className="dc-group">
+        <div className="dc-agent-tabs">
+          {(["Claude Code", "Codex", "手动配置"] as AgentKind[]).map(agent => (
+            <button key={agent} type="button" aria-pressed={state.agent === agent} onClick={() => dispatch({ type: "agent", value: agent })}>{agent}</button>
+          ))}
+        </div>
+        <pre><code>{config}</code></pre>
+        <div className="dc-config-foot">
+          <span>添加到 {state.agent} 配置</span>
+          <button type="button" className="dc-small-button" onClick={copyConfig}>复制</button>
+        </div>
+      </div>
+      <div className="dc-activity-title">
+        <span>活动</span>
+        <button type="button" onClick={() => dispatch({ type: "clear-events" })}>清除</button>
+      </div>
+      <div className="dc-group">
+        {state.events.length ? state.events.map(event => (
+          <div className="dc-activity" key={`${event.name}-${event.detail}-${event.time}`}>
+            <span className="dc-check" aria-hidden="true">✓</span>
+            <div className="dc-activity-copy"><strong>{event.name}</strong><small>{event.detail}</small></div>
+            <span className="dc-runtime">{event.time}</span>
+          </div>
+        )) : <div className="dc-row"><span className="dc-value">本次会话暂无活动</span></div>}
+      </div>
+    </>
+  );
+
+  const panes: Record<InspectorTab, () => ReactElement> = {
+    settings: settingsPane,
+    info: infoPane,
+    apps: appsPane,
+    crashes: crashesPane,
+    projects: projectsPane,
+    mcp: mcpPane
+  };
 
   return (
-    <aside className="panel inspector-panel" aria-label="Inspector">
-      <div className="inspector-rail" role="tablist" aria-label="Inspector 导航">
-        {INSPECTOR_TABS.map(tab => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={tab.id === activeTab}
-            className={tab.id === activeTab ? "rail-button active" : "rail-button"}
-            onClick={() => setActiveTab(tab.id)}
-            title={tab.label}
-          >
-            <span className="rail-icon" aria-hidden="true">{tab.icon}</span>
-            <span className="rail-label">{tab.label}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="inspector-content" role="tabpanel">
-        <div className="panel-heading">
-          <h2>{active.label}</h2>
-          <span className="state-chip">占位状态</span>
-        </div>
-
-        {active.id === "projects" ? (
-          <ProjectsPanel />
-        ) : active.id === "mcp" ? (
-          <McpPanel />
-        ) : (
-          <div className="empty-state">
-            <div className="empty-state-line" />
-            <p>{EMPTY_COPY[active.id]}</p>
-          </div>
-        )}
-
-        <div className="inspector-facts">
-          <div><span>活动会话</span><strong>{features.activeSessions}</strong></div>
-          <div><span>受信任项目</span><strong>{features.trustedProjects}</strong></div>
-          <div><span>MCP 服务</span><strong>{features.mcpEnabled ? "已开启" : "关闭"}</strong></div>
-          <div><span>诊断导出</span><strong>不可用</strong></div>
+    <aside className="dc-inspector" aria-label="设备 Inspector">
+      <div className="dc-tabs-wrap">
+        <div className="dc-tabs" role="tablist" aria-label="Inspector 页面">
+          {TABS.map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={state.tab === tab.id}
+              aria-controls={`pane-${tab.id}`}
+              aria-label={tab.label}
+              title={tab.label}
+              onClick={() => dispatch({ type: "tab", value: tab.id })}
+            >
+              <span aria-hidden="true">{tab.icon}</span>
+            </button>
+          ))}
         </div>
       </div>
+
+      {TABS.map(tab => (
+        <section
+          key={tab.id}
+          id={`pane-${tab.id}`}
+          className="dc-pane"
+          role="tabpanel"
+          aria-label={tab.label}
+          hidden={state.tab !== tab.id}
+        >
+          {panes[tab.id]()}
+        </section>
+      ))}
     </aside>
   );
 }

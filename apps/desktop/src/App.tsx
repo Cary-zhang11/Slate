@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { DeviceList } from "./features/devices/DeviceList";
 import { Inspector } from "./features/inspector/Inspector";
 import { MirrorPanel } from "./features/mirror/MirrorPanel";
 import { readAppStatus, type AppStatus } from "./hooks/useAppStatus";
+import { consoleReducer, initialState, type HostPreview } from "./consoleState";
 
-const FALLBACK: AppStatus = {
+const FALLBACK_STATUS: AppStatus = {
   name: "Device Console",
   phase: "skeleton",
   devicesReady: false
 };
 
 export default function App() {
-  const [status, setStatus] = useState<AppStatus>(FALLBACK);
+  const [state, dispatch] = useReducer(consoleReducer, initialState);
+  const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
 
   useEffect(() => {
     let cancelled = false;
@@ -23,32 +25,57 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!state.building) return;
+    const timer = window.setInterval(() => dispatch({ type: "build-tick" }), 550);
+    return () => window.clearInterval(timer);
+  }, [state.building]);
+
+  const workspaceClass = [
+    "dc-workspace",
+    state.sideHidden ? "dc-side-hidden" : "",
+    state.inspectorHidden ? "dc-inspector-hidden" : ""
+  ].filter(Boolean).join(" ");
+
   return (
-    <div className="app-shell">
-      <header className="titlebar">
-        <div className="titlebar-left">
-          <span className="product-mark" aria-hidden="true">DC</span>
-          <div>
-            <h1>{status.name}</h1>
-            <p>本地设备控制台</p>
-          </div>
+    <div
+      className="dc-demo dc-polished"
+      data-platform={state.platform}
+      data-appearance={state.appearance}
+      data-contrast={state.contrast ? "true" : "false"}
+      data-motion={state.motion ? "reduce" : "normal"}
+    >
+      <div className="dc-systembar">
+        <div className="dc-brand">
+          <span className="dc-lights" aria-hidden="true"><i /><i /><i /></span>
+          <span aria-hidden="true">▦</span>
+          <span>{status.name}</span>
         </div>
-        <div className="titlebar-status">
-          <span className="status-dot" aria-hidden="true" />
-          {status.devicesReady ? "设备会话就绪" : "未连接真实设备"}
+        <div className="dc-platform">
+          <span>预览平台</span>
+          <select
+            aria-label="预览平台"
+            value={state.platform}
+            onChange={event => dispatch({ type: "platform", value: event.target.value as HostPreview })}
+          >
+            <option value="windows">Windows</option>
+            <option value="mac">macOS</option>
+          </select>
+          <span className="dc-window-controls" aria-hidden="true"><span>−</span><span>□</span><span>×</span></span>
         </div>
-      </header>
+      </div>
 
-      <main className="workspace">
-        <DeviceList />
-        <MirrorPanel />
-        <Inspector />
-      </main>
+      <div className={workspaceClass}>
+        <DeviceList state={state} dispatch={dispatch} />
+        <MirrorPanel state={state} dispatch={dispatch} />
+        <Inspector state={state} dispatch={dispatch} />
+      </div>
 
-      <footer className="statusbar">
-        <span>阶段：{status.phase}</span>
-        <span>真实媒体 / 设备 / MCP / 构建：NOT_RUN</span>
-      </footer>
+      <div className="dc-feedback">
+        <span data-feedback aria-live="polite">{state.feedback}</span>
+        <span data-magnification>{state.zoom === 1 ? "适应窗口" : `${Math.round(state.zoom * 100)}%`}</span>
+      </div>
+      <div className="dc-phase">阶段：{status.phase} · 真实媒体 / 设备 / MCP / 构建：NOT_RUN</div>
     </div>
   );
 }

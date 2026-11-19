@@ -1,38 +1,93 @@
-export function MirrorPanel() {
-  return (
-    <section className="panel mirror-panel" aria-label="设备镜像">
-      <div className="mirror-toolbar">
-        <div>
-          <h2>实时镜像</h2>
-          <p>连续、跟手、无明显卡顿</p>
-        </div>
-        <div className="mirror-stats" aria-label="诊断状态">
-          <span>源 FPS：未测</span>
-          <span>解码：未测</span>
-          <span>输入：未就绪</span>
-        </div>
-      </div>
+import type { Dispatch } from "react";
+import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
 
-      <div className="mirror-stage">
-        <div className="mirror-frame">
-          <div className="mirror-grid" aria-hidden="true" />
-          <div className="mirror-empty">
-            <span className="mirror-empty-icon" aria-hidden="true" />
-            <strong>未连接真实设备</strong>
-            <p>当前骨架未执行设备发现、ADB 连接或 scrcpy 媒体链路。</p>
+interface Props {
+  state: ConsoleState;
+  dispatch: Dispatch<ConsoleAction>;
+}
+
+export function MirrorPanel({ state, dispatch }: Props) {
+  const device = DEVICES[state.deviceKey];
+  const feedback = (value: string) => dispatch({ type: "feedback", value });
+  const pill = (label: string, action: () => void, className = "") => (
+    <button type="button" className={className} onClick={action}>{label}</button>
+  );
+
+  return (
+    <main className="dc-center">
+      <header className="dc-center-head">
+        <div>
+          <h2>{device.name}</h2>
+          <small>{device.os} · {device.transport} · 演示设备</small>
+        </div>
+        <div className="dc-head-actions">
+          <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}>◧</button>
+          <button type="button" className="dc-round" aria-label="显示或隐藏 Inspector" title="Inspector" onClick={() => dispatch({ type: "toggle-inspector" })}>◨</button>
+        </div>
+      </header>
+
+      <div className="dc-mirror-space">
+        <div
+          className={state.rotated ? "dc-phone landscape" : "dc-phone"}
+          style={{ width: `${Math.round(213 * state.zoom)}px` }}
+          aria-label="示例设备画面"
+        >
+          <div className="dc-screen">
+            <div className="dc-phone-status"><span>9:41</span><span>5G</span></div>
+            <div className="dc-island" />
+            <div className="dc-mobile-content">
+              <div className="dc-mobile-heading" style={{ fontSize: `${Math.round(12 * state.scale / 100)}px` }}>
+                <span>{state.appName}</span>
+                <small>演示应用</small>
+              </div>
+              <div className="dc-mobile-search">搜索生活好物</div>
+              <div className="dc-mobile-hero">
+                <span className="dc-plant" aria-hidden="true" />
+                <strong>让生活慢一点</strong>
+                <small>简约日常 · 春日新选</small>
+              </div>
+              <div className="dc-mobile-categories">
+                <span>日用</span><span>家居</span><span>自然</span><span>好物</span>
+              </div>
+              <div className="dc-mobile-heading" style={{ fontSize: `${Math.round(12 * state.scale / 100)}px` }}>
+                <span>为你精选</span><small>查看更多</small>
+              </div>
+              <div className="dc-products">
+                <div><div className="dc-product-photo" /><small>天然帆布收纳包</small><b>¥ 89</b></div>
+                <div><div className="dc-product-photo mug" /><small>日常陶瓷马克杯</small><b>¥ 49</b></div>
+              </div>
+              <div className="dc-mobile-bottom"><span>首页</span><span>分类</span><span>收藏</span><span>我的</span></div>
+            </div>
           </div>
         </div>
+
+        <div className="dc-zoom">
+          {pill("键", () => feedback("键盘输入入口 · 实际设备版本将支持文本输入与输入法策略"), "dc-zoom-button")}
+          {pill("+", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
+          {pill("适", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
+          {pill("−", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
+        </div>
       </div>
 
-      <div className="floating-controls" aria-label="设备控制">
-        <button type="button" disabled>返回</button>
-        <button type="button" disabled>主页</button>
-        <button type="button" disabled>最近</button>
-        <span className="control-divider" />
-        <button type="button" disabled>截图</button>
-        <button type="button" disabled>录制</button>
-        <button type="button" disabled>键盘</button>
-      </div>
-    </section>
+      <footer className="dc-bottom">
+        <span className="dc-pill dc-live">
+          <i className="dc-led" aria-hidden="true" />
+          <span data-live>{state.recording ? "REC" : "Live"}</span>
+        </span>
+        <div className="dc-pill">
+          {pill("返回", () => feedback("已演示返回键"))}
+          {pill("主页", () => feedback("已演示主页键"))}
+          {pill("最近", () => feedback("已演示最近任务"))}
+        </div>
+        <div className="dc-pill">
+          {pill("截图", () => dispatch({ type: "capture" }))}
+          {pill("录制", () => dispatch({ type: "record" }), state.recording ? "recording" : "")}
+        </div>
+        <div className="dc-pill">
+          {pill("旋转", () => dispatch({ type: "rotate" }))}
+          {pill("MCP", () => dispatch({ type: "tab", value: "mcp" }))}
+        </div>
+      </footer>
+    </main>
   );
 }
