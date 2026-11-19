@@ -436,6 +436,45 @@ button:focus-visible {
   font-size: 11px;
 }
 
+.feature-list {
+  display: grid;
+  gap: 10px;
+  margin: 4px 16px 18px;
+}
+
+.feature-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-soft);
+}
+
+.feature-row strong,
+.feature-row p {
+  display: block;
+  margin: 0;
+}
+
+.feature-row p {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.feature-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 @media (max-width: 1100px) {
   .workspace {
     grid-template-columns: 220px minmax(360px, 1fr) 250px;
