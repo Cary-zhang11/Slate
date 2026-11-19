@@ -10,6 +10,7 @@ import {
   type InspectorTab
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
+import { readTools, type ToolManifestView } from "../../hooks/useTools";
 
 interface Props {
   state: ConsoleState;
@@ -18,11 +19,15 @@ interface Props {
 
 export function Inspector({ state, dispatch }: Props) {
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
+  const [tools, setTools] = useState<ToolManifestView | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     readCapabilities().then(value => {
       if (!cancelled) setCapabilities(value);
+    });
+    readTools().then(value => {
+      if (!cancelled) setTools(value);
     });
     return () => {
       cancelled = true;
@@ -198,6 +203,15 @@ export function Inspector({ state, dispatch }: Props) {
           <i className={state.mcpEnabled ? "dc-led" : "dc-led muted"} aria-hidden="true" />
           <span>{state.mcpEnabled ? "本地 MCP 已启用 · 演示状态" : "已关闭 · Agent 无法操作设备"}</span>
         </div>
+      </div>
+      <h3>工具清单</h3>
+      <div className="dc-group">
+        {tools
+          ? [
+              infoRow(`Manifest v${tools.version}`, `${tools.tools.length} 个工具`),
+              ...tools.tools.map(tool => infoRow(tool.name, tool.scope))
+            ]
+          : infoRow("工具清单", "未获取 · 预览环境未运行 Tauri 命令")}
       </div>
       <h3>连接 Agent</h3>
       <div className="dc-group">

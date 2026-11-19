@@ -1,0 +1,28 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface ToolView {
+  name: string;
+  scope: string;
+}
+
+export interface ToolManifestView {
+  version: number;
+  tools: ToolView[];
+}
+
+export async function readTools(): Promise<ToolManifestView | null> {
+  try {
+    const value = await invoke<ToolManifestView | null>("device_console_tools");
+    if (!value || typeof value.version !== "number" || !Array.isArray(value.tools)) {
+      return null;
+    }
+    return {
+      version: value.version,
+      tools: value.tools.filter(
+        item => typeof item?.name === "string" && typeof item?.scope === "string"
+      )
+    };
+  } catch {
+    return null;
+  }
+}

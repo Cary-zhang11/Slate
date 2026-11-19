@@ -1,4 +1,5 @@
 use device_console_domain::capability::CapabilityState;
+use device_console_mcp_bridge::manifest::ToolManifest;
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -23,6 +24,20 @@ struct CapabilityView {
     name: String,
     state: String,
     reason: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolView {
+    name: String,
+    scope: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolManifestView {
+    version: u32,
+    tools: Vec<ToolView>,
 }
 
 fn capability_view(name: &str, capability: &CapabilityState) -> CapabilityView {
@@ -99,13 +114,33 @@ fn device_console_capabilities() -> Vec<CapabilityView> {
     host_capability_views()
 }
 
+#[tauri::command]
+fn device_console_tools() -> ToolManifestView {
+    let manifest = ToolManifest::standard().expect("static tool manifest");
+    let tools = manifest
+        .names()
+        .into_iter()
+        .filter_map(|name| {
+            manifest.find(name).map(|tool| ToolView {
+                name: name.to_string(),
+                scope: tool.required_scope().to_string(),
+            })
+        })
+        .collect();
+    ToolManifestView {
+        version: manifest.version(),
+        tools,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             device_console_status,
             device_console_features,
-            device_console_capabilities
+            device_console_capabilities,
+            device_console_tools
         ])
         .run(tauri::generate_context!())
         .expect("error while running Device Console");
