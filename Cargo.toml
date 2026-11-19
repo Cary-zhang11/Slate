@@ -1,0 +1,7 @@
+[workspace]
+members = [
+  "crates/domain",
+  "crates/session",
+  "apps/desktop/src-tauri"
+]
+resolver = "2"

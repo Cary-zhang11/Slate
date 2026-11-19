@@ -104,7 +104,7 @@ Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通
 ## 阶段 02：共享域、命令服务与控制权
 
 **文件：** `crates/domain/`、`crates/session/`、`tests/contract/`。
-**进度口径：** Node 离线契约实验已封口，不再追加探索性边界；产品阶段 02 尚未完成，Rust domain/session、IPC 身份与授权、跨进程并发及产品 adapter 契约仍未实现。下一步按阶段 01W Gate 处理主机/上游阻塞，同时只在形成有界实施计划后推进产品实现。
+**进度口径：** Node 离线契约实验已封口，不再追加探索性边界；产品阶段 02 尚未完成。桌面应用骨架、Tauri shell 与 Rust domain/session 源码已按现有目录责任写入，但本机缺 Rust/CMake/Windows SDK，未编译、未运行、未计入产品阶段完成。IPC 身份与授权、跨进程并发及产品 adapter 契约仍未实现。下一步按阶段 01W Gate 处理主机/上游阻塞，同时继续推进不依赖工具链与设备的产品源码。
 
 - [ ] 定义 `DeviceId`、`EndpointId`、`SessionId`、`TaskId`、`SnapshotGeneration`，不用字符串 serial 兼任所有身份。`experiments/device-domain/src/identity.mjs` 的 6 项离线契约测试覆盖身份种类不可混用、非空值、严格 wire 往返/接收方类型校验与 generation 范围；快照身份分离也有离线验证。Rust newtype、持久存储、IPC 与产品 Session/Task ID 尚未实现。
 - [ ] 设备发现状态、各能力 readiness、权限与错误类型完整；USB/无线只在证据足够时合并。已有 `experiments/device-domain/` 的离线快照契约（身份分离、端点唯一性、能力原因及不可变快照），尚非 Rust 产品域、设备发现实现或 Gate 证据。
