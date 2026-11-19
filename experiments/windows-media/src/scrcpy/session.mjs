@@ -11,7 +11,6 @@ export class ScrcpySession {
   #metadata;
   #close;
   #state = "idle";
-  #packets = [];
 
   constructor({ expectedVersion, metadata, close = () => {} }) {
     this.#expectedVersion = expectedVersion;
@@ -29,11 +28,10 @@ export class ScrcpySession {
     return this;
   }
 
-  receive(packet) {
+  receive() {
     if (this.#state !== "streaming") {
       fail("SESSION_CLOSED", "session is not accepting encoded packets");
     }
-    this.#packets.push(packet);
   }
 
   disconnect() {

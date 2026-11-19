@@ -85,6 +85,15 @@ npm run test:media
 - 非 `streaming` 状态下 `receive()` 抛出 `SESSION_CLOSED`，拒绝迟到编码包。
 - 清理函数由调用方注入；这里不启动进程、不操作 ADB、不代表真实 scrcpy server 生命周期已验证。
 
+### scrcpy 管线集成
+
+`src/scrcpy/pipeline.mjs` 把版本校验、有界编码包队列和输入释放串成一个最小管线。
+
+- `start()` 成功后 `receive()` 先检查会话状态，再把编码包交给有界队列。
+- 队列满时原样抛出 `QUEUE_FULL`，不静默丢包，也不把回压伪装成成功。
+- `cancel()` / `disconnect()` 同时终止会话接收并释放活动输入，返回可发送给设备侧的一次性释放事件。
+- 会话本身不再保存编码包；真实进程、socket、解码器和设备输入仍由后续 adapter 实现和验证。
+
 ## 工具和上游状态
 
 本机只读检查发现 Android SDK、Android 35 x86_64 镜像和 MSVC 19.29 编译器文件；Windows SDK、Rust/Cargo、CMake 和 scrcpy 当前不可用或未在检查位置/PATH 找到。MSVC 文件不构成完整可用的原生构建环境。未运行原生构建。
