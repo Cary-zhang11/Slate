@@ -58,6 +58,15 @@ npm run test:media
 - 队列满时 `offer()` 抛出 `QUEUE_FULL`，由调用方施加回压；不自动丢弃可能破坏参考帧链的编码包。
 - 这不解析 H.264/H.265 参考依赖，也不验证真实解码器；它只固定“不无限增长、不任意丢包”的队列边界。
 
+### scrcpy 会话生命周期
+
+`src/scrcpy/session.mjs` 的 `ScrcpySession` 把版本校验、接收状态和自有资源清理放在一个最小状态机里。
+
+- `start()` 先校验元数据版本，成功后进入 `streaming`。
+- `disconnect()` / `cancel()` 分别进入 `closed` / `cancelled`，清理函数最多调用一次。
+- 非 `streaming` 状态下 `receive()` 抛出 `SESSION_CLOSED`，拒绝迟到编码包。
+- 清理函数由调用方注入；这里不启动进程、不操作 ADB、不代表真实 scrcpy server 生命周期已验证。
+
 ## 工具和上游状态
 
 本机只读检查发现 Android SDK、Android 35 x86_64 镜像和 MSVC 19.29 编译器文件；Windows SDK、Rust/Cargo、CMake 和 scrcpy 当前不可用或未在检查位置/PATH 找到。MSVC 文件不构成完整可用的原生构建环境。未运行原生构建。
