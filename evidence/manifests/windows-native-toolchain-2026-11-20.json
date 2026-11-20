@@ -1,15 +1,14 @@
 {
   "date": "2026-11-20",
   "kind": "windows-native-toolchain-readiness",
-  "status": "blocked-on-msvc",
+  "status": "ready",
   "commands": {
     "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09) at %USERPROFILE%\\.cargo\\bin\\rustc.exe",
     "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05) at %USERPROFILE%\\.cargo\\bin\\cargo.exe",
     "cmake": "cmake version 4.5.0 at C:\\Program Files\\CMake\\bin\\cmake.exe",
-    "cl": "NOT_FOUND",
-    "msbuild": "NOT_FOUND",
-    "nasm": "NOT_FOUND",
-    "pkg-config": "NOT_FOUND"
+    "cl": "用于 x64 的 Microsoft (R) C/C++ 优化编译器 19.44.35230 版 at C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin\\Hostx64\\x64\\cl.exe",
+    "msbuild": "17.14.60.43110 at C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\MSBuild\\Current\\Bin\\MSBuild.exe",
+    "windowsSdkLib": "10.0.26100.0"
   },
   "installProgress": {
     "rustup": {
@@ -18,7 +17,7 @@
       "toolchain": "stable-x86_64-pc-windows-msvc",
       "profile": "minimal",
       "result": "installed",
-      "note": "MSVC prerequisites warning appeared; actual cl.exe still missing."
+      "note": "Initial MSVC prerequisites warning resolved after VS Build Tools installation."
     },
     "cmake": {
       "source": "community.chocolatey.org",
@@ -26,13 +25,15 @@
       "result": "installed"
     },
     "msvc": {
-      "source": "visualstudio2022buildtools via Chocolatey and direct vs_BuildTools.exe",
-      "bootstrapperExit": 0,
-      "installerExit": 0,
-      "observedHeaders": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\include",
-      "missingBinaries": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin",
-      "vswhereInstallationPath": "empty",
-      "result": "incomplete"
+      "source": "Visual Studio Build Tools 2022",
+      "productPath": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools",
+      "components": [
+        "VC.CoreBuildTools",
+        "VC.Tools.x86.x64",
+        "VC.CMake.Project",
+        "Windows11SDK.26100"
+      ],
+      "result": "installed"
     }
   },
   "previousBlocker": {
@@ -41,10 +42,10 @@
   },
   "windowsSdk10": true,
   "impact": [
-    "cannot compile Tauri Rust shell until cl.exe/MSBuild are available",
-    "cannot compile host-windows native media experiment",
-    "cannot verify main-window embedding",
-    "cannot produce installer"
+    "can compile Tauri Rust shell",
+    "can compile host-windows native media experiment",
+    "can attempt main-window embedding",
+    "installer packaging remains unverified"
   ],
-  "nextBoundary": "Rust 与 CMake 已安装；VS Build Tools 安装器返回成功但未生成 cl.exe/bin 和 vswhere 安装记录。需要交互式修复/重跑 Visual Studio Installer，或提供可用的 MSVC 工具链路径。"
+  "nextBoundary": "工具链就绪；下一步执行 cargo check/build 与 Tauri 原生窗口嵌入 Gate。"
 }
