@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use device_console_host_windows::d3d11_presenter::D3d11Presenter;
+use device_console_host_windows::h264_decoder::H264Decoder;
 use device_console_host_windows::scrcpy_control::{
     inject_keycode, inject_text, inject_touch, set_clipboard, ACTION_DOWN, ACTION_MOVE, ACTION_UP,
     BUTTON_PRIMARY,
@@ -64,6 +66,7 @@ pub struct NativeSurfaceState {
     active_keys: Arc<Mutex<HashSet<i32>>>,
     renderer_mode: Arc<Mutex<RendererMode>>,
     fallback_reason: Arc<Mutex<Option<String>>>,
+    presenter: Arc<Mutex<Option<D3d11Presenter>>>,
 }
 
 struct NativeStreamHandle {
@@ -261,6 +264,8 @@ fn run_native_stream(
     video_size: Arc<Mutex<Option<(u32, u32)>>>,
     active_touches: Arc<Mutex<HashSet<i64>>>,
     active_keys: Arc<Mutex<HashSet<i32>>>,
+    renderer_mode: RendererMode,
+    presenter: Arc<Mutex<Option<D3d11Presenter>>>,
     listener: TcpListener,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
@@ -300,20 +305,23 @@ fn run_native_stream(
     let worker_app = app.clone();
     let worker_emitted = emitted.clone();
     let worker_bytes = emitted_bytes.clone();
+    let worker_mode = renderer_mode;
     let mut emit_thread = Some(thread::spawn(move || {
         while let Ok(message) = packet_rx.recv() {
-            let bytes = message.data.len() as u64;
-            let _ = worker_app.emit(
-                "native-scrcpy-packet",
-                NativeH264Packet {
-                    config: message.config,
-                    key: message.key,
-                    pts: message.pts,
-                    data: BASE64.encode(&message.data),
-                },
-            );
-            worker_emitted.fetch_add(1, Ordering::Relaxed);
-            worker_bytes.fetch_add(bytes, Ordering::Relaxed);
+            if matches!(worker_mode, RendererMode::WebCodecsFallback) {
+                let bytes = message.data.len() as u64;
+                let _ = worker_app.emit(
+                    "native-scrcpy-packet",
+                    NativeH264Packet {
+                        config: message.config,
+                        key: message.key,
+                        pts: message.pts,
+                        data: BASE64.encode(&message.data),
+                    },
+                );
+                worker_emitted.fetch_add(1, Ordering::Relaxed);
+                worker_bytes.fetch_add(bytes, Ordering::Relaxed);
+            }
         }
     }));
     let packet_tx = Arc::new(Mutex::new(Some(packet_tx)));
@@ -439,6 +447,7 @@ fn run_native_stream(
     let mut bytes = 0u64;
     let mut dropped = 0u64;
     let mut last_stats = Instant::now();
+    let mut decoder: Option<H264Decoder> = None;
     let emit_stats = |app: &AppHandle,
                       scid: &str,
                       width: u32,
@@ -502,6 +511,44 @@ fn run_native_stream(
                 "native packet {packet_count}: config={} key={} size={}",
                 packet.config, packet.key_frame, packet.size
             );
+        }
+
+        if matches!(renderer_mode, RendererMode::NativePrimary) {
+            if packet.config {
+                if decoder.is_none() {
+                    match H264Decoder::new(width, height, &payload) {
+                        Ok(value) => decoder = Some(value),
+                        Err(error) => {
+                            cleanup(&mut server);
+                            return Err(format!("native decoder init failed: {error}"));
+                        }
+                    }
+                }
+            } else if let Some(decoder) = decoder.as_mut() {
+                match decoder.decode(&payload) {
+                    Ok(Some(frame)) => {
+                        let bgra = frame.to_bgra();
+                        let result = match presenter.lock() {
+                            Ok(mut guard) => match guard.as_mut() {
+                                Some(presenter) => {
+                                    presenter.present_bgra(&bgra, frame.width, frame.height)
+                                }
+                                None => Ok(()),
+                            },
+                            Err(_) => Err("presenter lock failed".to_string()),
+                        };
+                        if let Err(error) = result {
+                            cleanup(&mut server);
+                            return Err(format!("native present failed: {error}"));
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        cleanup(&mut server);
+                        return Err(format!("native decode failed: {error}"));
+                    }
+                }
+            }
         }
 
         let message = PacketMessage {
@@ -619,6 +666,9 @@ fn destroy_current(state: &NativeSurfaceState) -> bool {
     let Some(value) = guard.take() else {
         return false;
     };
+    if let Ok(mut presenter) = state.presenter.lock() {
+        *presenter = None;
+    }
     unsafe {
         DestroyWindow(hwnd_from_isize(value));
     }
@@ -675,6 +725,22 @@ pub fn device_console_create_video_surface(
     }
 
     let value = hwnd as isize;
+    let presenter = match D3d11Presenter::new(value, width, height) {
+        Ok(presenter) => presenter,
+        Err(error) => {
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+            return Err(error);
+        }
+    };
+    {
+        let mut presenter_guard = state
+            .presenter
+            .lock()
+            .map_err(|_| "presenter state lock failed".to_string())?;
+        *presenter_guard = Some(presenter);
+    }
     let mut guard = state.hwnd.lock().map_err(|_| "surface state lock failed")?;
     *guard = Some(value);
 
@@ -712,6 +778,11 @@ pub fn device_console_resize_video_surface(
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
         )
     };
+    if let Ok(mut presenter) = state.presenter.lock() {
+        if let Some(presenter) = presenter.as_mut() {
+            presenter.resize(width, height)?;
+        }
+    }
     Ok(ok != 0)
 }
 
@@ -750,6 +821,25 @@ pub fn device_console_start_native_scrcpy(
     let stream_serial = serial.clone();
     let stream_scid = scid.clone();
     let stream_cancel = cancel.clone();
+    let stream_presenter = state.presenter.clone();
+    let configured_mode = state
+        .renderer_mode
+        .lock()
+        .map(|guard| *guard)
+        .unwrap_or(RendererMode::NativePrimary);
+    let has_presenter = state
+        .presenter
+        .lock()
+        .map(|guard| guard.is_some())
+        .unwrap_or(false);
+    let stream_mode = if configured_mode == RendererMode::NativePrimary && !has_presenter {
+        if let Ok(mut reason) = state.fallback_reason.lock() {
+            *reason = Some("native surface missing".to_string());
+        }
+        RendererMode::WebCodecsFallback
+    } else {
+        configured_mode
+    };
     let join = thread::spawn(move || {
         if let Err(error) = run_native_stream(
             app,
@@ -761,6 +851,8 @@ pub fn device_console_start_native_scrcpy(
             stream_video_size,
             stream_touches,
             stream_keys,
+            stream_mode,
+            stream_presenter,
             listener,
             stream_cancel,
         ) {

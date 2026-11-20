@@ -38,7 +38,7 @@ impl DecodedFrame {
                 let r = (y_value + 1.402 * v).clamp(0.0, 255.0) as u8;
                 let g = (y_value - 0.344_136 * u - 0.714_136 * v).clamp(0.0, 255.0) as u8;
                 let b = (y_value + 1.772 * u).clamp(0.0, 255.0) as u8;
-                let index = ((height - 1 - y) * width + x) * 4;
+                let index = (y * width + x) * 4;
                 rgba[index] = b;
                 rgba[index + 1] = g;
                 rgba[index + 2] = r;
