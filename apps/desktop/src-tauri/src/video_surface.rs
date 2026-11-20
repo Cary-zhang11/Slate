@@ -30,8 +30,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
-const KEYCODE_CTRL_LEFT: i32 = 113;
 const KEYCODE_V: i32 = 50;
+const META_CTRL_ON: i32 = 0x1000;
 
 #[derive(Default)]
 pub struct NativeSurfaceState {
@@ -855,10 +855,8 @@ fn text_requires_paste(text: &str) -> bool {
 
 fn paste_key_messages() -> Vec<Vec<u8>> {
     vec![
-        inject_keycode(ACTION_DOWN, KEYCODE_CTRL_LEFT, 0, 0).to_vec(),
-        inject_keycode(ACTION_DOWN, KEYCODE_V, 0, 0).to_vec(),
-        inject_keycode(ACTION_UP, KEYCODE_V, 0, 0).to_vec(),
-        inject_keycode(ACTION_UP, KEYCODE_CTRL_LEFT, 0, 0).to_vec(),
+        inject_keycode(ACTION_DOWN, KEYCODE_V, 0, META_CTRL_ON).to_vec(),
+        inject_keycode(ACTION_UP, KEYCODE_V, 0, META_CTRL_ON).to_vec(),
     ]
 }
 
@@ -977,16 +975,14 @@ mod tests {
     }
 
     #[test]
-    fn paste_key_messages_press_ctrl_v_then_release() {
+    fn paste_key_messages_press_v_with_ctrl_meta_state() {
         let messages = paste_key_messages();
-        assert_eq!(messages.len(), 4);
+        assert_eq!(messages.len(), 2);
         assert_eq!(messages[0][1], ACTION_DOWN);
-        assert_eq!(&messages[0][2..6], &113i32.to_be_bytes());
-        assert_eq!(messages[1][1], ACTION_DOWN);
+        assert_eq!(&messages[0][2..6], &50i32.to_be_bytes());
+        assert_eq!(&messages[0][10..14], &META_CTRL_ON.to_be_bytes());
+        assert_eq!(messages[1][1], ACTION_UP);
         assert_eq!(&messages[1][2..6], &50i32.to_be_bytes());
-        assert_eq!(messages[2][1], ACTION_UP);
-        assert_eq!(&messages[2][2..6], &50i32.to_be_bytes());
-        assert_eq!(messages[3][1], ACTION_UP);
-        assert_eq!(&messages[3][2..6], &113i32.to_be_bytes());
+        assert_eq!(&messages[1][10..14], &META_CTRL_ON.to_be_bytes());
     }
 }
