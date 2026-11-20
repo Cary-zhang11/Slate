@@ -4,6 +4,8 @@ use serde::Serialize;
 
 #[cfg(target_os = "windows")]
 mod media;
+#[cfg(target_os = "windows")]
+mod video_surface;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,6 +142,7 @@ fn device_console_tools() -> ToolManifestView {
 pub fn run() {
     tauri::Builder::default()
         .manage(media::ScrcpyState::default())
+        .manage(video_surface::NativeSurfaceState::default())
         .invoke_handler(tauri::generate_handler![
             device_console_status,
             device_console_features,
@@ -148,7 +151,13 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             media::device_console_embed_scrcpy,
             #[cfg(target_os = "windows")]
-            media::device_console_stop_scrcpy
+            media::device_console_stop_scrcpy,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_create_video_surface,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_resize_video_surface,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_destroy_video_surface
         ])
         .run(tauri::generate_context!())
         .expect("error while running Device Console");

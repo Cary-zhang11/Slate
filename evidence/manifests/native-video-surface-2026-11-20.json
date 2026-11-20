@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-20",
+  "kind": "windows-native-video-surface",
+  "status": "surface-lifecycle-pass-video-not-attached",
+  "implementation": {
+    "commands": [
+      "device_console_create_video_surface",
+      "device_console_resize_video_surface",
+      "device_console_destroy_video_surface"
+    ],
+    "windowClass": "DeviceConsoleVideoSurface",
+    "style": "WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN",
+    "frontend": "MirrorPanel 真/停 按钮按预览区 DOMRect 与 DPR 创建或销毁 surface"
+  },
+  "observed": {
+    "triggeredByUiAutomation": true,
+    "surfaceFoundByFindWindowEx": true,
+    "surfaceVisible": true,
+    "surfaceRect": {
+      "left": 577,
+      "top": 423,
+      "right": 772,
+      "bottom": 862
+    },
+    "stopButtonDestroyedSurface": true,
+    "surfaceAfterDestroy": 0
+  },
+  "notVerified": [
+    "video decoder attached to surface",
+    "frame presentation",
+    "scrcpy server protocol client",
+    "input and IME",
+    "DPI and multi-monitor behavior",
+    "human visual smoothness"
+  ],
+  "gateConclusion": "原生视频 surface 的子窗口生命周期已通过：可在 Tauri 主窗内创建、显示、被 FindWindowEx 找到并销毁。Native Media Gate 仍未通过，因为还没有视频帧接入该 surface。"
+}

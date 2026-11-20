@@ -1,9 +1,8 @@
 import { useRef, useState, type Dispatch } from "react";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
 import {
-  GATE_DEVICE_SERIAL,
-  startEmbeddedScrcpy,
-  stopEmbeddedScrcpy
+  createNativeSurface,
+  destroyNativeSurface
 } from "../../hooks/useMedia";
 
 interface Props {
@@ -20,29 +19,28 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const embedRealDevice = async () => {
     const rect = screenRef.current?.getBoundingClientRect();
     if (!rect) {
-      feedback("未找到预览区域，无法嵌入真实镜像");
+      feedback("未找到预览区域，无法创建原生视频 surface");
       return;
     }
     const ratio = window.devicePixelRatio || 1;
-    const view = await startEmbeddedScrcpy(
-      GATE_DEVICE_SERIAL,
+    const view = await createNativeSurface(
       Math.round(rect.left * ratio),
       Math.round(rect.top * ratio),
       Math.round(rect.width * ratio),
       Math.round(rect.height * ratio)
     );
     if (!view) {
-      feedback("真实镜像嵌入失败 · 请确认 Tauri 后端与 scrcpy 产物");
+      feedback("原生视频 surface 创建失败 · 请确认 Tauri 后端");
       return;
     }
     setEmbedded(true);
-    feedback(`真实镜像已嵌入 · ${view.width}x${view.height}`);
+    feedback(`原生视频 surface 已创建 · HWND ${view.hwnd} · ${view.width}x${view.height}`);
   };
 
   const stopRealDevice = async () => {
-    const stopped = await stopEmbeddedScrcpy();
+    const stopped = await destroyNativeSurface();
     setEmbedded(false);
-    feedback(stopped ? "真实镜像已停止" : "没有正在运行的真实镜像");
+    feedback(stopped ? "原生视频 surface 已销毁" : "没有正在运行的原生视频 surface");
   };
 
   const pill = (label: string, action: () => void, className = "") => (
