@@ -298,6 +298,7 @@
 
 .dc-screen {
   flex: 1;
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -392,6 +393,7 @@
 
 .dc-zoom {
   position: absolute;
+  z-index: 12;
   right: 10px;
   top: 42%;
   display: grid;
