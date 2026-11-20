@@ -41,6 +41,8 @@
   },
   "verified": [
     "Control message encoders have unit tests for touch, key, back and text layouts",
+    "Runtime tracks active touches and keys and drains them into up messages on stop/disconnect",
+    "Release-message construction has unit tests for active-input draining and empty state",
     "Rust app compiles with control socket plumbing and Tauri commands",
     "Frontend build compiles with pointer and navigation button wiring"
   ],

@@ -1,5 +1,6 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -36,6 +37,8 @@ pub struct NativeSurfaceState {
     stream: Arc<Mutex<Option<NativeStreamHandle>>>,
     control: Arc<Mutex<Option<TcpStream>>>,
     video_size: Arc<Mutex<Option<(u32, u32)>>>,
+    active_touches: Arc<Mutex<HashSet<i64>>>,
+    active_keys: Arc<Mutex<HashSet<i32>>>,
 }
 
 struct NativeStreamHandle {
@@ -141,6 +144,7 @@ fn stop_stream(state: &NativeSurfaceState) -> bool {
     let Some(mut handle) = handle else {
         return false;
     };
+    release_control_inputs(&state.control, &state.active_touches, &state.active_keys);
     handle.cancel.store(true, Ordering::Relaxed);
     if let Some(join) = handle.join.take() {
         let _ = join.join();
@@ -186,6 +190,39 @@ fn send_control_bytes(
         .map_err(|error| format!("write control message failed: {error}"))
 }
 
+fn release_messages(
+    active_touches: &Arc<Mutex<HashSet<i64>>>,
+    active_keys: &Arc<Mutex<HashSet<i32>>>,
+) -> Vec<Vec<u8>> {
+    let mut messages = Vec::new();
+    let pointers: Vec<i64> = match active_touches.lock() {
+        Ok(mut guard) => guard.drain().collect(),
+        Err(_) => Vec::new(),
+    };
+    for pointer_id in pointers {
+        messages.push(inject_touch(ACTION_UP, pointer_id, 0, 0, 0, 0, 0, 0, 0).to_vec());
+    }
+
+    let keys: Vec<i32> = match active_keys.lock() {
+        Ok(mut guard) => guard.drain().collect(),
+        Err(_) => Vec::new(),
+    };
+    for keycode in keys {
+        messages.push(inject_keycode(ACTION_UP, keycode, 0, 0).to_vec());
+    }
+    messages
+}
+
+fn release_control_inputs(
+    control: &Arc<Mutex<Option<TcpStream>>>,
+    active_touches: &Arc<Mutex<HashSet<i64>>>,
+    active_keys: &Arc<Mutex<HashSet<i32>>>,
+) {
+    for message in release_messages(active_touches, active_keys) {
+        let _ = send_control_bytes(control, &message);
+    }
+}
+
 fn run_native_stream(
     app: AppHandle,
     serial: String,
@@ -194,6 +231,8 @@ fn run_native_stream(
     port: u16,
     control: Arc<Mutex<Option<TcpStream>>>,
     video_size: Arc<Mutex<Option<(u32, u32)>>>,
+    active_touches: Arc<Mutex<HashSet<i64>>>,
+    active_keys: Arc<Mutex<HashSet<i32>>>,
     listener: TcpListener,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
@@ -253,8 +292,11 @@ fn run_native_stream(
     let cleanup_tx = packet_tx.clone();
     let cleanup_control = control.clone();
     let cleanup_video_size = video_size.clone();
+    let cleanup_touches = active_touches.clone();
+    let cleanup_keys = active_keys.clone();
 
     let mut cleanup = |server: &mut Child| {
+        release_control_inputs(&cleanup_control, &cleanup_touches, &cleanup_keys);
         if let Ok(mut guard) = cleanup_control.lock() {
             *guard = None;
         }
@@ -675,6 +717,8 @@ pub fn device_console_start_native_scrcpy(
     let cancel = Arc::new(AtomicBool::new(false));
     let stream_control = state.control.clone();
     let stream_video_size = state.video_size.clone();
+    let stream_touches = state.active_touches.clone();
+    let stream_keys = state.active_keys.clone();
     let stream_serial = serial.clone();
     let stream_scid = scid.clone();
     let stream_cancel = cancel.clone();
@@ -687,6 +731,8 @@ pub fn device_console_start_native_scrcpy(
             port,
             stream_control,
             stream_video_size,
+            stream_touches,
+            stream_keys,
             listener,
             stream_cancel,
         ) {
@@ -752,6 +798,19 @@ pub fn device_console_native_touch(
         if active { BUTTON_PRIMARY } else { 0 },
     );
     send_control_bytes(&state.control, &message)?;
+    let mut touches = state
+        .active_touches
+        .lock()
+        .map_err(|_| "active touch state lock failed".to_string())?;
+    match action_value {
+        ACTION_DOWN => {
+            touches.insert(pointer_id);
+        }
+        ACTION_UP => {
+            touches.remove(&pointer_id);
+        }
+        _ => {}
+    }
     Ok(true)
 }
 
@@ -769,6 +828,19 @@ pub fn device_console_native_key(
     };
     let message = inject_keycode(action_value, keycode, 0, meta_state);
     send_control_bytes(&state.control, &message)?;
+    let mut keys = state
+        .active_keys
+        .lock()
+        .map_err(|_| "active key state lock failed".to_string())?;
+    match action_value {
+        ACTION_DOWN => {
+            keys.insert(keycode);
+        }
+        ACTION_UP => {
+            keys.remove(&keycode);
+        }
+        _ => {}
+    }
     Ok(true)
 }
 
@@ -783,4 +855,37 @@ pub fn device_console_native_text(
     let message = inject_text(&text);
     send_control_bytes(&state.control, &message)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use device_console_host_windows::scrcpy_control::{
+        TYPE_INJECT_KEYCODE, TYPE_INJECT_TOUCH_EVENT,
+    };
+
+    #[test]
+    fn release_messages_drain_active_inputs() {
+        let touches = Arc::new(Mutex::new(HashSet::from([7i64])));
+        let keys = Arc::new(Mutex::new(HashSet::from([4i32])));
+
+        let messages = release_messages(&touches, &keys);
+
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0][0], TYPE_INJECT_TOUCH_EVENT);
+        assert_eq!(messages[0][1], ACTION_UP);
+        assert_eq!(&messages[0][2..10], &7i64.to_be_bytes());
+        assert_eq!(messages[1][0], TYPE_INJECT_KEYCODE);
+        assert_eq!(messages[1][1], ACTION_UP);
+        assert_eq!(&messages[1][2..6], &4i32.to_be_bytes());
+        assert!(touches.lock().unwrap().is_empty());
+        assert!(keys.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn release_messages_are_empty_when_no_active_input() {
+        let touches = Arc::new(Mutex::new(HashSet::new()));
+        let keys = Arc::new(Mutex::new(HashSet::new()));
+        assert!(release_messages(&touches, &keys).is_empty());
+    }
 }
