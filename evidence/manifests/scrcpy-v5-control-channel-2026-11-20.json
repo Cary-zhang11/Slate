@@ -78,6 +78,15 @@
     "defaultText": "Slate input probe",
     "usage": "Focus an editable field on the device before launching the app with DEVICE_CONSOLE_NATIVE_GATE_AUTORUN and DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT."
   },
+  "focusRelease": {
+    "status": "implemented-not-live-verified",
+    "command": "device_console_native_release_inputs",
+    "triggers": [
+      "window blur",
+      "document visibilitychange hidden"
+    ],
+    "behavior": "drains active touches and keys, sends UP messages, and keeps the video stream running"
+  },
   "statusReporting": {
     "phase": "live-preview-controlled",
     "devicesReady": true,
@@ -93,6 +102,7 @@
     "Release-message construction has unit tests for active-input draining and empty state",
     "Rust app compiles with control socket plumbing and Tauri commands",
     "Frontend build compiles with pointer, navigation and text input panel wiring",
+    "Focus-loss release command and generated-message count unit test are implemented",
     "Live second control socket acceptance with control=true",
     "Live HOME keycode injection changed the real device from the app to the launcher",
     "Live touch swipe injection changed the Android launcher page"
@@ -101,5 +111,5 @@
     "Text/IME behavior",
     "Input release on focus loss or stream disconnect"
   ],
-  "conclusion": "scrcpy v5.0.1 control socket, key injection and touch injection are live-verified; text/IME and focus-loss release remain pending device validation."
+  "conclusion": "scrcpy v5.0.1 control socket, key injection and touch injection are live-verified; text/IME and focus-loss release remain pending device validation. Focus-loss release implementation is present but not live-verified."
 }

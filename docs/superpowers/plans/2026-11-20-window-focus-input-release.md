@@ -188,11 +188,11 @@ export async function nativeReleaseInputs(): Promise<number> {
 
 - [ ] **Step 4: Run frontend checks**
 
-Run: `npm run build`
+Run: `Set-Location 'D:/Slate/apps/desktop'; npm run build`
 
 Expected: PASS。
 
-Run: `npm test`
+Run from repository root: `npm test`
 
 Expected: PASS，324/324 tests passed。
 
