@@ -171,9 +171,17 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             video_surface::device_console_native_text,
             #[cfg(target_os = "windows")]
-            video_surface::device_console_native_release_inputs
+            video_surface::device_console_native_release_inputs,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_get_renderer_mode,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_set_renderer_mode,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_get_fallback_reason
         ])
         .setup(|app| {
+            #[cfg(target_os = "windows")]
+            video_surface::initialize_renderer_mode_from_env(&app.state::<video_surface::NativeSurfaceState>());
             #[cfg(target_os = "windows")]
             if std::env::var_os("DEVICE_CONSOLE_NATIVE_GATE_AUTORUN").is_some() {
                 let serial = std::env::var("DEVICE_CONSOLE_NATIVE_SERIAL")

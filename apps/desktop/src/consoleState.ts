@@ -1,3 +1,5 @@
+import type { RendererMode } from "./hooks/useMedia";
+
 export type HostPreview = "windows" | "mac";
 export type DeviceKey = "android" | "avd" | "iphone" | "simulator" | "ipad";
 export type InspectorTab =
@@ -50,6 +52,7 @@ export interface ConsoleState {
   agent: AgentKind;
   buildPhase: number;
   building: boolean;
+  rendererMode: RendererMode;
   events: ActivityEvent[];
   feedback: string;
 }
@@ -177,6 +180,7 @@ export const initialState: ConsoleState = {
   agent: "Codex",
   buildPhase: 0,
   building: false,
+  rendererMode: "nativePrimary",
   events: [
     { name: "batch_commands", detail: "tap, wait, take_screenshot", time: "4.8 s" },
     { name: "take_screenshot", detail: "当前设备 · 截图预览", time: "240 ms" },

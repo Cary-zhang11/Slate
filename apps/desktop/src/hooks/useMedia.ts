@@ -126,6 +126,24 @@ export async function nativeReleaseInputs(): Promise<number> {
   }
 }
 
+export type RendererMode = "nativePrimary" | "webCodecsFallback";
+
+export async function getRendererMode(): Promise<RendererMode> {
+  try {
+    return await invoke<RendererMode>("device_console_get_renderer_mode");
+  } catch {
+    return "nativePrimary";
+  }
+}
+
+export async function setRendererMode(mode: RendererMode): Promise<RendererMode> {
+  try {
+    return await invoke<RendererMode>("device_console_set_renderer_mode", { mode });
+  } catch {
+    return "nativePrimary";
+  }
+}
+
 export async function startEmbeddedScrcpy(
   serial: string,
   x: number,

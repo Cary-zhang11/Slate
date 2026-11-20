@@ -19,7 +19,7 @@ use device_console_host_windows::scrcpy_protocol::{
     VideoCodec, VideoPacketHeader, PACKET_HEADER_SIZE,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -32,6 +32,28 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RendererMode {
+    #[default]
+    NativePrimary,
+    WebCodecsFallback,
+}
+
+fn renderer_mode_from_env(value: Option<String>) -> RendererMode {
+    match value.as_deref() {
+        Some("webcodecs") | Some("webcodecs-fallback") => RendererMode::WebCodecsFallback,
+        _ => RendererMode::NativePrimary,
+    }
+}
+
+pub fn initialize_renderer_mode_from_env(state: &NativeSurfaceState) {
+    let mode = renderer_mode_from_env(std::env::var("DEVICE_CONSOLE_RENDERER").ok());
+    if let Ok(mut guard) = state.renderer_mode.lock() {
+        *guard = mode;
+    }
+}
+
 #[derive(Default)]
 pub struct NativeSurfaceState {
     hwnd: Arc<Mutex<Option<isize>>>,
@@ -40,6 +62,8 @@ pub struct NativeSurfaceState {
     video_size: Arc<Mutex<Option<(u32, u32)>>>,
     active_touches: Arc<Mutex<HashSet<i64>>>,
     active_keys: Arc<Mutex<HashSet<i32>>>,
+    renderer_mode: Arc<Mutex<RendererMode>>,
+    fallback_reason: Arc<Mutex<Option<String>>>,
 }
 
 struct NativeStreamHandle {
@@ -881,6 +905,41 @@ pub fn device_console_native_release_inputs(
     ))
 }
 
+#[tauri::command]
+pub fn device_console_get_renderer_mode(
+    state: tauri::State<'_, NativeSurfaceState>,
+) -> Result<RendererMode, String> {
+    state
+        .renderer_mode
+        .lock()
+        .map(|guard| *guard)
+        .map_err(|_| "renderer mode lock failed".to_string())
+}
+
+#[tauri::command]
+pub fn device_console_set_renderer_mode(
+    state: tauri::State<'_, NativeSurfaceState>,
+    mode: RendererMode,
+) -> Result<RendererMode, String> {
+    let mut guard = state
+        .renderer_mode
+        .lock()
+        .map_err(|_| "renderer mode lock failed".to_string())?;
+    *guard = mode;
+    Ok(mode)
+}
+
+#[tauri::command]
+pub fn device_console_get_fallback_reason(
+    state: tauri::State<'_, NativeSurfaceState>,
+) -> Result<Option<String>, String> {
+    state
+        .fallback_reason
+        .lock()
+        .map(|guard| guard.clone())
+        .map_err(|_| "fallback reason lock failed".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -930,5 +989,18 @@ mod tests {
     fn non_ascii_text_requires_paste() {
         assert!(text_requires_paste("测试文本"));
         assert!(!text_requires_paste("Slate text probe"));
+    }
+
+    #[test]
+    fn renderer_mode_from_env_defaults_to_native() {
+        assert_eq!(renderer_mode_from_env(None), RendererMode::NativePrimary);
+        assert_eq!(
+            renderer_mode_from_env(Some("webcodecs".to_string())),
+            RendererMode::WebCodecsFallback
+        );
+        assert_eq!(
+            renderer_mode_from_env(Some("native".to_string())),
+            RendererMode::NativePrimary
+        );
     }
 }
