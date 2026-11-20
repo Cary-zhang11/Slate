@@ -10,6 +10,7 @@ import {
   destroyNativeSurface,
   GATE_DEVICE_SERIAL,
   nativeKey,
+  nativeText,
   nativeTouch,
   NATIVE_SCRCPY_SERVER,
   startNativeScrcpy,
@@ -35,6 +36,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const [embedded, setEmbedded] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
   const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
+  const [textInputOpen, setTextInputOpen] = useState(false);
+  const [textInput, setTextInput] = useState("");
 
   const embedRealDevice = async () => {
     const canvas = canvasRef.current;
@@ -106,6 +109,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const down = await nativeKey("down", keycode);
     const up = await nativeKey("up", keycode);
     feedback(down && up ? `${label} 已注入` : `${label} 注入失败`);
+  };
+
+  const submitText = async () => {
+    if (!embedded) {
+      feedback("请先启动真机视频");
+      return;
+    }
+    const value = textInput.trim();
+    if (!value) {
+      feedback("请输入要注入的文本");
+      return;
+    }
+    const ok = await nativeText(value);
+    feedback(ok ? `文本已注入 · ${value}` : "文本注入失败");
+    if (ok) {
+      setTextInput("");
+      setTextInputOpen(false);
+    }
   };
 
   useEffect(() => {
@@ -226,11 +247,52 @@ export function MirrorPanel({ state, dispatch }: Props) {
 
         <div className="dc-zoom">
           {pill(embedded ? "停" : "真", embedded ? stopRealDevice : embedRealDevice, "dc-zoom-button")}
-          {pill("键", () => feedback("键盘输入入口 · 实际设备版本将支持文本输入与输入法策略"), "dc-zoom-button")}
+          {pill("键", () => setTextInputOpen((open) => !open), "dc-zoom-button")}
           {pill("+", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
           {pill("适", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
           {pill("−", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
         </div>
+
+        {textInputOpen && (
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              bottom: 64,
+              transform: "translateX(-50%)",
+              zIndex: 20,
+              display: "flex",
+              gap: 6,
+              alignItems: "center",
+              padding: 8,
+              borderRadius: 10,
+              background: "rgba(18, 18, 20, 0.94)",
+              boxShadow: "0 8px 24px rgba(0,0,0,0.28)"
+            }}
+          >
+            <input
+              aria-label="注入到真机的文本"
+              value={textInput}
+              autoFocus
+              onChange={(event) => setTextInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void submitText();
+                if (event.key === "Escape") setTextInputOpen(false);
+              }}
+              style={{
+                width: 220,
+                padding: "6px 8px",
+                border: "1px solid rgba(255,255,255,0.18)",
+                borderRadius: 6,
+                background: "#232326",
+                color: "#fff",
+                outline: "none"
+              }}
+            />
+            <button type="button" onClick={() => void submitText()}>注入</button>
+            <button type="button" onClick={() => setTextInputOpen(false)}>关闭</button>
+          </div>
+        )}
       </div>
 
       <footer className="dc-bottom">
