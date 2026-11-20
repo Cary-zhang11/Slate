@@ -217,10 +217,13 @@ fn release_control_inputs(
     control: &Arc<Mutex<Option<TcpStream>>>,
     active_touches: &Arc<Mutex<HashSet<i64>>>,
     active_keys: &Arc<Mutex<HashSet<i32>>>,
-) {
-    for message in release_messages(active_touches, active_keys) {
+) -> usize {
+    let messages = release_messages(active_touches, active_keys);
+    let count = messages.len();
+    for message in messages {
         let _ = send_control_bytes(control, &message);
     }
+    count
 }
 
 fn run_native_stream(
@@ -857,6 +860,17 @@ pub fn device_console_native_text(
     Ok(true)
 }
 
+#[tauri::command]
+pub fn device_console_native_release_inputs(
+    state: tauri::State<'_, NativeSurfaceState>,
+) -> Result<usize, String> {
+    Ok(release_control_inputs(
+        &state.control,
+        &state.active_touches,
+        &state.active_keys,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -887,5 +901,18 @@ mod tests {
         let touches = Arc::new(Mutex::new(HashSet::new()));
         let keys = Arc::new(Mutex::new(HashSet::new()));
         assert!(release_messages(&touches, &keys).is_empty());
+    }
+
+    #[test]
+    fn release_control_inputs_returns_generated_message_count() {
+        let control = Arc::new(Mutex::new(None));
+        let touches = Arc::new(Mutex::new(HashSet::from([7i64])));
+        let keys = Arc::new(Mutex::new(HashSet::from([4i32])));
+
+        let count = release_control_inputs(&control, &touches, &keys);
+
+        assert_eq!(count, 2);
+        assert!(touches.lock().unwrap().is_empty());
+        assert!(keys.lock().unwrap().is_empty());
     }
 }

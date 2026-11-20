@@ -169,7 +169,9 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             video_surface::device_console_native_key,
             #[cfg(target_os = "windows")]
-            video_surface::device_console_native_text
+            video_surface::device_console_native_text,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_native_release_inputs
         ])
         .setup(|app| {
             #[cfg(target_os = "windows")]
