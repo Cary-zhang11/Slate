@@ -59,4 +59,4 @@
 
 ## Current State
 
-`PARTIAL`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。Tauri 主窗中直接重父级 scrcpy/SDL 顶层窗口的尝试已判定不可行并写入 Decision 8；同日 WebCodecs Canvas 路线已在真实主窗显示真机视频并写入 Decision 9；控制消息编码和 UI 接线已写入 Decision 10，但尚未做真实设备注入验证。仍无原生 HWND/GDI 呈现、呈现延迟/观感、真实控制输入、IME、DPI/多屏、ADB 共存或安装包证据，完整 Windows Media Gate 仍未通过。
+`PARTIAL`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。Tauri 主窗中直接重父级 scrcpy/SDL 顶层窗口的尝试已判定不可行并写入 Decision 8；同日 WebCodecs Canvas 路线已在真实主窗显示真机视频并写入 Decision 9；控制消息编码和 UI 接线已写入 Decision 10，HOME 键与触摸滑动已在真机注入验证，文本/IME 仍待设备验证。仍无原生 HWND/GDI 呈现、呈现延迟/观感、IME、DPI/多屏、ADB 共存或安装包证据，完整 Windows Media Gate 仍未通过。

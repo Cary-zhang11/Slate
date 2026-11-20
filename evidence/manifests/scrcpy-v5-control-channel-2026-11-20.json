@@ -71,6 +71,13 @@
     },
     "observed": "The launcher page changed from the first page to the second page after the injected left swipe."
   },
+  "liveTextProbe": {
+    "status": "implemented-not-live-verified",
+    "command": "device_console_native_text",
+    "env": "DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT",
+    "defaultText": "Slate input probe",
+    "usage": "Focus an editable field on the device before launching the app with DEVICE_CONSOLE_NATIVE_GATE_AUTORUN and DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT."
+  },
   "statusReporting": {
     "phase": "live-preview-controlled",
     "devicesReady": true,

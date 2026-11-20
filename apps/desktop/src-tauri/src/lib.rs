@@ -198,9 +198,11 @@ pub fn run() {
                         std::thread::sleep(std::time::Duration::from_secs(6));
                         let touch_probe =
                             std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TOUCH").is_some();
+                        let text_probe =
+                            std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT").is_some();
                         let key_probe = std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_KEY")
                             .is_some()
-                            || !touch_probe;
+                            || (!touch_probe && !text_probe);
 
                         if key_probe {
                             let keycode = std::env::var("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_KEY")
@@ -244,6 +246,16 @@ pub fn run() {
                                 std::thread::sleep(std::time::Duration::from_millis(60));
                             }
                             eprintln!("input probe touch swipe={results:?}");
+                        }
+
+                        if text_probe {
+                            let text = std::env::var("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT")
+                                .unwrap_or_else(|_| "Slate input probe".to_string());
+                            let result = video_surface::device_console_native_text(
+                                app_handle.state::<video_surface::NativeSurfaceState>(),
+                                text.clone(),
+                            );
+                            eprintln!("input probe text={text:?} result={result:?}");
                         }
                     });
                 }
