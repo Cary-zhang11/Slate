@@ -195,26 +195,55 @@ pub fn run() {
                     let app_handle = app.handle().clone();
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_secs(6));
-                        let keycode = std::env::var("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_KEY")
-                            .ok()
-                            .and_then(|value| value.parse::<i32>().ok())
-                            .unwrap_or(3);
-                        let state = app_handle.state::<video_surface::NativeSurfaceState>();
-                        let down = video_surface::device_console_native_key(
-                            state,
-                            "down".to_string(),
-                            keycode,
-                            0,
-                        );
-                        let up = video_surface::device_console_native_key(
-                            app_handle.state::<video_surface::NativeSurfaceState>(),
-                            "up".to_string(),
-                            keycode,
-                            0,
-                        );
-                        eprintln!(
-                            "input probe key={keycode} down={down:?} up={up:?}"
-                        );
+                        let touch_probe =
+                            std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TOUCH").is_some();
+                        let key_probe = std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_KEY")
+                            .is_some()
+                            || !touch_probe;
+
+                        if key_probe {
+                            let keycode = std::env::var("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_KEY")
+                                .ok()
+                                .and_then(|value| value.parse::<i32>().ok())
+                                .unwrap_or(3);
+                            let down = video_surface::device_console_native_key(
+                                app_handle.state::<video_surface::NativeSurfaceState>(),
+                                "down".to_string(),
+                                keycode,
+                                0,
+                            );
+                            let up = video_surface::device_console_native_key(
+                                app_handle.state::<video_surface::NativeSurfaceState>(),
+                                "up".to_string(),
+                                keycode,
+                                0,
+                            );
+                            eprintln!("input probe key={keycode} down={down:?} up={up:?}");
+                        }
+
+                        if touch_probe {
+                            let points = [(850, 600), (650, 600), (450, 600), (250, 600)];
+                            let mut results = Vec::new();
+                            for (index, (x, y)) in points.iter().enumerate() {
+                                let action = if index == 0 {
+                                    "down"
+                                } else if index + 1 == points.len() {
+                                    "up"
+                                } else {
+                                    "move"
+                                };
+                                let result = video_surface::device_console_native_touch(
+                                    app_handle.state::<video_surface::NativeSurfaceState>(),
+                                    action.to_string(),
+                                    *x,
+                                    *y,
+                                    0,
+                                );
+                                results.push(result);
+                                std::thread::sleep(std::time::Duration::from_millis(60));
+                            }
+                            eprintln!("input probe touch swipe={results:?}");
+                        }
                     });
                 }
             }
