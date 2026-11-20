@@ -31,6 +31,7 @@
     }
   ],
   "interpretation": "Cove 参考流程和 v5.0.1 源码流程在本机都得到同样的 Connection refused，因此阻塞点不在 v5.0.1 参数猜测，而在当前 hosts ADB reverse / LocalSocket 转发链路。",
+  "resolution": "Superseded by evidence/manifests/scrcpy-v5-live-frame-probe-2026-11-20.json: the reverse direction was corrected and a dedicated server jar path avoided external-client cleanup; real H.264 bytes were received.",
   "notVerified": [
     "video socket codec metadata",
     "frame packets",

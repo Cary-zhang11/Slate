@@ -601,6 +601,7 @@ version = "0.1.0"
 name = "device-console-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "device-console-domain",
  "device-console-host-macos",
  "device-console-host-windows",
@@ -628,6 +629,7 @@ name = "device-console-host-windows"
 version = "0.1.0"
 dependencies = [
  "device-console-domain",
+ "windows",
 ]
 
 [[package]]

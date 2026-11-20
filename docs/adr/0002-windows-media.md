@@ -1,6 +1,6 @@
-# ADR 0002: Windows Media Gate — scrcpy 版本资产与原生呈现决策待定
+# ADR 0002: Windows Media Gate — WebCodecs Canvas 真机视频通过，原生呈现仍待定
 
-- Status: `BLOCKED` / decision deferred
+- Status: `PARTIAL` / WebCodecs Canvas live video passed
 - Date: 2026-11-19
 - Related:
   - [ADR 0001 Foundation Evidence Gates](0001-foundation-gates.md)
@@ -29,7 +29,8 @@
 5. **发行依赖须先合规可分发。** 若打包或分发 scrcpy 组件，必须保留 Apache-2.0 LICENSE、版权/归属声明；有修改时标明变更；若上游存在 NOTICE 则包含相关声明；产品不得以 Genymobile/Romain Vimont 背书名义使用其商标。
 6. **Tauri、解码后端和原生呈现方式仍未定案。** 只有 real live stream 在候选主窗、焦点/DPI、ADB 共存和安装包证据齐备后，才在本 ADR 写入 `PROCEED / REVISE / NO-GO`。
 7. **Windows Native Media Gate 保持 `BLOCKED`。** 缺少构建链与可审查的 scrcpy 版本资产时，不扩大桌面产品实现；共享离线契约可继续，但不能替代硬件和发行证据。
-8. **不再直接重父级 scrcpy/SDL 顶层窗口。** 2026-11-20 已验证该路径在 Tauri 主窗中不稳定：先改样式会返回 Win32 错误 87；先 SetParent 可成功但 scrcpy/SDL 窗口消失或进程退出。后续采用宿主可控的原生视频 surface / 自研 client 渲染方向；SetParent 命令仅保留为诊断入口，不作为产品路径。
+8. **不再直接重父级 scrcpy/SDL 顶层窗口。** 2026-11-20 已验证该路径在 Tauri 主窗中不稳定：先改样式会返回 Win32 错误 87；先 SetParent 可成功但 scrcpy/SDL 窗口消失或进程退出。后续采用宿主可控的渲染方向；SetParent 命令仅保留为诊断入口，不作为产品路径。
+9. **先用 WebCodecs Canvas 交付真实嵌入视频。** 2026-11-20 用户截图确认 scrcpy v5.0.1 的 H.264 流已通过 Tauri event 进入前端 `VideoDecoder`，并绘制到主窗内嵌 canvas；scid `75ef5540`、端口 `56735`，证据见 `evidence/manifests/native-media-gate-webcodecs-2026-11-20.json`。这不是原生 HWND/GDI 呈现通过；原生 surface 路径当前显示白色，仍保持未通过。
 
 ## Consequences
 
@@ -57,4 +58,4 @@
 
 ## Current State
 
-`BLOCKED`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。Tauri 主窗中直接重父级 scrcpy/SDL 顶层窗口的尝试已判定不可行并写入 Decision 8；仍无稳定的原生视频 surface、呈现延迟/观感、真实控制输入、IME、DPI/多屏、ADB 共存或安装包证据，Gate 未通过。
+`PARTIAL`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。Tauri 主窗中直接重父级 scrcpy/SDL 顶层窗口的尝试已判定不可行并写入 Decision 8；同日 WebCodecs Canvas 路线已在真实主窗显示真机视频并写入 Decision 9。仍无原生 HWND/GDI 呈现、呈现延迟/观感、真实控制输入、IME、DPI/多屏、ADB 共存或安装包证据，完整 Windows Media Gate 仍未通过。

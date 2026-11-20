@@ -1,0 +1,54 @@
+{
+  "id": "native-media-gate-webcodecs-2026-11-20",
+  "date": "2026-11-20",
+  "status": "passed-webcodecs-canvas",
+  "device": {
+    "serial": "AN2FUT1B24002507",
+    "model": "HONOR NTH-AN00",
+    "android": "12 / API 31",
+    "sourceResolution": "1080x2340",
+    "codec": "H.264",
+    "codecId": "0x68323634"
+  },
+  "scrcpy": {
+    "serverVersion": "5.0.1",
+    "scid": "75ef5540",
+    "hostPort": 56735,
+    "reverse": "localabstract:scrcpy_75ef5540 tcp:56735",
+    "configPacketBytes": 33,
+    "audio": false,
+    "control": false
+  },
+  "presentation": {
+    "renderer": "WebCodecs VideoDecoder + Canvas 2D",
+    "event": "native-scrcpy-packet",
+    "nalConversion": "Annex B SPS/PPS to avcC; Annex B frames to AVCC length-prefixed",
+    "frameClose": true,
+    "embeddedInTauriWindow": true
+  },
+  "evidence": {
+    "screenshotLocalPath": "evidence/local/native-media-gate-webcodecs-2026-11-20.png",
+    "screenshotSha256": "04D0BC5B0639B93B7F3A4C702180876E563E94DD34506AFF8A5BD5085B6CD3CA",
+    "observed": [
+      "UI feedback reported: 真机视频已启动 · 75ef5540 · 主机端口 56735",
+      "The Tauri mirror area displayed a live Android screen instead of the static demo UI",
+      "Status bar time and app content were visible in the rendered canvas"
+    ]
+  },
+  "verified": [
+    "scrcpy v5.0.1 server starts with a dedicated per-session server jar",
+    "ADB reverse direction localabstract-to-tcp works",
+    "H.264 config and key frames arrive from the real device",
+    "Tauri event listen permission is accepted by the main window",
+    "WebCodecs VideoDecoder renders live device frames into the embedded canvas"
+  ],
+  "notVerified": [
+    "Native HWND/GDI presentation path still does not show video",
+    "D3D11/DirectComposition native presentation",
+    "Touch/keyboard/text input and control socket",
+    "Rotation, DPI scaling, multi-monitor and focus recovery",
+    "Packet backpressure, dropped-frame analysis and long-frame distribution",
+    "ADB coexistence and installer/package scenarios"
+  ],
+  "conclusion": "Real Android video is embedded in the Tauri window through WebCodecs Canvas. Native HWND/GDI rendering remains a separate unresolved path; this manifest does not claim that native surface presentation passed."
+}

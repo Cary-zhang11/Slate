@@ -1,9 +1,13 @@
-import { useRef, useState, type Dispatch } from "react";
+import { useEffect, useRef, useState, type Dispatch } from "react";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
 import {
-  createNativeSurface,
-  destroyNativeSurface
+  destroyNativeSurface,
+  GATE_DEVICE_SERIAL,
+  NATIVE_SCRCPY_SERVER,
+  startNativeScrcpy,
+  stopNativeScrcpy
 } from "../../hooks/useMedia";
+import { attachNativeVideo } from "../../hooks/useNativeVideo";
 
 interface Props {
   state: ConsoleState;
@@ -14,34 +18,57 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const device = DEVICES[state.deviceKey];
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const screenRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const detachVideoRef = useRef<(() => void) | null>(null);
   const [embedded, setEmbedded] = useState(false);
 
   const embedRealDevice = async () => {
-    const rect = screenRef.current?.getBoundingClientRect();
-    if (!rect) {
-      feedback("未找到预览区域，无法创建原生视频 surface");
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      feedback("未找到视频画布，无法启动真机视频");
       return;
     }
-    const ratio = window.devicePixelRatio || 1;
-    const view = await createNativeSurface(
-      Math.round(rect.left * ratio),
-      Math.round(rect.top * ratio),
-      Math.round(rect.width * ratio),
-      Math.round(rect.height * ratio)
-    );
-    if (!view) {
-      feedback("原生视频 surface 创建失败 · 请确认 Tauri 后端");
+    try {
+      detachVideoRef.current = await attachNativeVideo(canvas);
+    } catch (error) {
+      feedback(`WebCodecs 初始化失败 · ${String(error)}`);
+      return;
+    }
+    const stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
+    if (!stream) {
+      detachVideoRef.current?.();
+      detachVideoRef.current = null;
+      feedback("H.264 视频流启动失败 · 请检查 ADB 与 scrcpy server");
       return;
     }
     setEmbedded(true);
-    feedback(`原生视频 surface 已创建 · HWND ${view.hwnd} · ${view.width}x${view.height}`);
+    feedback(`真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port}`);
   };
 
   const stopRealDevice = async () => {
+    detachVideoRef.current?.();
+    detachVideoRef.current = null;
+    const streamStopped = await stopNativeScrcpy();
     const stopped = await destroyNativeSurface();
     setEmbedded(false);
-    feedback(stopped ? "原生视频 surface 已销毁" : "没有正在运行的原生视频 surface");
+    feedback(
+      streamStopped && stopped
+        ? "原生视频流与 surface 已停止"
+        : "原生视频状态已清理"
+    );
   };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "F9" || embedded) return;
+      event.preventDefault();
+      void embedRealDevice();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  useEffect(() => () => detachVideoRef.current?.(), []);
 
   const pill = (label: string, action: () => void, className = "") => (
     <button type="button" className={className} onClick={action}>{label}</button>
@@ -67,6 +94,21 @@ export function MirrorPanel({ state, dispatch }: Props) {
           aria-label="示例设备画面"
         >
           <div className="dc-screen" ref={screenRef}>
+            <canvas
+              ref={canvasRef}
+              width={1080}
+              height={2340}
+              style={{
+                display: embedded ? "block" : "none",
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                zIndex: 8,
+                background: "#000",
+                pointerEvents: "none"
+              }}
+            />
             <div className="dc-phone-status"><span>9:41</span><span>5G</span></div>
             <div className="dc-island" />
             <div className="dc-mobile-content">

@@ -1,6 +1,7 @@
 use device_console_domain::capability::CapabilityState;
 use device_console_mcp_bridge::manifest::ToolManifest;
 use serde::Serialize;
+use tauri::Manager;
 
 #[cfg(target_os = "windows")]
 mod media;
@@ -100,7 +101,7 @@ fn host_capability_views() -> Vec<CapabilityView> {
 fn device_console_status() -> AppStatus {
     AppStatus {
         name: "Device Console".to_string(),
-        phase: "skeleton".to_string(),
+        phase: "webcodecs-live-preview".to_string(),
         devices_ready: false,
     }
 }
@@ -157,8 +158,53 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             video_surface::device_console_resize_video_surface,
             #[cfg(target_os = "windows")]
-            video_surface::device_console_destroy_video_surface
+            video_surface::device_console_destroy_video_surface,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_start_native_scrcpy,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_stop_native_scrcpy
         ])
+        .setup(|app| {
+            #[cfg(target_os = "windows")]
+            if std::env::var_os("DEVICE_CONSOLE_NATIVE_GATE_AUTORUN").is_some() {
+                let Some(window) = app.get_webview_window("main") else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "main window not found",
+                    )
+                    .into());
+                };
+                let surface = video_surface::device_console_create_video_surface(
+                    window,
+                    app.state(),
+                    0,
+                    0,
+                    600,
+                    1000,
+                )
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+                eprintln!("auto native surface: hwnd={}", surface.hwnd);
+
+                let serial = std::env::var("DEVICE_CONSOLE_NATIVE_SERIAL")
+                    .unwrap_or_else(|_| "AN2FUT1B24002507".to_string());
+                let server = std::env::var("DEVICE_CONSOLE_NATIVE_SERVER").unwrap_or_else(|_| {
+                    "D:/Slate/evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy-server"
+                        .to_string()
+                });
+                let stream = video_surface::device_console_start_native_scrcpy(
+                    app.handle().clone(),
+                    app.state(),
+                    serial,
+                    server,
+                )
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+                eprintln!(
+                    "auto native stream: scid={} port={}",
+                    stream.scid, stream.port
+                );
+            }
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running Device Console");
 }

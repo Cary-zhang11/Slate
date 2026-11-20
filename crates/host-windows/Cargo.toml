@@ -5,3 +5,10 @@ edition = "2021"
 
 [dependencies]
 device-console-domain = { path = "../domain" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Media_MediaFoundation",
+  "Win32_System_Com"
+] }

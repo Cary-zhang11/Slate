@@ -17,6 +17,7 @@ server.listen(8)
 server.settimeout(10)
 
 results = []
+accepted = 0
 
 
 def read_socket(index, conn):
@@ -51,12 +52,13 @@ def read_socket(index, conn):
 
 
 deadline = time.monotonic() + 10
-while len(results) < expected_sockets and time.monotonic() < deadline:
+while accepted < expected_sockets and time.monotonic() < deadline:
     try:
         conn, _ = server.accept()
     except socket.timeout:
         break
-    index = len(results)
+    index = accepted
+    accepted += 1
     threading.Thread(target=read_socket, args=(index, conn), daemon=True).start()
 
 time.sleep(duration + 0.5)

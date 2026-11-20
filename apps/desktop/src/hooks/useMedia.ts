@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export const GATE_DEVICE_SERIAL = "AN2FUT1B24002507";
+export const NATIVE_SCRCPY_SERVER =
+  "D:/Slate/evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy-server";
 
 export interface ScrcpyEmbedView {
   serial: string;
@@ -37,6 +39,37 @@ export async function createNativeSurface(
 export async function destroyNativeSurface(): Promise<boolean> {
   try {
     const value = await invoke<boolean>("device_console_destroy_video_surface");
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export interface NativeStreamView {
+  serial: string;
+  scid: string;
+  port: number;
+  width: number;
+  height: number;
+}
+
+export async function startNativeScrcpy(
+  serial: string,
+  serverPath: string
+): Promise<NativeStreamView | null> {
+  try {
+    return await invoke<NativeStreamView>("device_console_start_native_scrcpy", {
+      serial,
+      serverPath
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function stopNativeScrcpy(): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_stop_native_scrcpy");
     return value === true;
   } catch {
     return false;
