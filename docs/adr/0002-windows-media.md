@@ -29,6 +29,7 @@
 5. **发行依赖须先合规可分发。** 若打包或分发 scrcpy 组件，必须保留 Apache-2.0 LICENSE、版权/归属声明；有修改时标明变更；若上游存在 NOTICE 则包含相关声明；产品不得以 Genymobile/Romain Vimont 背书名义使用其商标。
 6. **Tauri、解码后端和原生呈现方式仍未定案。** 只有 real live stream 在候选主窗、焦点/DPI、ADB 共存和安装包证据齐备后，才在本 ADR 写入 `PROCEED / REVISE / NO-GO`。
 7. **Windows Native Media Gate 保持 `BLOCKED`。** 缺少构建链与可审查的 scrcpy 版本资产时，不扩大桌面产品实现；共享离线契约可继续，但不能替代硬件和发行证据。
+8. **不再直接重父级 scrcpy/SDL 顶层窗口。** 2026-11-20 已验证该路径在 Tauri 主窗中不稳定：先改样式会返回 Win32 错误 87；先 SetParent 可成功但 scrcpy/SDL 窗口消失或进程退出。后续采用宿主可控的原生视频 surface / 自研 client 渲染方向；SetParent 命令仅保留为诊断入口，不作为产品路径。
 
 ## Consequences
 
@@ -56,4 +57,4 @@
 
 ## Current State
 
-`BLOCKED`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。仍无 Tauri 主窗嵌入、呈现延迟/观感、真实控制输入、IME、DPI/多屏、ADB 共存或安装包证据，Gate 未通过。
+`BLOCKED`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。Tauri 主窗中直接重父级 scrcpy/SDL 顶层窗口的尝试已判定不可行并写入 Decision 8；仍无稳定的原生视频 surface、呈现延迟/观感、真实控制输入、IME、DPI/多屏、ADB 共存或安装包证据，Gate 未通过。
