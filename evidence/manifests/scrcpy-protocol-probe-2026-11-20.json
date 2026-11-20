@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-20",
+  "kind": "scrcpy-v5.0.1-protocol-probe",
+  "status": "blocked-on-tunnel",
+  "documentation": {
+    "source": "https://raw.githubusercontent.com/Genymobile/scrcpy/v5.0.1/doc/develop.md",
+    "protocolVersionInDoc": "4.0",
+    "confirmed": [
+      "default tunnel is reverse with client listening before server starts",
+      "video socket opens first",
+      "video socket starts with u32 codec id",
+      "session packet is 12 bytes distinguished by MSB 0",
+      "media packet header is 12 bytes distinguished by MSB 1",
+      "server first argument is client scrcpy version and must match exactly"
+    ]
+  },
+  "implemented": {
+    "parser": "crates/host-windows/src/scrcpy_protocol.rs",
+    "probe": "tools/validation/scrcpy-raw-probe.py"
+  },
+  "liveObservations": [
+    {
+      "serverVersionArgTried": "5.0.1",
+      "serverJarPush": "succeeded",
+      "serverLog": "Device detected, then Connection refused on local socket",
+      "tcpProbe": "listening but no video bytes received",
+      "interpretation": "server started, but client/server abstract socket tunnel was not matched; no frame transport evidence yet"
+    },
+    {
+      "externalScrcpyCmdline": "app_process / com.genymobile.scrcpy.Server 5.0.1 scid=667e025b log_level=debug control=false",
+      "interpretation": "actual external client uses version 5.0.1 and scid-derived socket, but reverse list during run did not expose the expected entry"
+    }
+  ],
+  "notVerified": [
+    "video socket codec id",
+    "frame packet parsing against live stream",
+    "H.264 decode",
+    "frame presentation on native surface"
+  ],
+  "gateConclusion": "Native Media Gate 仍未通过。协议解析契约已建立，但真实 client/server 隧道尚未打通。"
+}
