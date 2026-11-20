@@ -21,6 +21,17 @@ impl WindowsHostReadiness {
         }
     }
 
+    pub fn live_preview_verified() -> Self {
+        let unknown = |reason| CapabilityState::unknown(reason).expect("static reason");
+        Self {
+            media_embed: CapabilityState::Ready,
+            input: CapabilityState::Ready,
+            ime: unknown("Windows IME/Chinese input Gate NOT_RUN"),
+            adb_coexistence: unknown("ADB coexistence Gate NOT_RUN"),
+            package_install: unknown("Windows package install Gate NOT_RUN"),
+        }
+    }
+
     pub fn all_unknown(&self) -> bool {
         [
             &self.media_embed,
@@ -37,6 +48,15 @@ impl WindowsHostReadiness {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_preview_verifies_video_and_input_only() {
+        let readiness = WindowsHostReadiness::live_preview_verified();
+        assert_eq!(readiness.media_embed, CapabilityState::Ready);
+        assert_eq!(readiness.input, CapabilityState::Ready);
+        assert!(readiness.ime.reason().unwrap().contains("NOT_RUN"));
+        assert!(!readiness.all_unknown());
+    }
 
     #[test]
     fn default_readiness_is_not_run() {

@@ -71,6 +71,15 @@
     },
     "observed": "The launcher page changed from the first page to the second page after the injected left swipe."
   },
+  "statusReporting": {
+    "phase": "live-preview-controlled",
+    "devicesReady": true,
+    "mediaEmbed": "ready",
+    "input": "ready",
+    "ime": "NOT_RUN",
+    "adbCoexistence": "NOT_RUN",
+    "packageInstall": "NOT_RUN"
+  },
   "verified": [
     "Control message encoders have unit tests for touch, key, back and text layouts",
     "Runtime tracks active touches and keys and drains them into up messages on stop/disconnect",

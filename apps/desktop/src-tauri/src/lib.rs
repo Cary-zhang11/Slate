@@ -64,7 +64,8 @@ fn capability_view(name: &str, capability: &CapabilityState) -> CapabilityView {
 
 #[cfg(target_os = "windows")]
 fn host_capability_views() -> Vec<CapabilityView> {
-    let readiness = device_console_host_windows::readiness::WindowsHostReadiness::not_run();
+    let readiness =
+        device_console_host_windows::readiness::WindowsHostReadiness::live_preview_verified();
     vec![
         capability_view("mediaEmbed", &readiness.media_embed),
         capability_view("input", &readiness.input),
@@ -101,8 +102,8 @@ fn host_capability_views() -> Vec<CapabilityView> {
 fn device_console_status() -> AppStatus {
     AppStatus {
         name: "Device Console".to_string(),
-        phase: "webcodecs-live-preview".to_string(),
-        devices_ready: false,
+        phase: "live-preview-controlled".to_string(),
+        devices_ready: true,
     }
 }
 
