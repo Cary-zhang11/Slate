@@ -1,0 +1,36 @@
+{
+  "component": "scrcpy",
+  "version": "5.0.1",
+  "releaseTag": "v5.0.1",
+  "tagCommit": "a0c27ff382c411af1301dcc1cd8205c9aeb81996",
+  "targetCommit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+  "asset": "scrcpy-win64-v5.0.1.zip",
+  "sizeBytes": 11264634,
+  "sha256": "b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5",
+  "officialRelease": "https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1",
+  "officialWindowsDoc": "https://raw.githubusercontent.com/Genymobile/scrcpy/v5.0.1/doc/windows.md",
+  "mirrorSource": "https://mirrors.sdu.edu.cn/github-release/1752691374/github-release/Genymobile_scrcpy/v5.0.1/",
+  "mirrorDownload": "https://mirrors.sdu.edu.cn/github-release/1752691374/github-release/Genymobile_scrcpy/v5.0.1/scrcpy-win64-v5.0.1.zip",
+  "mirrorChecksums": "https://mirrors.sdu.edu.cn/github-release/1752691374/github-release/Genymobile_scrcpy/v5.0.1/SHA256SUMS.txt",
+  "localArtifactPath": "evidence/local/scrcpy-v5.0.1/scrcpy-win64-v5.0.1.zip",
+  "localExtractPath": "evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1",
+  "versionOutput": "scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>; SDL 3.4.18; libavcodec 63.1.102; libavformat 63.1.102; libavutil 61.1.102; libusb 1.0.30",
+  "pairedFiles": [
+    "adb.exe",
+    "AdbWinApi.dll",
+    "AdbWinUsbApi.dll",
+    "avcodec-63.dll",
+    "avformat-63.dll",
+    "avutil-61.dll",
+    "libusb-1.0.dll",
+    "scrcpy-server",
+    "scrcpy.exe",
+    "SDL3.dll",
+    "swresample-7.dll"
+  ],
+  "verification": {
+    "sha256Verified": true,
+    "versionCommandExecuted": true,
+    "nativeMediaGate": "NOT_RUN"
+  }
+}
