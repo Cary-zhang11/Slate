@@ -22,7 +22,7 @@
 
 ## Decision
 
-1. **不选择 scrcpy 发行版本。** 在取得可复核的源码、配对二进制、哈希、许可证和协议文档前，任何版本号都只是候选，不作为产品依赖。
+1. **v5.0.1 仅锁定为 Gate 实验候选。** 已记录官方 tag object、peeled commit、Win64 配对产物、SHA-256 与版本输出；在 Tauri 嵌入、焦点/DPI、ADB 共存和安装包证据齐备前，不作为产品可分发依赖。
 2. **版本资产必须成组固定。** 一旦选择，必须在 `evidence/manifests/windows-media-dependencies.json` 记录：官方仓库 URL、tag、tag object、peeled commit、client/server 二进制 SHA-256、协议文档 commit、支持的 Android 范围、编解码器集合、来源记录时间和复核人/流程。
 3. **client/server 必须完全同版本。** 不允许混用不同 tag、commit 或来源的 client/server。版本不匹配时直接拒绝启动，不降级为“尽量兼容”。
 4. **协议假设绑定 commit。** 握手、socket 顺序、metadata、视频头、旋转、控制序列化和断开清理只在所选 commit 的文档与源码范围内成立。升级必须重跑 Gate 的协议回归清单。
@@ -56,4 +56,4 @@
 
 ## Current State
 
-`BLOCKED`：已完成只读来源、许可、协议和本机工具链核查，并新增一组通过 TDD 的 Node 离线契约（版本资产、流元数据、有界编码包队列、编码包分片与关键帧门控、会话生命周期、输入释放、诊断时间线、管线集成；全量测试 320/320）。仍无真实媒体、设备、窗口、安装包或架构通过结论。
+`BLOCKED`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。仍无 Tauri 主窗嵌入、呈现延迟/观感、真实控制输入、IME、DPI/多屏、ADB 共存或安装包证据，Gate 未通过。

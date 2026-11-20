@@ -1,0 +1,71 @@
+{
+  "date": "2026-11-20",
+  "kind": "scrcpy-windows-native-media-scenario-matrix",
+  "status": "diagnostic-in-progress",
+  "artifact": "evidence/manifests/scrcpy-v5.0.1.json",
+  "common": {
+    "renderer": "direct3d11",
+    "interop": "d3d11va",
+    "videoDecoding": "d3d11va",
+    "texture": "1088x2352",
+    "windowMode": "external SDL window, not Tauri embedded",
+    "fpsMeaning": "presented frames per second sampled by scrcpy; static content can legitimately produce low or zero samples"
+  },
+  "scenarios": [
+    {
+      "name": "static-baseline",
+      "control": "no-control",
+      "seconds": 10,
+      "fpsSamples": [8, 3, 9, 1, 0, 0, 0, 0, 0, 0],
+      "skippedEarly": 3,
+      "source": "evidence/manifests/scrcpy-smoke-baseline-2026-11-20.json"
+    },
+    {
+      "name": "static-focused",
+      "control": "no-control",
+      "seconds": 12,
+      "fpsSamples": [8, 1, 0, 0, 0, 0, 0, 10, 2, 0, 0, 0, 0],
+      "skippedEarly": 2,
+      "source": "evidence/local/scrcpy-v5.0.1/gate-session-02-focus.out.log"
+    },
+    {
+      "name": "scroll-adb-generated",
+      "control": "no-control",
+      "seconds": 12,
+      "motion": "8 adb input swipe events",
+      "fpsSamples": [18, 28, 30, 30, 30, 27, 31, 25, 30, 29, 27, 17],
+      "skippedFrameAnnotations": [9, 19, 5, 10, 14, 25, 13, 2, 6, 13, 11],
+      "source": "evidence/manifests/scrcpy-scroll-scenario-2026-11-20.json"
+    },
+    {
+      "name": "software-rotation",
+      "control": "no-control",
+      "seconds": 10,
+      "setup": "accelerometer_rotation=0, user_rotation=1 -> 0, restored afterwards",
+      "fpsSamples": [6, 0, 0, 5, 8, 0, 6, 6, 0],
+      "skippedEarly": 8,
+      "source": "evidence/local/scrcpy-v5.0.1/gate-session-04-rotation.out.log",
+      "note": "软件方向切换；不等同于物理旋转设备。纹理尺寸未变化。"
+    },
+    {
+      "name": "amplified-ui-animation",
+      "control": "no-control",
+      "seconds": 12,
+      "setup": "window/transition/animator animation scale 1.0 -> 5.0 with 10 swipe events, restored afterwards",
+      "fpsSamples": [21, 25, 27, 24, 29, 28, 30, 30, 23, 22, 32],
+      "skippedFrameAnnotations": [3, 10, 12, 13, 11, 3, 4, 17, 6, 13, 6],
+      "source": "evidence/local/scrcpy-v5.0.1/gate-session-05-animation.out.log"
+    }
+  ],
+  "notRun": [
+    "physical cable jitter / unplug-replug",
+    "scrcpy-controlled touch and keyboard input",
+    "Chinese IME / composing text / emoji / clipboard readback",
+    "recording and screenshot artifacts",
+    "Tauri main-window embedding and React/native occlusion",
+    "DPI 100/125/150/200% and multi-monitor",
+    "Android Studio ADB coexistence",
+    "installer and standard-user package"
+  ],
+  "diagnosticConclusion": "静态场景的低/零 FPS 不能单独判定卡顿；有持续画面变化时 D3D11VA 链路能持续出帧，但仍存在跳过帧。尚无呈现延迟、重复帧/长帧分布或观感证据，不能判定流畅，也不能宣称 Native Media Gate 通过。"
+}
