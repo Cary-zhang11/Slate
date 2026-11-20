@@ -30,6 +30,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
+const KEYCODE_CTRL_LEFT: i32 = 113;
+const KEYCODE_V: i32 = 50;
 
 #[derive(Default)]
 pub struct NativeSurfaceState {
@@ -847,6 +849,54 @@ pub fn device_console_native_key(
     Ok(true)
 }
 
+fn text_requires_paste(text: &str) -> bool {
+    !text.is_ascii()
+}
+
+fn paste_key_messages() -> Vec<Vec<u8>> {
+    vec![
+        inject_keycode(ACTION_DOWN, KEYCODE_CTRL_LEFT, 0, 0).to_vec(),
+        inject_keycode(ACTION_DOWN, KEYCODE_V, 0, 0).to_vec(),
+        inject_keycode(ACTION_UP, KEYCODE_V, 0, 0).to_vec(),
+        inject_keycode(ACTION_UP, KEYCODE_CTRL_LEFT, 0, 0).to_vec(),
+    ]
+}
+
+fn set_windows_clipboard(text: &str) -> Result<(), String> {
+    let value_bytes: Vec<u8> = text
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes().to_vec())
+        .collect();
+    let value_b64 = BASE64.encode(value_bytes);
+    let script = format!(
+        "Set-Clipboard -Value ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{value_b64}')));"
+    );
+    let script_bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes().to_vec())
+        .collect();
+    let encoded_script = BASE64.encode(script_bytes);
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-EncodedCommand", &encoded_script])
+        .output()
+        .map_err(|error| format!("set clipboard failed: {error}"))?;
+    if !output.status.success() {
+        return Err("set clipboard failed: powershell returned non-zero status".to_string());
+    }
+    Ok(())
+}
+
+fn paste_text(
+    control: &Arc<Mutex<Option<TcpStream>>>,
+    text: &str,
+) -> Result<(), String> {
+    set_windows_clipboard(text)?;
+    for message in paste_key_messages() {
+        send_control_bytes(control, &message)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn device_console_native_text(
     state: tauri::State<'_, NativeSurfaceState>,
@@ -855,8 +905,12 @@ pub fn device_console_native_text(
     if text.is_empty() || text.len() > 300 {
         return Err("text must be 1..300 bytes".to_string());
     }
-    let message = inject_text(&text);
-    send_control_bytes(&state.control, &message)?;
+    if text_requires_paste(&text) {
+        paste_text(&state.control, &text)?;
+    } else {
+        let message = inject_text(&text);
+        send_control_bytes(&state.control, &message)?;
+    }
     Ok(true)
 }
 
@@ -914,5 +968,25 @@ mod tests {
         assert_eq!(count, 2);
         assert!(touches.lock().unwrap().is_empty());
         assert!(keys.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn non_ascii_text_requires_paste() {
+        assert!(text_requires_paste("测试文本"));
+        assert!(!text_requires_paste("Slate text probe"));
+    }
+
+    #[test]
+    fn paste_key_messages_press_ctrl_v_then_release() {
+        let messages = paste_key_messages();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0][1], ACTION_DOWN);
+        assert_eq!(&messages[0][2..6], &113i32.to_be_bytes());
+        assert_eq!(messages[1][1], ACTION_DOWN);
+        assert_eq!(&messages[1][2..6], &50i32.to_be_bytes());
+        assert_eq!(messages[2][1], ACTION_UP);
+        assert_eq!(&messages[2][2..6], &50i32.to_be_bytes());
+        assert_eq!(messages[3][1], ACTION_UP);
+        assert_eq!(&messages[3][2..6], &113i32.to_be_bytes());
     }
 }
