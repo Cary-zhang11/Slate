@@ -91,7 +91,10 @@ mod tests {
 
     #[test]
     fn parses_physical_size() {
-        assert_eq!(parse_wm_size("Physical size: 1080x2400\n"), Some((1080, 2400)));
+        assert_eq!(
+            parse_wm_size("Physical size: 1080x2400\n"),
+            Some((1080, 2400))
+        );
         assert_eq!(parse_wm_size("Override size: 720x1600\n"), None);
     }
 

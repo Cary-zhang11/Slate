@@ -46,7 +46,11 @@ pub struct ToolRegistry {
 
 impl ToolRegistry {
     pub fn register(&mut self, tool: ToolDefinition) -> Result<(), &'static str> {
-        if self.tools.iter().any(|existing| existing.name() == tool.name()) {
+        if self
+            .tools
+            .iter()
+            .any(|existing| existing.name() == tool.name())
+        {
             return Err("tool name already registered");
         }
         let position = self
@@ -94,7 +98,9 @@ mod tests {
         let mut registry = ToolRegistry::default();
         registry.register(tool("device.list")).expect("valid tool");
         assert_eq!(
-            registry.find("device.list").map(ToolDefinition::required_scope),
+            registry
+                .find("device.list")
+                .map(ToolDefinition::required_scope),
             Some("device.read")
         );
         assert_eq!(registry.names(), vec!["device.list"]);

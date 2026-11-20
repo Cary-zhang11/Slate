@@ -37,7 +37,10 @@ mod tests {
             ConsoleError::PermissionDenied("no grant").code(),
             "PERMISSION_DENIED"
         );
-        assert_eq!(ConsoleError::SessionClosed("closed").code(), "SESSION_CLOSED");
+        assert_eq!(
+            ConsoleError::SessionClosed("closed").code(),
+            "SESSION_CLOSED"
+        );
         assert_eq!(ConsoleError::Internal.code(), "INTERNAL");
     }
 

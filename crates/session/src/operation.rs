@@ -131,7 +131,9 @@ mod tests {
         ledger.begin("op-1", "gui").expect("valid operation");
         ledger.complete("op-1").expect("complete operation");
 
-        assert!(!ledger.cancel("op-1", "gui").expect("terminal cancel is a no-op"));
+        assert!(!ledger
+            .cancel("op-1", "gui")
+            .expect("terminal cancel is a no-op"));
         assert_eq!(ledger.state("op-1"), Some(OperationState::Completed));
     }
 }

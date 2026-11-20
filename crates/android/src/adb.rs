@@ -20,10 +20,7 @@ impl AdbCommand {
             None => None,
         };
 
-        let args = args
-            .into_iter()
-            .map(Into::into)
-            .collect::<Vec<_>>();
+        let args = args.into_iter().map(Into::into).collect::<Vec<_>>();
         if args.is_empty() {
             return Err("adb command requires at least one argument");
         }
@@ -52,8 +49,8 @@ mod tests {
 
     #[test]
     fn builds_device_scoped_arguments() {
-        let command = AdbCommand::new(Some("device-1"), ["shell", "echo", "ok"])
-            .expect("valid command");
+        let command =
+            AdbCommand::new(Some("device-1"), ["shell", "echo", "ok"]).expect("valid command");
         assert_eq!(
             command.argv(),
             vec!["adb", "-s", "device-1", "shell", "echo", "ok"]

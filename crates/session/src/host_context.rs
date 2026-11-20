@@ -57,7 +57,10 @@ mod tests {
         let mut context = HostContext::default();
         context.set_default(host1.clone(), session1);
 
-        assert_eq!(context.resolve(&host1, Some(session2.clone())), Ok(session2));
+        assert_eq!(
+            context.resolve(&host1, Some(session2.clone())),
+            Ok(session2)
+        );
     }
 
     #[test]

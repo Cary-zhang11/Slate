@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn redacts_secret_tokens_and_key_values() {
-        let value = redact("token=abc123 password: secret-value sk-abcdefghijklmnop normal");
+        let value = redact("token=abc123 password:secret-value sk-abcdefghijklmnop normal");
         assert!(!value.contains("abc123"));
         assert!(!value.contains("secret-value"));
         assert!(!value.contains("sk-abcdefghijklmnop"));

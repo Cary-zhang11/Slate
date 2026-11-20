@@ -116,8 +116,11 @@ mod tests {
     use crate::build_plan::ArtifactKind;
 
     fn artifact() -> ArtifactDescriptor {
-        ArtifactDescriptor::new(ArtifactKind::Apk, "app/build/outputs/apk/debug/app-debug.apk")
-            .expect("valid artifact")
+        ArtifactDescriptor::new(
+            ArtifactKind::Apk,
+            "app/build/outputs/apk/debug/app-debug.apk",
+        )
+        .expect("valid artifact")
     }
 
     #[test]

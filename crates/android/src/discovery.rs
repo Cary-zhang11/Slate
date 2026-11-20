@@ -88,7 +88,10 @@ mod tests {
         let output = "List of devices attached\nserial-1\tdevice\nserial-2\tunauthorized\nserial-3\toffline\n";
         let devices = parse_adb_devices(output);
         assert_eq!(
-            devices.iter().map(DiscoveredDevice::state).collect::<Vec<_>>(),
+            devices
+                .iter()
+                .map(DiscoveredDevice::state)
+                .collect::<Vec<_>>(),
             vec![
                 &DeviceState::Device,
                 &DeviceState::Unauthorized,

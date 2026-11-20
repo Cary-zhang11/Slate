@@ -56,9 +56,7 @@ mod tests {
     #[test]
     fn splits_complete_lines() {
         let mut reader = LineFrameReader::new(64).expect("valid reader");
-        let lines = reader
-            .push(b"first\nsecond\n")
-            .expect("framed lines");
+        let lines = reader.push(b"first\nsecond\n").expect("framed lines");
         assert_eq!(lines, vec![b"first".to_vec(), b"second".to_vec()]);
         assert_eq!(reader.pending_len(), 0);
     }

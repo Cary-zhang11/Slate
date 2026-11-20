@@ -48,6 +48,10 @@ mod tests {
     fn blind_development_does_not_claim_verified_capabilities() {
         let readiness = MacHostReadiness::blind_development();
         assert!(readiness.all_unknown());
-        assert!(readiness.ios_device.reason().unwrap().contains("blind development"));
+        assert!(readiness
+            .ios_device
+            .reason()
+            .unwrap()
+            .contains("blind development"));
     }
 }

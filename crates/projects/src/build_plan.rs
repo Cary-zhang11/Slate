@@ -96,14 +96,17 @@ mod tests {
 
     #[test]
     fn untrusted_project_has_no_build_plan() {
-        let project = ProjectRef::new(ProjectKind::Gradle, "/repo/app", false).expect("valid project");
+        let project =
+            ProjectRef::new(ProjectKind::Gradle, "/repo/app", false).expect("valid project");
         assert!(BuildPlan::new(&project, BuildTask::AssembleDebug, "device-1").is_err());
     }
 
     #[test]
     fn gradle_install_plan_uses_apk_artifact() {
-        let project = ProjectRef::new(ProjectKind::Gradle, "/repo/app", true).expect("valid project");
-        let plan = BuildPlan::new(&project, BuildTask::InstallDebug, "device-1").expect("valid plan");
+        let project =
+            ProjectRef::new(ProjectKind::Gradle, "/repo/app", true).expect("valid project");
+        let plan =
+            BuildPlan::new(&project, BuildTask::InstallDebug, "device-1").expect("valid plan");
         assert_eq!(plan.artifact(), &ArtifactKind::Apk);
         assert_eq!(plan.target(), "device-1");
     }

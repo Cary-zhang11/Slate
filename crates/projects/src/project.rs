@@ -66,13 +66,15 @@ mod tests {
 
     #[test]
     fn untrusted_project_has_no_build_tasks() {
-        let project = ProjectRef::new(ProjectKind::Gradle, "/repo/app", false).expect("valid project");
+        let project =
+            ProjectRef::new(ProjectKind::Gradle, "/repo/app", false).expect("valid project");
         assert!(project.build_tasks().is_err());
     }
 
     #[test]
     fn trusted_project_returns_kind_specific_tasks() {
-        let gradle = ProjectRef::new(ProjectKind::Gradle, "/repo/app", true).expect("valid project");
+        let gradle =
+            ProjectRef::new(ProjectKind::Gradle, "/repo/app", true).expect("valid project");
         assert_eq!(
             gradle.build_tasks().expect("trusted"),
             vec![BuildTask::AssembleDebug, BuildTask::InstallDebug]

@@ -95,11 +95,7 @@ impl CommandService {
         Ok(())
     }
 
-    pub fn cancel(
-        &mut self,
-        operation_id: &str,
-        holder: &str,
-    ) -> Result<bool, ConsoleError> {
+    pub fn cancel(&mut self, operation_id: &str, holder: &str) -> Result<bool, ConsoleError> {
         self.ledger
             .cancel(operation_id, holder)
             .map_err(|_| ConsoleError::PermissionDenied("only the owning holder may cancel"))
@@ -113,10 +109,14 @@ mod tests {
     fn service() -> CommandService {
         let mut service = CommandService::new();
         service
-            .register(CommandDefinition::new("device.list", "device.read", false).expect("valid command"))
+            .register(
+                CommandDefinition::new("device.list", "device.read", false).expect("valid command"),
+            )
             .expect("register read");
         service
-            .register(CommandDefinition::new("device.tap", "device.write", true).expect("valid command"))
+            .register(
+                CommandDefinition::new("device.tap", "device.write", true).expect("valid command"),
+            )
             .expect("register write");
         service
     }

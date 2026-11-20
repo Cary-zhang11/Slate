@@ -53,8 +53,8 @@ mod tests {
 
     #[test]
     fn allows_only_matching_session_and_scope() {
-        let grant = CallerGrant::new(session(), "opaque-token", ["command.invoke"])
-            .expect("valid grant");
+        let grant =
+            CallerGrant::new(session(), "opaque-token", ["command.invoke"]).expect("valid grant");
         let other = SessionId::new("session-2").expect("valid session");
 
         assert!(grant.allows(&session(), "command.invoke"));
