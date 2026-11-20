@@ -1,0 +1,29 @@
+{
+  "date": "2026-11-20",
+  "kind": "tauri-app-start-smoke",
+  "status": "passed-startup-only",
+  "toolchain": {
+    "rustc": "1.100.0",
+    "cargo": "1.100.0",
+    "cmake": "4.5.0",
+    "msvc": "19.44.35230",
+    "msbuild": "17.14.60.43110"
+  },
+  "checks": {
+    "frontendInstall": "npm install added 24 packages",
+    "frontendBuild": "tsc --noEmit && vite build succeeded; dist/index.html and assets generated",
+    "cargoCheck": "cargo check --workspace -j 1 succeeded",
+    "cargoTest": "cargo test --workspace -j 1 succeeded",
+    "cargoBuildApp": "cargo build -p device-console-app -j 1 succeeded",
+    "appProcess": "target/debug/device-console-app.exe started as PID 9292 and stayed alive for 6 seconds",
+    "cleanup": "process stopped after smoke test"
+  },
+  "notVerified": [
+    "window visual rendering by human",
+    "native media embedding",
+    "React/native input focus",
+    "Tauri commands in UI at runtime",
+    "installer package"
+  ],
+  "note": "这只证明 Tauri 应用能构建并启动到进程存活状态；不表示 Native Media Gate 通过。"
+}
