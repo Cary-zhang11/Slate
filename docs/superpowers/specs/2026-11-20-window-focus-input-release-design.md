@@ -61,7 +61,7 @@
   - 调用 `nativeReleaseInputs()`；
   - 返回计数大于 0 时显示 `输入已释放 · 视频继续`；
   - 不停止视频流，不调用 `detachVideoRef.current?.()`。
-- 组件卸载时移除事件监听。
+- 该 `useEffect` 的依赖数组为 `[embedded]`，确保监听器读取当前状态；状态变化或组件卸载时移除旧监听，避免闭包拿到旧的 `embedded` 值。
 
 ## 5. 数据流
 
