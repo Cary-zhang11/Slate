@@ -12,7 +12,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use device_console_host_windows::scrcpy_control::{
-    inject_keycode, inject_text, inject_touch, ACTION_DOWN, ACTION_MOVE, ACTION_UP, BUTTON_PRIMARY,
+    inject_keycode, inject_text, inject_touch, set_clipboard, ACTION_DOWN, ACTION_MOVE, ACTION_UP,
+    BUTTON_PRIMARY,
 };
 use device_console_host_windows::scrcpy_protocol::{
     VideoCodec, VideoPacketHeader, PACKET_HEADER_SIZE,
@@ -30,8 +31,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
-const KEYCODE_V: i32 = 50;
-const META_CTRL_ON: i32 = 0x1000;
 
 #[derive(Default)]
 pub struct NativeSurfaceState {
@@ -853,48 +852,6 @@ fn text_requires_paste(text: &str) -> bool {
     !text.is_ascii()
 }
 
-fn paste_key_messages() -> Vec<Vec<u8>> {
-    vec![
-        inject_keycode(ACTION_DOWN, KEYCODE_V, 0, META_CTRL_ON).to_vec(),
-        inject_keycode(ACTION_UP, KEYCODE_V, 0, META_CTRL_ON).to_vec(),
-    ]
-}
-
-fn set_windows_clipboard(text: &str) -> Result<(), String> {
-    let value_bytes: Vec<u8> = text
-        .encode_utf16()
-        .flat_map(|unit| unit.to_le_bytes().to_vec())
-        .collect();
-    let value_b64 = BASE64.encode(value_bytes);
-    let script = format!(
-        "Set-Clipboard -Value ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{value_b64}')));"
-    );
-    let script_bytes: Vec<u8> = script
-        .encode_utf16()
-        .flat_map(|unit| unit.to_le_bytes().to_vec())
-        .collect();
-    let encoded_script = BASE64.encode(script_bytes);
-    let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-EncodedCommand", &encoded_script])
-        .output()
-        .map_err(|error| format!("set clipboard failed: {error}"))?;
-    if !output.status.success() {
-        return Err("set clipboard failed: powershell returned non-zero status".to_string());
-    }
-    Ok(())
-}
-
-fn paste_text(
-    control: &Arc<Mutex<Option<TcpStream>>>,
-    text: &str,
-) -> Result<(), String> {
-    set_windows_clipboard(text)?;
-    for message in paste_key_messages() {
-        send_control_bytes(control, &message)?;
-    }
-    Ok(())
-}
-
 #[tauri::command]
 pub fn device_console_native_text(
     state: tauri::State<'_, NativeSurfaceState>,
@@ -904,7 +861,8 @@ pub fn device_console_native_text(
         return Err("text must be 1..300 bytes".to_string());
     }
     if text_requires_paste(&text) {
-        paste_text(&state.control, &text)?;
+        let message = set_clipboard(&text, true);
+        send_control_bytes(&state.control, &message)?;
     } else {
         let message = inject_text(&text);
         send_control_bytes(&state.control, &message)?;
@@ -972,17 +930,5 @@ mod tests {
     fn non_ascii_text_requires_paste() {
         assert!(text_requires_paste("测试文本"));
         assert!(!text_requires_paste("Slate text probe"));
-    }
-
-    #[test]
-    fn paste_key_messages_press_v_with_ctrl_meta_state() {
-        let messages = paste_key_messages();
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0][1], ACTION_DOWN);
-        assert_eq!(&messages[0][2..6], &50i32.to_be_bytes());
-        assert_eq!(&messages[0][10..14], &META_CTRL_ON.to_be_bytes());
-        assert_eq!(messages[1][1], ACTION_UP);
-        assert_eq!(&messages[1][2..6], &50i32.to_be_bytes());
-        assert_eq!(&messages[1][10..14], &META_CTRL_ON.to_be_bytes());
     }
 }

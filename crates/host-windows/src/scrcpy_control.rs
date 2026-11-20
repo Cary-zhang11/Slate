@@ -3,6 +3,7 @@ pub const TYPE_INJECT_TEXT: u8 = 1;
 pub const TYPE_INJECT_TOUCH_EVENT: u8 = 2;
 pub const TYPE_INJECT_SCROLL_EVENT: u8 = 3;
 pub const TYPE_BACK_OR_SCREEN_ON: u8 = 4;
+pub const TYPE_SET_CLIPBOARD: u8 = 9;
 
 pub const ACTION_DOWN: u8 = 0;
 pub const ACTION_UP: u8 = 1;
@@ -58,6 +59,17 @@ pub fn inject_text(text: &str) -> Vec<u8> {
     message
 }
 
+pub fn set_clipboard(text: &str, paste: bool) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut message = Vec::with_capacity(14 + bytes.len());
+    message.push(TYPE_SET_CLIPBOARD);
+    message.extend_from_slice(&0u64.to_be_bytes());
+    message.push(if paste { 1 } else { 0 });
+    message.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    message.extend_from_slice(bytes);
+    message
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +111,15 @@ mod tests {
     fn text_message_has_u32_be_length() {
         let message = inject_text("abc");
         assert_eq!(message, vec![1, 0, 0, 0, 3, b'a', b'b', b'c']);
+    }
+
+    #[test]
+    fn set_clipboard_message_matches_v5_layout() {
+        let message = set_clipboard("测试", true);
+        assert_eq!(message[0], 9);
+        assert_eq!(&message[1..9], &0u64.to_be_bytes());
+        assert_eq!(message[9], 1);
+        assert_eq!(&message[10..14], &6u32.to_be_bytes());
+        assert_eq!(&message[14..], "测试".as_bytes());
     }
 }
