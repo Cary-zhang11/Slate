@@ -1,29 +1,31 @@
 import json
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
 port = int(sys.argv[1])
 output = Path(sys.argv[2])
-duration = float(sys.argv[3]) if len(sys.argv) > 3 else 3.0
+duration = float(sys.argv[3]) if len(sys.argv) > 3 else 4.0
+expected_sockets = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 server.bind(("127.0.0.1", port))
-server.listen(1)
+server.listen(8)
 server.settimeout(10)
 
-accepted = False
-started = time.monotonic()
-total = 0
-first_bytes = b""
-chunks = 0
-try:
-    conn, address = server.accept()
-    accepted = True
-    conn.settimeout(1.0)
-    while time.monotonic() - started < duration:
+results = []
+
+
+def read_socket(index, conn):
+    conn.settimeout(0.5)
+    total = 0
+    chunks = 0
+    first = b""
+    deadline = time.monotonic() + duration
+    while time.monotonic() < deadline:
         try:
             data = conn.recv(65536)
         except socket.timeout:
@@ -31,22 +33,41 @@ try:
         if not data:
             break
         if chunks == 0:
-            first_bytes = data[:32]
+            first = data[:64]
         chunks += 1
         total += len(data)
-    conn.close()
-except socket.timeout:
-    pass
-finally:
-    server.close()
+    try:
+        conn.close()
+    except OSError:
+        pass
+    results.append(
+        {
+            "index": index,
+            "bytes": total,
+            "chunks": chunks,
+            "firstBytesHex": first.hex(),
+        }
+    )
 
+
+deadline = time.monotonic() + 10
+while len(results) < expected_sockets and time.monotonic() < deadline:
+    try:
+        conn, _ = server.accept()
+    except socket.timeout:
+        break
+    index = len(results)
+    threading.Thread(target=read_socket, args=(index, conn), daemon=True).start()
+
+time.sleep(duration + 0.5)
+server.close()
+results.sort(key=lambda item: item["index"])
 report = {
-    "accepted": accepted,
     "port": port,
     "durationSeconds": duration,
-    "bytes": total,
-    "chunks": chunks,
-    "firstBytesHex": first_bytes.hex(),
+    "expectedSockets": expected_sockets,
+    "acceptedSockets": len(results),
+    "sockets": results,
 }
 output.write_text(json.dumps(report, indent=2), encoding="utf-8")
 print(json.dumps(report))
