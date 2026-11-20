@@ -1,7 +1,7 @@
 {
   "id": "scrcpy-v5-control-channel-2026-11-20",
   "date": "2026-11-20",
-  "status": "implemented-not-live-verified",
+  "status": "live-key-verified-touch-pending",
   "source": {
     "repository": "Genymobile/scrcpy",
     "tag": "v5.0.1",
@@ -39,19 +39,33 @@
       "apps/desktop/src/features/mirror/MirrorPanel.tsx"
     ]
   },
+  "liveKeyProbe": {
+    "scid": "436ad918",
+    "port": 56831,
+    "keycode": 3,
+    "keyName": "HOME",
+    "result": "down=Ok(true), up=Ok(true)",
+    "screenshots": {
+      "before": "evidence/local/input-probe-before2.png",
+      "after": "evidence/local/input-probe-after2.png",
+      "beforeSha256": "A2EA66EF636711CCFA9D2698415333F16B9513A36FEC1D84FB9F32DCE2EF1127",
+      "afterSha256": "E86764ADD284099480DCCAAF2383574FC30094A81016BF87F390FEFA8B97AB5A"
+    },
+    "observed": "The device screen changed from the car app to the Android launcher after the injected HOME key."
+  },
   "verified": [
     "Control message encoders have unit tests for touch, key, back and text layouts",
     "Runtime tracks active touches and keys and drains them into up messages on stop/disconnect",
     "Release-message construction has unit tests for active-input draining and empty state",
     "Rust app compiles with control socket plumbing and Tauri commands",
-    "Frontend build compiles with pointer, navigation and text input panel wiring"
+    "Frontend build compiles with pointer, navigation and text input panel wiring",
+    "Live second control socket acceptance with control=true",
+    "Live HOME keycode injection changed the real device from the app to the launcher"
   ],
   "notVerified": [
-    "Live control socket acceptance on the real device",
     "Actual touch injection and coordinate mapping",
-    "Actual key injection for back/home/recent",
     "Text/IME behavior",
     "Input release on focus loss or stream disconnect"
   ],
-  "conclusion": "scrcpy v5.0.1 control protocol encoders and UI wiring are implemented; live input injection still requires a single device validation."
+  "conclusion": "scrcpy v5.0.1 control socket and key injection are live-verified; touch and text injection remain pending device validation."
 }

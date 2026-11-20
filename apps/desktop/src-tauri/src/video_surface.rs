@@ -345,21 +345,6 @@ fn run_native_stream(
         cleanup(&mut server);
         return Ok(());
     };
-    let control_stream = match accept_connection(&listener, &cancel, Duration::from_secs(8)) {
-        Ok(Some(stream)) => stream,
-        Ok(None) => {
-            cleanup(&mut server);
-            return Err("scrcpy control socket did not connect".to_string());
-        }
-        Err(error) => {
-            cleanup(&mut server);
-            return Err(error);
-        }
-    };
-    let _ = control_stream.set_nodelay(true);
-    if let Ok(mut guard) = control.lock() {
-        *guard = Some(control_stream);
-    }
     let _ = stream.set_nonblocking(false);
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -391,6 +376,21 @@ fn run_native_stream(
     }
     let width = u32::from_be_bytes(session[4..8].try_into().unwrap());
     let height = u32::from_be_bytes(session[8..12].try_into().unwrap());
+    let control_stream = match accept_connection(&listener, &cancel, Duration::from_secs(8)) {
+        Ok(Some(stream)) => stream,
+        Ok(None) => {
+            cleanup(&mut server);
+            return Err("scrcpy control socket did not connect".to_string());
+        }
+        Err(error) => {
+            cleanup(&mut server);
+            return Err(error);
+        }
+    };
+    let _ = control_stream.set_nodelay(true);
+    if let Ok(mut guard) = control.lock() {
+        *guard = Some(control_stream);
+    }
     if let Ok(mut guard) = video_size.lock() {
         *guard = Some((width, height));
     }

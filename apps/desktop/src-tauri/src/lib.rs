@@ -190,6 +190,33 @@ pub fn run() {
                     "auto native stream: scid={} port={}",
                     stream.scid, stream.port
                 );
+
+                if std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE").is_some() {
+                    let app_handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(6));
+                        let keycode = std::env::var("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_KEY")
+                            .ok()
+                            .and_then(|value| value.parse::<i32>().ok())
+                            .unwrap_or(3);
+                        let state = app_handle.state::<video_surface::NativeSurfaceState>();
+                        let down = video_surface::device_console_native_key(
+                            state,
+                            "down".to_string(),
+                            keycode,
+                            0,
+                        );
+                        let up = video_surface::device_console_native_key(
+                            app_handle.state::<video_surface::NativeSurfaceState>(),
+                            "up".to_string(),
+                            keycode,
+                            0,
+                        );
+                        eprintln!(
+                            "input probe key={keycode} down={down:?} up={up:?}"
+                        );
+                    });
+                }
             }
             Ok(())
         })
