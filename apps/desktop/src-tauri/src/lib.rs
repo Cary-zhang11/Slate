@@ -2,6 +2,9 @@ use device_console_domain::capability::CapabilityState;
 use device_console_mcp_bridge::manifest::ToolManifest;
 use serde::Serialize;
 
+#[cfg(target_os = "windows")]
+mod media;
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AppStatus {
@@ -136,11 +139,16 @@ fn device_console_tools() -> ToolManifestView {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(media::ScrcpyState::default())
         .invoke_handler(tauri::generate_handler![
             device_console_status,
             device_console_features,
             device_console_capabilities,
-            device_console_tools
+            device_console_tools,
+            #[cfg(target_os = "windows")]
+            media::device_console_embed_scrcpy,
+            #[cfg(target_os = "windows")]
+            media::device_console_stop_scrcpy
         ])
         .run(tauri::generate_context!())
         .expect("error while running Device Console");

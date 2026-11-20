@@ -605,9 +605,11 @@ dependencies = [
  "device-console-host-macos",
  "device-console-host-windows",
  "device-console-mcp-bridge",
+ "raw-window-handle",
  "serde",
  "tauri",
  "tauri-build",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

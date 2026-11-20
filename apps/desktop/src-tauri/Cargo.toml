@@ -18,6 +18,11 @@ device-console-mcp-bridge = { path = "../../../crates/mcp-bridge" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 device-console-host-windows = { path = "../../../crates/host-windows" }
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging"
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 device-console-host-macos = { path = "../../../crates/host-macos" }

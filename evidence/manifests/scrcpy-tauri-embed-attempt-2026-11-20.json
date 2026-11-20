@@ -1,0 +1,38 @@
+{
+  "date": "2026-11-20",
+  "kind": "scrcpy-tauri-main-window-embed-attempt",
+  "status": "blocked",
+  "implementation": {
+    "frontend": "MirrorPanel 中新增真实镜像按钮，按预览区 DOMRect 与 devicePixelRatio 调用 Tauri 命令",
+    "backend": "media.rs 启动已校验 scrcpy，按窗口标题查找 HWND，SetParent 到 Tauri 主窗口并 SetWindowPos",
+    "state": "Tauri State 持有 scrcpy 子进程，停止命令负责 kill/wait",
+    "build": "npm run build 与 cargo build -p device-console-app 均通过"
+  },
+  "observations": [
+    {
+      "attempt": "style-before-setparent",
+      "setParent": "failed",
+      "win32Error": 87,
+      "interpretation": "先改 GWL_STYLE 再 SetParent 返回 ERROR_INVALID_PARAMETER"
+    },
+    {
+      "attempt": "setparent-before-style",
+      "setParent": "succeeded",
+      "setWindowPos": "succeeded",
+      "scrcpyProcessAfterReparent": "exited",
+      "childWindowEnumeratedAfterReparent": false,
+      "interpretation": "父窗口切换本身成功，但 scrcpy/SDL 在成为子窗口后退出，尚未形成稳定嵌入"
+    }
+  ],
+  "localLogs": [
+    "evidence/local/media-command.log"
+  ],
+  "notVerified": [
+    "stable embedded video process",
+    "human visual smoothness in Tauri window",
+    "input and IME through embedded surface",
+    "DPI and multi-monitor behavior",
+    "installer package"
+  ],
+  "gateConclusion": "Native Media Gate 仍为 BLOCKED：已实现并编译 Tauri 嵌入命令，但真实 scrcpy 进程在被重父级后退出，未达到稳定嵌入。"
+}

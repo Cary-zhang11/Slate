@@ -1,5 +1,10 @@
-import type { Dispatch } from "react";
+import { useRef, useState, type Dispatch } from "react";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
+import {
+  GATE_DEVICE_SERIAL,
+  startEmbeddedScrcpy,
+  stopEmbeddedScrcpy
+} from "../../hooks/useMedia";
 
 interface Props {
   state: ConsoleState;
@@ -9,6 +14,37 @@ interface Props {
 export function MirrorPanel({ state, dispatch }: Props) {
   const device = DEVICES[state.deviceKey];
   const feedback = (value: string) => dispatch({ type: "feedback", value });
+  const screenRef = useRef<HTMLDivElement>(null);
+  const [embedded, setEmbedded] = useState(false);
+
+  const embedRealDevice = async () => {
+    const rect = screenRef.current?.getBoundingClientRect();
+    if (!rect) {
+      feedback("未找到预览区域，无法嵌入真实镜像");
+      return;
+    }
+    const ratio = window.devicePixelRatio || 1;
+    const view = await startEmbeddedScrcpy(
+      GATE_DEVICE_SERIAL,
+      Math.round(rect.left * ratio),
+      Math.round(rect.top * ratio),
+      Math.round(rect.width * ratio),
+      Math.round(rect.height * ratio)
+    );
+    if (!view) {
+      feedback("真实镜像嵌入失败 · 请确认 Tauri 后端与 scrcpy 产物");
+      return;
+    }
+    setEmbedded(true);
+    feedback(`真实镜像已嵌入 · ${view.width}x${view.height}`);
+  };
+
+  const stopRealDevice = async () => {
+    const stopped = await stopEmbeddedScrcpy();
+    setEmbedded(false);
+    feedback(stopped ? "真实镜像已停止" : "没有正在运行的真实镜像");
+  };
+
   const pill = (label: string, action: () => void, className = "") => (
     <button type="button" className={className} onClick={action}>{label}</button>
   );
@@ -32,7 +68,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
           style={{ width: `${Math.round(213 * state.zoom)}px` }}
           aria-label="示例设备画面"
         >
-          <div className="dc-screen">
+          <div className="dc-screen" ref={screenRef}>
             <div className="dc-phone-status"><span>9:41</span><span>5G</span></div>
             <div className="dc-island" />
             <div className="dc-mobile-content">
@@ -62,6 +98,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
         </div>
 
         <div className="dc-zoom">
+          {pill(embedded ? "停" : "真", embedded ? stopRealDevice : embedRealDevice, "dc-zoom-button")}
           {pill("键", () => feedback("键盘输入入口 · 实际设备版本将支持文本输入与输入法策略"), "dc-zoom-button")}
           {pill("+", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
           {pill("适", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
