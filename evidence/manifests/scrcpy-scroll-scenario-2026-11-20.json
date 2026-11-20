@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-20",
+  "kind": "scrcpy-native-video-scroll-scenario",
+  "status": "diagnostic-collected",
+  "artifact": "evidence/manifests/scrcpy-v5.0.1.json",
+  "device": {
+    "model": "NTH-AN00",
+    "platform": "Android 12",
+    "connection": "usb",
+    "displayPhysicalSize": "1080x2340"
+  },
+  "command": "scrcpy -s AN2FUT1B24002507 --no-control --time-limit=12 --print-fps --window-title=DeviceConsoleGateScroll -V info",
+  "motion": "8 adb shell input swipe 540 1800 540 500 350 events during foreground session",
+  "observed": {
+    "renderer": "direct3d11",
+    "interop": "d3d11va",
+    "videoDecoding": "d3d11va",
+    "texture": "1088x2352",
+    "fpsSamples": [18, 28, 30, 30, 30, 27, 31, 25, 30, 29, 27, 17],
+    "skippedFrameAnnotations": [9, 19, 5, 10, 14, 25, 13, 2, 6, 13, 11],
+    "endedBy": "time-limit"
+  },
+  "comparison": {
+    "staticFocusedFpsSamples": [8, 1, 0, 0, 0, 0, 0, 10, 2, 0, 0, 0, 0],
+    "interpretation": "静态/无变化画面出现 0 FPS 样本不能单独证明卡顿；滚动输入下帧计数恢复到 25-31 FPS 区间，同时仍有跳过帧，需要结合观感与队列/延迟继续诊断。"
+  },
+  "notVerified": [
+    "human visual smoothness judgment",
+    "presentation latency",
+    "frame interval distribution",
+    "Tauri main-window embedding",
+    "scrcpy-controlled touch input",
+    "IME and clipboard"
+  ],
+  "localLogs": [
+    "evidence/local/scrcpy-v5.0.1/gate-session-02-focus.out.log",
+    "evidence/local/scrcpy-v5.0.1/gate-session-03-scroll.out.log"
+  ]
+}
