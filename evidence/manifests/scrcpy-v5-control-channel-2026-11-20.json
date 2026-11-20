@@ -17,12 +17,14 @@
       "injectText": 1,
       "injectTouchEvent": 2,
       "injectScroll": 3,
-      "backOrScreenOn": 4
+      "backOrScreenOn": 4,
+      "setClipboard": 9
     },
     "injectTouchEventBytes": 32,
     "injectKeycodeBytes": 14,
     "backOrScreenOnBytes": 2,
-    "injectText": "u8 type + u32 BE byte length + UTF-8 bytes"
+    "injectText": "u8 type + u32 BE byte length + UTF-8 bytes",
+    "setClipboard": "u8 type + s64 BE sequence + u8 paste + u32 BE byte length + UTF-8 bytes"
   },
   "implementation": {
     "encoder": "crates/host-windows/src/scrcpy_control.rs",
@@ -96,6 +98,12 @@
     },
     "observed": "The injected ASCII string appeared in the focused search field and was read back from the UIAutomator dump."
   },
+  "deviceClipboardText": {
+    "status": "implemented-not-live-verified",
+    "command": "device_console_native_text",
+    "controlMessage": "TYPE_SET_CLIPBOARD=9",
+    "behavior": "non-ASCII text sets the Android device clipboard with paste=true"
+  },
   "focusRelease": {
     "status": "implemented-not-live-verified",
     "command": "device_console_native_release_inputs",
@@ -115,7 +123,7 @@
     "packageInstall": "NOT_RUN"
   },
   "verified": [
-    "Control message encoders have unit tests for touch, key, back and text layouts",
+    "Control message encoders have unit tests for touch, key, back, text and set-clipboard layouts",
     "Runtime tracks active touches and keys and drains them into up messages on stop/disconnect",
     "Release-message construction has unit tests for active-input draining and empty state",
     "Rust app compiles with control socket plumbing and Tauri commands",
@@ -127,8 +135,9 @@
     "Live text injection placed the ASCII probe string into a focused Android input field and UIAutomator read it back"
   ],
   "notVerified": [
-    "IME composition/clipboard behavior",
+    "Non-ASCII text injection via scrcpy device clipboard",
+    "IME composition behavior",
     "Input release on focus loss or stream disconnect"
   ],
-  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; IME composition/clipboard and focus-loss release remain pending device validation. Focus-loss release implementation is present but not live-verified."
+  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; non-ASCII device-clipboard injection, IME composition and focus-loss release remain pending device validation. Non-ASCII clipboard and focus-loss release implementations are present but not live-verified."
 }

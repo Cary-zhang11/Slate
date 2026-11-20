@@ -31,7 +31,7 @@
 7. **Windows Native Media Gate 保持 `BLOCKED`。** 缺少构建链与可审查的 scrcpy 版本资产时，不扩大桌面产品实现；共享离线契约可继续，但不能替代硬件和发行证据。
 8. **不再直接重父级 scrcpy/SDL 顶层窗口。** 2026-11-20 已验证该路径在 Tauri 主窗中不稳定：先改样式会返回 Win32 错误 87；先 SetParent 可成功但 scrcpy/SDL 窗口消失或进程退出。后续采用宿主可控的渲染方向；SetParent 命令仅保留为诊断入口，不作为产品路径。
 9. **先用 WebCodecs Canvas 交付真实嵌入视频。** 2026-11-20 用户截图确认 scrcpy v5.0.1 的 H.264 流已通过 Tauri event 进入前端 `VideoDecoder`，并绘制到主窗内嵌 canvas；scid `75ef5540`、端口 `56735`，证据见 `evidence/manifests/native-media-gate-webcodecs-2026-11-20.json`。这不是原生 HWND/GDI 呈现通过；原生 surface 路径当前显示白色，仍保持未通过。
-10. **控制输入按 v5.0.1 源码编码。** 已新增 `crates/host-windows/src/scrcpy_control.rs`，按 big-endian 布局编码 keycode/text/touch/back 消息；运行时启用 `control=true` 并接收第二条 scrcpy socket，前端 canvas 指针、文本输入面板与返回/主页/最近按钮转换为真实控制消息。协议单测通过；运行时还跟踪活跃 touch/key，并在停止或断开时补发 `UP` 消息，释放单测通过。HOME 键真机注入已验证：设备从应用页返回桌面，scid `436ad918`、port `56831`，截图哈希与细节见 `evidence/manifests/scrcpy-v5-control-channel-2026-11-20.json`；触摸滑动注入也已验证，桌面从第一页切换到第二页，scid `06b33ce4`、port `50506`；ASCII 文本注入已真机验证，探测字符串进入聚焦输入框并由 UIAutomator 回读，IME 组合/剪贴板仍待设备验证。
+10. **控制输入按 v5.0.1 源码编码。** 已新增 `crates/host-windows/src/scrcpy_control.rs`，按 big-endian 布局编码 keycode/text/touch/back 消息；运行时启用 `control=true` 并接收第二条 scrcpy socket，前端 canvas 指针、文本输入面板与返回/主页/最近按钮转换为真实控制消息。协议单测通过；运行时还跟踪活跃 touch/key，并在停止或断开时补发 `UP` 消息，释放单测通过。HOME 键真机注入已验证：设备从应用页返回桌面，scid `436ad918`、port `56831`，截图哈希与细节见 `evidence/manifests/scrcpy-v5-control-channel-2026-11-20.json`；触摸滑动注入也已验证，桌面从第一页切换到第二页，scid `06b33ce4`、port `50506`；ASCII 文本注入已真机验证，探测字符串进入聚焦输入框并由 UIAutomator 回读；非 ASCII 文本已改为 scrcpy `TYPE_SET_CLIPBOARD` 设备剪贴板方案并写入单测，但尚未真机验证；IME 组合仍待设备验证。
 
 ## Consequences
 
