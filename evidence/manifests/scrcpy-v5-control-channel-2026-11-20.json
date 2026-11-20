@@ -72,11 +72,29 @@
     "observed": "The launcher page changed from the first page to the second page after the injected left swipe."
   },
   "liveTextProbe": {
-    "status": "implemented-not-live-verified",
+    "status": "live-text-verified",
     "command": "device_console_native_text",
     "env": "DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT",
-    "defaultText": "Slate input probe",
-    "usage": "Focus an editable field on the device before launching the app with DEVICE_CONSOLE_NATIVE_GATE_AUTORUN and DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT."
+    "text": "Slate text probe 20261120",
+    "scid": "3c134394",
+    "port": 55043,
+    "result": "Ok(true)",
+    "screenshots": {
+      "before": "evidence/local/text-probe-before.png",
+      "after": "evidence/local/text-probe-after.png",
+      "beforeSha256": "821B82A7ED2C36B9D153461D8144B29EF0F1C0CCC64AB646505F560A6DE367A8",
+      "afterSha256": "118F19A0B8968B8FE5F3641F23F571BB1D87848ECB5173A8E2744AFFE61B05D6"
+    },
+    "uiReadback": {
+      "path": "evidence/local/text-probe-window.xml",
+      "sha256": "D5ADA4F20B14DE744E4B32943E6A76D2DA7FE9AB6ED4F32446DC149BEA5CFEC1",
+      "value": "Slate text probe 20261120"
+    },
+    "log": {
+      "path": "evidence/local/text-probe.stderr.txt",
+      "sha256": "2CE44C3BFC579BC040E83B140862312C7C0BD71FEC0AC355DBFD4AE406DB441F"
+    },
+    "observed": "The injected ASCII string appeared in the focused search field and was read back from the UIAutomator dump."
   },
   "focusRelease": {
     "status": "implemented-not-live-verified",
@@ -105,11 +123,12 @@
     "Focus-loss release command and generated-message count unit test are implemented",
     "Live second control socket acceptance with control=true",
     "Live HOME keycode injection changed the real device from the app to the launcher",
-    "Live touch swipe injection changed the Android launcher page"
+    "Live touch swipe injection changed the Android launcher page",
+    "Live text injection placed the ASCII probe string into a focused Android input field and UIAutomator read it back"
   ],
   "notVerified": [
-    "Text/IME behavior",
+    "IME composition/clipboard behavior",
     "Input release on focus loss or stream disconnect"
   ],
-  "conclusion": "scrcpy v5.0.1 control socket, key injection and touch injection are live-verified; text/IME and focus-loss release remain pending device validation. Focus-loss release implementation is present but not live-verified."
+  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; IME composition/clipboard and focus-loss release remain pending device validation. Focus-loss release implementation is present but not live-verified."
 }
