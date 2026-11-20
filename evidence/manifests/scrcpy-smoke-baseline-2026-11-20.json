@@ -1,0 +1,36 @@
+{
+  "date": "2026-11-20",
+  "kind": "scrcpy-native-video-smoke-baseline",
+  "status": "diagnostic-collected",
+  "artifact": "evidence/manifests/scrcpy-v5.0.1.json",
+  "device": {
+    "model": "NTH-AN00",
+    "platform": "Android 12",
+    "connection": "usb",
+    "displayPhysicalSize": "1080x2340"
+  },
+  "command": "scrcpy -s AN2FUT1B24002507 --no-control --time-limit=10 --print-fps --window-title='Device Console Gate Session 01' -V info",
+  "observed": {
+    "serverPushed": true,
+    "serverPushBytes": 733930,
+    "renderer": "direct3d11",
+    "interop": "d3d11va",
+    "videoDecoding": "d3d11va",
+    "texture": "1088x2352",
+    "fpsSamples": [8, 3, 9, 1, 0, 0, 0, 0, 0, 0],
+    "framesSkippedEarly": 3,
+    "endedBy": "time-limit",
+    "exitCode": 0
+  },
+  "notVerified": [
+    "Tauri main-window embedding",
+    "React/native occlusion and focus behavior",
+    "keyboard or touch input",
+    "IME and clipboard",
+    "animation/scroll/rotation/jitter scenarios",
+    "recording and screenshot artifacts",
+    "Android Studio ADB coexistence"
+  ],
+  "interpretation": "真实设备的 scrcpy 编码流已在本机经 D3D11VA 解码并呈现为独立外挂窗口；FPS 数据只作诊断，不能用它宣称嵌入媒体链路通过。低位和零值需要后续在前台窗口与完整场景矩阵中复现和解释。",
+  "localLog": "evidence/local/scrcpy-v5.0.1/gate-session-01.log"
+}
