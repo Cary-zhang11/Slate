@@ -149,6 +149,12 @@ fn hwnd_from_isize(value: isize) -> HWND {
     value as *mut c_void
 }
 
+fn set_fallback_reason(state: &NativeSurfaceState, reason: Option<&str>) {
+    if let Ok(mut guard) = state.fallback_reason.lock() {
+        *guard = reason.map(|value| value.to_string());
+    }
+}
+
 fn run_adb(args: &[&str]) -> Result<std::process::Output, String> {
     ProcessCommand::new("adb")
         .args(args)
@@ -685,12 +691,22 @@ pub fn device_console_create_video_surface(
     height: u32,
 ) -> Result<NativeSurfaceView, String> {
     if width == 0 || height == 0 {
+        set_fallback_reason(&state, Some("native surface size is zero"));
         return Err("surface size must be positive".to_string());
     }
     destroy_current(&state);
-    ensure_class()?;
+    if let Err(error) = ensure_class() {
+        set_fallback_reason(&state, Some(&error));
+        return Err(error);
+    }
 
-    let parent = parent_hwnd(&window)?;
+    let parent = match parent_hwnd(&window) {
+        Ok(value) => value,
+        Err(error) => {
+            set_fallback_reason(&state, Some(&error));
+            return Err(error);
+        }
+    };
     let class_name = wide(CLASS_NAME);
     let hwnd = unsafe {
         CreateWindowExW(
@@ -709,7 +725,9 @@ pub fn device_console_create_video_surface(
         )
     };
     if hwnd.is_null() {
-        return Err(format!("CreateWindowExW failed: {}", unsafe { GetLastError() }));
+        let error = format!("CreateWindowExW failed: {}", unsafe { GetLastError() });
+        set_fallback_reason(&state, Some(&error));
+        return Err(error);
     }
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
@@ -728,6 +746,7 @@ pub fn device_console_create_video_surface(
     let presenter = match D3d11Presenter::new(value, width, height) {
         Ok(presenter) => presenter,
         Err(error) => {
+            set_fallback_reason(&state, Some(&error));
             unsafe {
                 DestroyWindow(hwnd);
             }
@@ -743,6 +762,7 @@ pub fn device_console_create_video_surface(
     }
     let mut guard = state.hwnd.lock().map_err(|_| "surface state lock failed")?;
     *guard = Some(value);
+    set_fallback_reason(&state, None);
 
     Ok(NativeSurfaceView {
         hwnd: value,

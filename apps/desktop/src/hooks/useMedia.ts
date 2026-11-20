@@ -163,6 +163,14 @@ export async function setRendererMode(mode: RendererMode): Promise<RendererMode>
   }
 }
 
+export async function getFallbackReason(): Promise<string> {
+  try {
+    return (await invoke<string | null>("device_console_get_fallback_reason")) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export async function startEmbeddedScrcpy(
   serial: string,
   x: number,

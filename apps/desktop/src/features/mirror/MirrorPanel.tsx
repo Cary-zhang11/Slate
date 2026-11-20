@@ -10,6 +10,7 @@ import {
   createNativeSurface,
   destroyNativeSurface,
   GATE_DEVICE_SERIAL,
+  getFallbackReason,
   nativeKey,
   nativeReleaseInputs,
   nativeText,
@@ -57,6 +58,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const rect = screenRef.current?.getBoundingClientRect();
     let stream = null;
     let renderer = "原生";
+    let fallbackReason = "";
 
     await setRendererMode("nativePrimary");
     if (rect && rect.width > 0 && rect.height > 0) {
@@ -68,11 +70,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
       if (surface) {
         await resizeNativeSurface(x, y, width, height);
         stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
+      } else {
+        fallbackReason = (await getFallbackReason()) || "native surface creation failed";
       }
+    } else {
+      fallbackReason = "native surface rect unavailable";
     }
 
     if (!stream) {
       renderer = "WebCodecs 回退";
+      if (!fallbackReason) {
+        fallbackReason = (await getFallbackReason()) || "native stream failed";
+      }
       await setRendererMode("webCodecsFallback");
       await destroyNativeSurface();
       try {
@@ -81,7 +90,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
           onStats: (stats) => setVideoStats(stats)
         });
       } catch (error) {
-        feedback(`WebCodecs 初始化失败 · ${String(error)}`);
+        feedback(`WebCodecs 初始化失败 · ${fallbackReason} · ${String(error)}`);
         return;
       }
       stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
@@ -90,11 +99,13 @@ export function MirrorPanel({ state, dispatch }: Props) {
     if (!stream) {
       detachVideoRef.current?.();
       detachVideoRef.current = null;
-      feedback("H.264 视频流启动失败 · 请检查 ADB 与 scrcpy server");
+      feedback(`H.264 视频流启动失败 · ${fallbackReason} · 请检查 ADB 与 scrcpy server`);
       return;
     }
     setEmbedded(true);
-    feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port}`);
+    feedback(
+      `${renderer}真机视频已启动 · ${fallbackReason ? `原生失败原因：${fallbackReason} · ` : ""}${stream.scid} · 主机端口 ${stream.port}`
+    );
   };
 
   const stopRealDevice = async () => {
