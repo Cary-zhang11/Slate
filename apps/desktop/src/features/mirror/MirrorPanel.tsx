@@ -10,6 +10,7 @@ import {
   destroyNativeSurface,
   GATE_DEVICE_SERIAL,
   nativeKey,
+  nativeReleaseInputs,
   nativeText,
   nativeTouch,
   NATIVE_SCRCPY_SERVER,
@@ -138,6 +139,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
+
+  useEffect(() => {
+    const releaseInputs = () => {
+      if (!embedded) return;
+      void nativeReleaseInputs().then((count) => {
+        if (count > 0) feedback("输入已释放 · 视频继续");
+      });
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) releaseInputs();
+    };
+    window.addEventListener("blur", releaseInputs);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", releaseInputs);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [embedded]);
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 

@@ -117,6 +117,15 @@ export async function nativeText(text: string): Promise<boolean> {
   }
 }
 
+export async function nativeReleaseInputs(): Promise<number> {
+  try {
+    const value = await invoke<number>("device_console_native_release_inputs");
+    return typeof value === "number" ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function startEmbeddedScrcpy(
   serial: string,
   x: number,
