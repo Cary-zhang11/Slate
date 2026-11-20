@@ -117,6 +117,9 @@
     "phase": "live-preview-controlled",
     "devicesReady": true,
     "mediaEmbed": "ready",
+    "mediaPathPrimary": "native-host-decode-render",
+    "mediaPathFallback": "webcodecs-canvas",
+    "nativeMediaGate": "NOT_RUN",
     "input": "ready",
     "ime": "NOT_RUN",
     "adbCoexistence": "NOT_RUN",
@@ -139,5 +142,5 @@
     "IME composition behavior",
     "Input release on focus loss or stream disconnect"
   ],
-  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; non-ASCII device-clipboard injection, IME composition and focus-loss release remain pending device validation. Non-ASCII clipboard and focus-loss release implementations are present but not live-verified."
+  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; non-ASCII device-clipboard injection, IME composition and focus-loss release remain pending device validation. Non-ASCII clipboard and focus-loss release implementations are present but not live-verified. Product architecture is native host decode/render primary with WebCodecs Canvas as fallback; native media gate remains NOT_RUN."
 }
