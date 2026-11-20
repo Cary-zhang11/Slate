@@ -12,8 +12,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
-    IDXGIAdapter, IDXGISwapChain,
+    DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_DISCARD,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGISwapChain,
 };
 
 pub struct D3d11Presenter {
@@ -95,6 +95,20 @@ impl D3d11Presenter {
         if width == 0 || height == 0 {
             return Err("presenter dimensions must be positive".to_string());
         }
+        if width == self.width && height == self.height {
+            return Ok(());
+        }
+        unsafe {
+            self.swap_chain
+                .ResizeBuffers(
+                    2,
+                    width,
+                    height,
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    DXGI_SWAP_CHAIN_FLAG(0),
+                )
+                .map_err(|error| format!("ResizeBuffers failed: {error}"))?;
+        }
         self.width = width;
         self.height = height;
         Ok(())
@@ -104,13 +118,15 @@ impl D3d11Presenter {
         if width == 0 || height == 0 {
             return Err("frame dimensions must be positive".to_string());
         }
-        if width != self.width || height != self.height {
-            self.resize(width, height)?;
-        }
+        let source = if width == self.width && height == self.height {
+            bgra.to_vec()
+        } else {
+            scale_bgra(bgra, width, height, self.width, self.height)
+        };
 
         let desc = D3D11_TEXTURE2D_DESC {
-            Width: width,
-            Height: height,
+            Width: self.width,
+            Height: self.height,
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -130,6 +146,8 @@ impl D3d11Presenter {
                 .map_err(|error| format!("CreateTexture2D failed: {error}"))?;
         }
         let staging = staging.ok_or_else(|| "staging texture missing".to_string())?;
+        let dst_width = self.width;
+        let dst_height = self.height;
 
         unsafe {
             let mut mapped: D3D11_MAPPED_SUBRESOURCE = std::mem::zeroed();
@@ -138,9 +156,9 @@ impl D3d11Presenter {
                 .map_err(|error| format!("Map failed: {error}"))?;
             let dst = std::slice::from_raw_parts_mut(
                 mapped.pData.cast::<u8>(),
-                mapped.RowPitch as usize * height as usize,
+                mapped.RowPitch as usize * dst_height as usize,
             );
-            copy_rows(dst, mapped.RowPitch as usize, bgra, width, height)?;
+            copy_rows(dst, mapped.RowPitch as usize, &source, dst_width, dst_height)?;
             self.context.Unmap(&staging, 0);
 
             let back_buffer: ID3D11Texture2D = self
@@ -183,6 +201,31 @@ fn copy_rows(
     Ok(())
 }
 
+fn scale_bgra(
+    src: &[u8],
+    src_width: u32,
+    src_height: u32,
+    dst_width: u32,
+    dst_height: u32,
+) -> Vec<u8> {
+    let dst_len = dst_width as usize * dst_height as usize * 4;
+    let src_len = src_width as usize * src_height as usize * 4;
+    if dst_width == 0 || dst_height == 0 || src_width == 0 || src_height == 0 || src.len() < src_len {
+        return vec![0; dst_len];
+    }
+    let mut dst = vec![0u8; dst_len];
+    for y in 0..dst_height as usize {
+        let sy = (y as u64 * src_height as u64 / dst_height as u64) as usize;
+        for x in 0..dst_width as usize {
+            let sx = (x as u64 * src_width as u64 / dst_width as u64) as usize;
+            let src_start = (sy * src_width as usize + sx) * 4;
+            let dst_start = (y * dst_width as usize + x) * 4;
+            dst[dst_start..dst_start + 4].copy_from_slice(&src[src_start..src_start + 4]);
+        }
+    }
+    dst
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +241,14 @@ mod tests {
     fn bgra_copy_rejects_small_stride() {
         let mut dst = [0u8; 16];
         assert!(copy_rows(&mut dst, 4, &[0; 16], 2, 2).is_err());
+    }
+
+    #[test]
+    fn scale_bgra_expands_single_pixel() {
+        let src = [1u8, 2, 3, 4];
+        let scaled = scale_bgra(&src, 1, 1, 2, 2);
+        assert_eq!(scaled.len(), 16);
+        assert_eq!(&scaled[0..4], &src);
+        assert_eq!(&scaled[12..16], &src);
     }
 }
