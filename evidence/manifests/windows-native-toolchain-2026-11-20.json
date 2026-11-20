@@ -13,11 +13,20 @@
   },
   "visualStudio": "NOT_FOUND",
   "windowsSdk10": true,
+  "installAttempt": {
+    "rustup": {
+      "chocoPackageState": "rustup.install v1.27.1 already installed",
+      "usableCommands": "rustup/rustc/cargo NOT_FOUND in PATH",
+      "forceReinstallBlockedBy": "Attempt to get headers for https://static.rust-lang.org/rustup/archive/1.27.1/x86_64-pc-windows-msvc/rustup-init.exe failed",
+      "classification": "network-or-mirror-failure",
+      "action": "stop install attempt per user instruction"
+    }
+  },
   "impact": [
     "cannot compile Tauri Rust shell",
     "cannot compile host-windows native media experiment",
     "cannot verify main-window embedding",
     "cannot produce installer"
   ],
-  "nextBoundary": "需要安装或提供 Rust toolchain、CMake、MSVC Build Tools；属于工具链安装批准点。"
+  "nextBoundary": "Rustup 官方静态源当前不可达；按用户指令停止继续安装。需用户提供可用镜像/离线安装包，或授权明确的其他可验证来源。"
 }
