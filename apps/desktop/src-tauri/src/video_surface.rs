@@ -1,35 +1,30 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use std::ffi::c_void;
-use std::io::Read;
-use std::net::TcpListener;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use device_console_host_windows::h264_decoder::H264Decoder;
+use device_console_host_windows::scrcpy_control::{
+    inject_keycode, inject_text, inject_touch, ACTION_DOWN, ACTION_MOVE, ACTION_UP, BUTTON_PRIMARY,
+};
 use device_console_host_windows::scrcpy_protocol::{
     VideoCodec, VideoPacketHeader, PACKET_HEADER_SIZE,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, WebviewWindow};
-use windows_sys::Win32::Foundation::{
-    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
-};
-use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetPixel,
-    GetWindowDC, ReleaseDC, SelectObject, SetDIBits, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
-    DIB_RGB_COLORS, SRCCOPY,
-};
+use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, RegisterClassW, SetWindowPos,
-    ShowWindow,
-    WNDCLASSW, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOPMOST, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
+    WNDCLASSW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_TOPMOST, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
@@ -39,6 +34,8 @@ const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 pub struct NativeSurfaceState {
     hwnd: Arc<Mutex<Option<isize>>>,
     stream: Arc<Mutex<Option<NativeStreamHandle>>>,
+    control: Arc<Mutex<Option<TcpStream>>>,
+    video_size: Arc<Mutex<Option<(u32, u32)>>>,
 }
 
 struct NativeStreamHandle {
@@ -53,6 +50,36 @@ pub struct NativeH264Packet {
     pub key: bool,
     pub pts: i64,
     pub data: String,
+}
+
+struct PacketMessage {
+    config: bool,
+    key: bool,
+    pts: i64,
+    data: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeVideoSession {
+    pub scid: String,
+    pub width: u32,
+    pub height: u32,
+    pub codec: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeVideoStats {
+    pub scid: String,
+    pub width: u32,
+    pub height: u32,
+    pub packets: u64,
+    pub config_packets: u64,
+    pub key_frames: u64,
+    pub bytes: u64,
+    pub emitted: u64,
+    pub dropped: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -106,158 +133,6 @@ fn require_adb_success(label: &str, output: &std::process::Output) -> Result<(),
     Err(format!("{label} failed: {}", if stderr.is_empty() { "unknown error" } else { &stderr }))
 }
 
-fn paint_bgra(hwnd_value: isize, bgra: &[u8], width: u32, height: u32) {
-    static PAINT_COUNT: AtomicU64 = AtomicU64::new(0);
-
-    let hwnd = hwnd_from_isize(hwnd_value);
-    let hdc = unsafe { GetWindowDC(hwnd) };
-    if hdc.is_null() {
-        return;
-    }
-    let paint_index = PAINT_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    unsafe { GetClientRect(hwnd, &mut rect) };
-    let target_width = rect.right - rect.left;
-    let target_height = rect.bottom - rect.top;
-
-    let mut header: BITMAPINFOHEADER = unsafe { std::mem::zeroed() };
-    header.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    header.biWidth = width as i32;
-    header.biHeight = height as i32;
-    header.biPlanes = 1;
-    header.biBitCount = 32;
-    header.biCompression = 0;
-    header.biSizeImage = bgra.len() as u32;
-
-    let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
-    info.bmiHeader = header;
-
-    if target_width > 0 && target_height > 0 {
-        let source_dc = unsafe { CreateCompatibleDC(hdc) };
-        let source_bitmap = unsafe { CreateCompatibleBitmap(hdc, width as i32, height as i32) };
-        let set_ok = unsafe {
-            SetDIBits(
-                source_dc,
-                source_bitmap,
-                0,
-                height,
-                bgra.as_ptr() as *const c_void,
-                &info,
-                DIB_RGB_COLORS,
-            )
-        };
-        let old_source = unsafe { SelectObject(source_dc, source_bitmap) };
-        let stretch_ok = unsafe {
-            StretchBlt(
-                hdc,
-                0,
-                0,
-                target_width,
-                target_height,
-                source_dc,
-                0,
-                0,
-                width as i32,
-                height as i32,
-                SRCCOPY,
-            )
-        };
-
-        unsafe {
-            if paint_index % 30 == 1 {
-                SetWindowPos(
-                    hwnd,
-                    (-2isize) as HWND,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
-            }
-        }
-
-        unsafe {
-            SelectObject(source_dc, old_source);
-            DeleteObject(source_bitmap);
-            DeleteDC(source_dc);
-        }
-
-        let mut src_checksum = 0u64;
-        for gy in 1..=4 {
-            for gx in 1..=4 {
-                let sx = width * gx / 5;
-                let sy = height - 1 - height * gy / 5;
-                let index = (sy as usize * width as usize + sx as usize) * 4;
-                let r = bgra[index + 2] as u64;
-                let g = bgra[index + 1] as u64;
-                let b = bgra[index] as u64;
-                src_checksum = src_checksum.wrapping_add((r << 16) | (g << 8) | b);
-            }
-        }
-
-        let should_log = paint_index <= 3 || paint_index % 30 == 0;
-        if should_log {
-            let mem = unsafe { CreateCompatibleDC(hdc) };
-            let bitmap = unsafe { CreateCompatibleBitmap(hdc, target_width, target_height) };
-            let old = unsafe { SelectObject(mem, bitmap) };
-            let blit_ok = unsafe {
-                BitBlt(
-                    mem,
-                    0,
-                    0,
-                    target_width,
-                    target_height,
-                    hdc,
-                    0,
-                    0,
-                    SRCCOPY,
-                )
-            };
-
-            let mut non_black = 0u32;
-            let mut invalid = 0u32;
-            let mut dst_checksum = 0u64;
-            for gy in 1..=4 {
-                for gx in 1..=4 {
-                    let x = target_width * gx / 5;
-                    let y = target_height * gy / 5;
-                    let raw = unsafe { GetPixel(mem, x, y) };
-                    if raw == u32::MAX {
-                        invalid += 1;
-                        continue;
-                    }
-                    let color = raw & 0x00ff_ffff;
-                    if color != 0 {
-                        non_black += 1;
-                    }
-                    dst_checksum = dst_checksum.wrapping_add(color as u64);
-                }
-            }
-            eprintln!(
-                "native surface painted frame {paint_index}: src={src_checksum:#x} dst={dst_checksum:#x} nonBlack={non_black}/16 invalid={invalid}/16 setDIBits={} stretchBlt={} readbackBlit={}",
-                set_ok != 0,
-                stretch_ok != 0,
-                blit_ok != 0
-            );
-
-            unsafe {
-                SelectObject(mem, old);
-                DeleteObject(bitmap);
-                DeleteDC(mem);
-            }
-        }
-    }
-
-    unsafe { ReleaseDC(hwnd, hdc) };
-}
-
 fn stop_stream(state: &NativeSurfaceState) -> bool {
     let handle = match state.stream.lock() {
         Ok(mut guard) => guard.take(),
@@ -273,20 +148,59 @@ fn stop_stream(state: &NativeSurfaceState) -> bool {
     true
 }
 
+fn accept_connection(
+    listener: &TcpListener,
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> Result<Option<TcpStream>, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        match listener.accept() {
+            Ok((stream, _)) => return Ok(Some(stream)),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(format!("accept failed: {error}")),
+        }
+    }
+}
+
+fn send_control_bytes(
+    control: &Arc<Mutex<Option<TcpStream>>>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let mut guard = control
+        .lock()
+        .map_err(|_| "control socket state lock failed".to_string())?;
+    let stream = guard
+        .as_mut()
+        .ok_or_else(|| "scrcpy control socket is not connected".to_string())?;
+    stream
+        .write_all(bytes)
+        .map_err(|error| format!("write control message failed: {error}"))
+}
+
 fn run_native_stream(
     app: AppHandle,
     serial: String,
     server_path: String,
     scid: String,
     port: u16,
-    hwnds: Arc<Mutex<Option<isize>>>,
+    control: Arc<Mutex<Option<TcpStream>>>,
+    video_size: Arc<Mutex<Option<(u32, u32)>>>,
     listener: TcpListener,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let socket_name = format!("scrcpy_{scid}");
     let remote_jar = format!("/data/local/tmp/scrcpy-v5-native-{scid}.jar");
     let server_options = format!(
-        "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true audio=false control=false send_device_meta=true send_frame_meta=true send_stream_meta=true"
+        "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true audio=false control=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
     );
 
     let _ = run_adb(&["-s", &serial, "reverse", "--remove", &format!("localabstract:{socket_name}")]);
@@ -313,7 +227,46 @@ fn run_native_stream(
         .spawn()
         .map_err(|error| format!("failed to start scrcpy server: {error}"))?;
 
-    let cleanup = |server: &mut Child| {
+    let emitted = Arc::new(AtomicU64::new(0));
+    let emitted_bytes = Arc::new(AtomicU64::new(0));
+    let (packet_tx, packet_rx) = sync_channel::<PacketMessage>(24);
+    let worker_app = app.clone();
+    let worker_emitted = emitted.clone();
+    let worker_bytes = emitted_bytes.clone();
+    let mut emit_thread = Some(thread::spawn(move || {
+        while let Ok(message) = packet_rx.recv() {
+            let bytes = message.data.len() as u64;
+            let _ = worker_app.emit(
+                "native-scrcpy-packet",
+                NativeH264Packet {
+                    config: message.config,
+                    key: message.key,
+                    pts: message.pts,
+                    data: BASE64.encode(&message.data),
+                },
+            );
+            worker_emitted.fetch_add(1, Ordering::Relaxed);
+            worker_bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+    }));
+    let packet_tx = Arc::new(Mutex::new(Some(packet_tx)));
+    let cleanup_tx = packet_tx.clone();
+    let cleanup_control = control.clone();
+    let cleanup_video_size = video_size.clone();
+
+    let mut cleanup = |server: &mut Child| {
+        if let Ok(mut guard) = cleanup_control.lock() {
+            *guard = None;
+        }
+        if let Ok(mut guard) = cleanup_video_size.lock() {
+            *guard = None;
+        }
+        if let Some(tx) = cleanup_tx.lock().ok().and_then(|mut guard| guard.take()) {
+            drop(tx);
+        }
+        if let Some(join) = emit_thread.take() {
+            let _ = join.join();
+        }
         let _ = server.kill();
         let _ = server.wait();
         let _ = run_adb(&[
@@ -350,6 +303,21 @@ fn run_native_stream(
         cleanup(&mut server);
         return Ok(());
     };
+    let control_stream = match accept_connection(&listener, &cancel, Duration::from_secs(8)) {
+        Ok(Some(stream)) => stream,
+        Ok(None) => {
+            cleanup(&mut server);
+            return Err("scrcpy control socket did not connect".to_string());
+        }
+        Err(error) => {
+            cleanup(&mut server);
+            return Err(error);
+        }
+    };
+    let _ = control_stream.set_nodelay(true);
+    if let Ok(mut guard) = control.lock() {
+        *guard = Some(control_stream);
+    }
     let _ = stream.set_nonblocking(false);
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -381,11 +349,51 @@ fn run_native_stream(
     }
     let width = u32::from_be_bytes(session[4..8].try_into().unwrap());
     let height = u32::from_be_bytes(session[8..12].try_into().unwrap());
+    if let Ok(mut guard) = video_size.lock() {
+        *guard = Some((width, height));
+    }
     eprintln!("native video stream connected: h264 {width}x{height}");
-    let mut decoder: Option<H264Decoder> = None;
-    let mut saw_key_frame = false;
-    let mut decoded_frames = 0u64;
+    let _ = app.emit(
+        "native-video-opened",
+        NativeVideoSession {
+            scid: scid.clone(),
+            width,
+            height,
+            codec: "h264".to_string(),
+        },
+    );
+
     let mut packet_count = 0u64;
+    let mut config_packets = 0u64;
+    let mut key_frames = 0u64;
+    let mut bytes = 0u64;
+    let mut dropped = 0u64;
+    let mut last_stats = Instant::now();
+    let emit_stats = |app: &AppHandle,
+                      scid: &str,
+                      width: u32,
+                      height: u32,
+                      packets: u64,
+                      config_packets: u64,
+                      key_frames: u64,
+                      bytes: u64,
+                      dropped: u64| {
+        let _ = app.emit(
+            "native-video-stats",
+            NativeVideoStats {
+                scid: scid.to_string(),
+                width,
+                height,
+                packets,
+                config_packets,
+                key_frames,
+                bytes,
+                emitted: emitted.load(Ordering::Relaxed),
+                dropped,
+            },
+        );
+    };
+
     loop {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -410,69 +418,81 @@ fn run_native_stream(
             cleanup(&mut server);
             return Err(format!("read packet payload failed: {error}"));
         }
+
         packet_count += 1;
+        bytes += payload.len() as u64;
+        if packet.config {
+            config_packets += 1;
+        }
+        if packet.key_frame {
+            key_frames += 1;
+        }
         if packet_count <= 3 || packet_count % 100 == 0 {
             eprintln!(
                 "native packet {packet_count}: config={} key={} size={}",
                 packet.config, packet.key_frame, packet.size
             );
         }
-        let _ = app.emit(
-            "native-scrcpy-packet",
-            NativeH264Packet {
-                config: packet.config,
-                key: packet.key_frame,
-                pts: packet.pts as i64,
-                data: BASE64.encode(&payload),
-            },
-        );
 
-        if packet.config {
-            if decoder.is_none() {
-                decoder = match H264Decoder::new(width, height, &payload) {
-                    Ok(decoder) => Some(decoder),
-                    Err(error) => {
-                        cleanup(&mut server);
-                        return Err(error);
-                    }
-                };
-                eprintln!("native decoder configured with {} H.264 header bytes", payload.len());
-                if let Some(decoder) = decoder.as_mut() {
-                    if let Err(error) = decoder.decode(&payload) {
-                        eprintln!("native config sample warning: {error}");
-                    }
-                }
-            }
-            continue;
-        }
-        let Some(decoder) = decoder.as_mut() else {
-            continue;
+        let message = PacketMessage {
+            config: packet.config,
+            key: packet.key_frame,
+            pts: packet.pts as i64,
+            data: payload,
         };
-        if !saw_key_frame && !packet.key_frame {
-            continue;
-        }
-        saw_key_frame = true;
-
-        match decoder.decode(&payload) {
-            Ok(Some(frame)) => {
-                decoded_frames += 1;
-                if decoded_frames <= 3 || decoded_frames % 30 == 0 {
-                    eprintln!("native decoded frame {decoded_frames}");
-                }
-                if let Ok(guard) = hwnds.lock() {
-                    if let Some(hwnd) = *guard {
-                        paint_bgra(hwnd, &frame.to_bgra(), frame.width, frame.height);
+        let Some(sender) = packet_tx
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().cloned())
+        else {
+            cleanup(&mut server);
+            return Err("video event queue closed".to_string());
+        };
+        match sender.try_send(message) {
+            Ok(()) => {}
+            Err(TrySendError::Full(message)) => {
+                if message.config || message.key {
+                    if sender.send(message).is_err() {
+                        cleanup(&mut server);
+                        return Err("video event worker stopped".to_string());
                     }
+                } else {
+                    dropped += 1;
                 }
             }
-            Ok(None) => {}
-            Err(error) => {
+            Err(TrySendError::Disconnected(_)) => {
                 cleanup(&mut server);
-                return Err(error);
+                return Err("video event worker stopped".to_string());
             }
+        }
+
+        if last_stats.elapsed() >= Duration::from_secs(2) {
+            emit_stats(
+                &app,
+                &scid,
+                width,
+                height,
+                packet_count,
+                config_packets,
+                key_frames,
+                bytes,
+                dropped,
+            );
+            last_stats = Instant::now();
         }
     }
 
+    emit_stats(
+        &app,
+        &scid,
+        width,
+        height,
+        packet_count,
+        config_packets,
+        key_frames,
+        bytes,
+        dropped,
+    );
     cleanup(&mut server);
     Ok(())
 }
@@ -653,7 +673,8 @@ pub fn device_console_start_native_scrcpy(
         .map_err(|error| format!("local_addr failed: {error}"))?
         .port();
     let cancel = Arc::new(AtomicBool::new(false));
-    let hwnds = state.hwnd.clone();
+    let stream_control = state.control.clone();
+    let stream_video_size = state.video_size.clone();
     let stream_serial = serial.clone();
     let stream_scid = scid.clone();
     let stream_cancel = cancel.clone();
@@ -664,7 +685,8 @@ pub fn device_console_start_native_scrcpy(
             server_path,
             stream_scid,
             port,
-            hwnds,
+            stream_control,
+            stream_video_size,
             listener,
             stream_cancel,
         ) {
@@ -692,4 +714,73 @@ pub fn device_console_stop_native_scrcpy(
     state: tauri::State<'_, NativeSurfaceState>,
 ) -> Result<bool, String> {
     Ok(stop_stream(&state))
+}
+
+#[tauri::command]
+pub fn device_console_native_touch(
+    state: tauri::State<'_, NativeSurfaceState>,
+    action: String,
+    x: i32,
+    y: i32,
+    pointer_id: i64,
+) -> Result<bool, String> {
+    let (width, height) = state
+        .video_size
+        .lock()
+        .map_err(|_| "video size state lock failed".to_string())?
+        .ok_or_else(|| "video size is not available".to_string())?;
+    let action_value = match action.as_str() {
+        "down" => ACTION_DOWN,
+        "move" => ACTION_MOVE,
+        "up" => ACTION_UP,
+        other => return Err(format!("unsupported touch action: {other}")),
+    };
+    let active = action_value != ACTION_UP;
+    let message = inject_touch(
+        action_value,
+        pointer_id,
+        x,
+        y,
+        width as u16,
+        height as u16,
+        if active { 0xffff } else { 0 },
+        if action_value == ACTION_DOWN {
+            BUTTON_PRIMARY
+        } else {
+            0
+        },
+        if active { BUTTON_PRIMARY } else { 0 },
+    );
+    send_control_bytes(&state.control, &message)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_native_key(
+    state: tauri::State<'_, NativeSurfaceState>,
+    action: String,
+    keycode: i32,
+    meta_state: i32,
+) -> Result<bool, String> {
+    let action_value = match action.as_str() {
+        "down" => ACTION_DOWN,
+        "up" => ACTION_UP,
+        other => return Err(format!("unsupported key action: {other}")),
+    };
+    let message = inject_keycode(action_value, keycode, 0, meta_state);
+    send_control_bytes(&state.control, &message)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_native_text(
+    state: tauri::State<'_, NativeSurfaceState>,
+    text: String,
+) -> Result<bool, String> {
+    if text.is_empty() || text.len() > 300 {
+        return Err("text must be 1..300 bytes".to_string());
+    }
+    let message = inject_text(&text);
+    send_control_bytes(&state.control, &message)?;
+    Ok(true)
 }

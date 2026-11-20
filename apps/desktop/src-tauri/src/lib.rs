@@ -162,29 +162,17 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             video_surface::device_console_start_native_scrcpy,
             #[cfg(target_os = "windows")]
-            video_surface::device_console_stop_native_scrcpy
+            video_surface::device_console_stop_native_scrcpy,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_native_touch,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_native_key,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_native_text
         ])
         .setup(|app| {
             #[cfg(target_os = "windows")]
             if std::env::var_os("DEVICE_CONSOLE_NATIVE_GATE_AUTORUN").is_some() {
-                let Some(window) = app.get_webview_window("main") else {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::NotFound,
-                        "main window not found",
-                    )
-                    .into());
-                };
-                let surface = video_surface::device_console_create_video_surface(
-                    window,
-                    app.state(),
-                    0,
-                    0,
-                    600,
-                    1000,
-                )
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
-                eprintln!("auto native surface: hwnd={}", surface.hwnd);
-
                 let serial = std::env::var("DEVICE_CONSOLE_NATIVE_SERIAL")
                     .unwrap_or_else(|_| "AN2FUT1B24002507".to_string());
                 let server = std::env::var("DEVICE_CONSOLE_NATIVE_SERVER").unwrap_or_else(|_| {

@@ -1,0 +1,55 @@
+{
+  "id": "scrcpy-v5-control-channel-2026-11-20",
+  "date": "2026-11-20",
+  "status": "implemented-not-live-verified",
+  "source": {
+    "repository": "Genymobile/scrcpy",
+    "tag": "v5.0.1",
+    "files": [
+      "server/src/main/java/com/genymobile/scrcpy/control/ControlMessage.java",
+      "server/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java"
+    ]
+  },
+  "protocol": {
+    "byteOrder": "big-endian",
+    "messageTypes": {
+      "injectKeycode": 0,
+      "injectText": 1,
+      "injectTouchEvent": 2,
+      "injectScroll": 3,
+      "backOrScreenOn": 4
+    },
+    "injectTouchEventBytes": 32,
+    "injectKeycodeBytes": 14,
+    "backOrScreenOnBytes": 2,
+    "injectText": "u8 type + u32 BE byte length + UTF-8 bytes"
+  },
+  "implementation": {
+    "encoder": "crates/host-windows/src/scrcpy_control.rs",
+    "runtime": "apps/desktop/src-tauri/src/video_surface.rs",
+    "serverOption": "control=true",
+    "socket": "second localabstract scrcpy connection accepted as control socket",
+    "commands": [
+      "device_console_native_touch",
+      "device_console_native_key",
+      "device_console_native_text"
+    ],
+    "frontend": [
+      "apps/desktop/src/hooks/useMedia.ts",
+      "apps/desktop/src/features/mirror/MirrorPanel.tsx"
+    ]
+  },
+  "verified": [
+    "Control message encoders have unit tests for touch, key, back and text layouts",
+    "Rust app compiles with control socket plumbing and Tauri commands",
+    "Frontend build compiles with pointer and navigation button wiring"
+  ],
+  "notVerified": [
+    "Live control socket acceptance on the real device",
+    "Actual touch injection and coordinate mapping",
+    "Actual key injection for back/home/recent",
+    "Text/IME behavior",
+    "Input release on focus loss or stream disconnect"
+  ],
+  "conclusion": "scrcpy v5.0.1 control protocol encoders and UI wiring are implemented; live input injection still requires a single device validation."
+}

@@ -1,13 +1,25 @@
-import { useEffect, useRef, useState, type Dispatch } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type PointerEvent as ReactPointerEvent
+} from "react";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
 import {
   destroyNativeSurface,
   GATE_DEVICE_SERIAL,
+  nativeKey,
+  nativeTouch,
   NATIVE_SCRCPY_SERVER,
   startNativeScrcpy,
   stopNativeScrcpy
 } from "../../hooks/useMedia";
-import { attachNativeVideo } from "../../hooks/useNativeVideo";
+import {
+  attachNativeVideo,
+  type NativeVideoSession,
+  type NativeVideoStats
+} from "../../hooks/useNativeVideo";
 
 interface Props {
   state: ConsoleState;
@@ -21,6 +33,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const detachVideoRef = useRef<(() => void) | null>(null);
   const [embedded, setEmbedded] = useState(false);
+  const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
+  const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
 
   const embedRealDevice = async () => {
     const canvas = canvasRef.current;
@@ -28,8 +42,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
       feedback("未找到视频画布，无法启动真机视频");
       return;
     }
+    detachVideoRef.current?.();
+    detachVideoRef.current = null;
+    setVideoSession(null);
+    setVideoStats(null);
     try {
-      detachVideoRef.current = await attachNativeVideo(canvas);
+      detachVideoRef.current = await attachNativeVideo(canvas, {
+        onSession: (session) => setVideoSession(session),
+        onStats: (stats) => setVideoStats(stats)
+      });
     } catch (error) {
       feedback(`WebCodecs 初始化失败 · ${String(error)}`);
       return;
@@ -51,11 +72,40 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const streamStopped = await stopNativeScrcpy();
     const stopped = await destroyNativeSurface();
     setEmbedded(false);
+    setVideoSession(null);
+    setVideoStats(null);
     feedback(
       streamStopped && stopped
         ? "原生视频流与 surface 已停止"
         : "原生视频状态已清理"
     );
+  };
+
+  const nativePoint = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const width = videoSession?.width ?? videoStats?.width ?? 1080;
+    const height = videoSession?.height ?? videoStats?.height ?? 2340;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, Math.min(width, ((event.clientX - rect.left) / rect.width) * width));
+    const y = Math.max(0, Math.min(height, ((event.clientY - rect.top) / rect.height) * height));
+    return { x: Math.round(x), y: Math.round(y) };
+  };
+
+  const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!embedded) return;
+    event.preventDefault();
+    const point = nativePoint(event);
+    const ok = await nativeTouch(action, point.x, point.y, 0);
+    if (!ok) feedback("设备触摸注入失败");
+  };
+
+  const tapKey = async (keycode: number, label: string) => {
+    if (!embedded) {
+      feedback("请先启动真机视频");
+      return;
+    }
+    const down = await nativeKey("down", keycode);
+    const up = await nativeKey("up", keycode);
+    feedback(down && up ? `${label} 已注入` : `${label} 注入失败`);
   };
 
   useEffect(() => {
@@ -106,9 +156,46 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 height: "100%",
                 zIndex: 8,
                 background: "#000",
-                pointerEvents: "none"
+                pointerEvents: embedded ? "auto" : "none",
+                touchAction: "none"
+              }}
+              onPointerDown={(event) => {
+                event.currentTarget.setPointerCapture(event.pointerId);
+                void sendTouch("down", event);
+              }}
+              onPointerMove={(event) => {
+                if (event.buttons !== 1) return;
+                void sendTouch("move", event);
+              }}
+              onPointerUp={(event) => {
+                void sendTouch("up", event);
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }}
+              onPointerCancel={(event) => {
+                void sendTouch("up", event);
               }}
             />
+            {videoStats && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 6,
+                  top: 6,
+                  zIndex: 9,
+                  maxWidth: "calc(100% - 12px)",
+                  padding: "3px 6px",
+                  borderRadius: 6,
+                  background: "rgba(0, 0, 0, 0.68)",
+                  color: "#fff",
+                  fontSize: 10,
+                  lineHeight: 1.4,
+                  pointerEvents: "none",
+                  whiteSpace: "nowrap"
+                }}
+              >
+                {videoStats.width}x{videoStats.height} · 包 {videoStats.packets} · 发 {videoStats.emitted} · 丢 {videoStats.dropped}
+              </div>
+            )}
             <div className="dc-phone-status"><span>9:41</span><span>5G</span></div>
             <div className="dc-island" />
             <div className="dc-mobile-content">
@@ -152,9 +239,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
           <span data-live>{state.recording ? "REC" : "Live"}</span>
         </span>
         <div className="dc-pill">
-          {pill("返回", () => feedback("已演示返回键"))}
-          {pill("主页", () => feedback("已演示主页键"))}
-          {pill("最近", () => feedback("已演示最近任务"))}
+          {pill("返回", () => void tapKey(4, "返回键"))}
+          {pill("主页", () => void tapKey(3, "主页键"))}
+          {pill("最近", () => void tapKey(187, "最近任务键"))}
         </div>
         <div className="dc-pill">
           {pill("截图", () => dispatch({ type: "capture" }))}

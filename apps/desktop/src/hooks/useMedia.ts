@@ -76,6 +76,47 @@ export async function stopNativeScrcpy(): Promise<boolean> {
   }
 }
 
+export async function nativeTouch(
+  action: "down" | "move" | "up",
+  x: number,
+  y: number,
+  pointerId = 0
+): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_native_touch", {
+      action,
+      x: Math.round(x),
+      y: Math.round(y),
+      pointerId
+    });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeKey(action: "down" | "up", keycode: number): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_native_key", {
+      action,
+      keycode,
+      metaState: 0
+    });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeText(text: string): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_native_text", { text });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function startEmbeddedScrcpy(
   serial: string,
   x: number,

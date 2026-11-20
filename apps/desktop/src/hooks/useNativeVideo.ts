@@ -7,6 +7,30 @@ export interface NativeH264Packet {
   data: string;
 }
 
+export interface NativeVideoSession {
+  scid: string;
+  width: number;
+  height: number;
+  codec: string;
+}
+
+export interface NativeVideoStats {
+  scid: string;
+  width: number;
+  height: number;
+  packets: number;
+  configPackets: number;
+  keyFrames: number;
+  bytes: number;
+  emitted: number;
+  dropped: number;
+}
+
+export interface NativeVideoHandlers {
+  onSession?: (session: NativeVideoSession) => void;
+  onStats?: (stats: NativeVideoStats) => void;
+}
+
 const KIND_CONFIG = "native-scrcpy-packet";
 
 function base64ToBytes(value: string): Uint8Array {
@@ -87,7 +111,10 @@ function toLengthPrefixed(payload: Uint8Array): Uint8Array {
   return output;
 }
 
-export async function attachNativeVideo(canvas: HTMLCanvasElement): Promise<() => void> {
+export async function attachNativeVideo(
+  canvas: HTMLCanvasElement,
+  handlers: NativeVideoHandlers = {}
+): Promise<() => void> {
   const VideoDecoderCtor = (globalThis as unknown as { VideoDecoder?: any }).VideoDecoder;
   const EncodedVideoChunkCtor = (globalThis as unknown as { EncodedVideoChunk?: any })
     .EncodedVideoChunk;
@@ -173,16 +200,24 @@ export async function attachNativeVideo(canvas: HTMLCanvasElement): Promise<() =
     decoder.decode(chunk);
   };
 
-  const unlisten = await listen<NativeH264Packet>(KIND_CONFIG, ({ payload }) => {
+  const unlistenPacket = await listen<NativeH264Packet>(KIND_CONFIG, ({ payload }) => {
     if (disposed) return;
     const bytes = base64ToBytes(payload.data);
     if (payload.config) configureDecoder(bytes);
     else handleFrame(bytes, payload.key, payload.pts);
   });
+  const unlistenSession = await listen<NativeVideoSession>("native-video-opened", ({ payload }) => {
+    if (!disposed) handlers.onSession?.(payload);
+  });
+  const unlistenStats = await listen<NativeVideoStats>("native-video-stats", ({ payload }) => {
+    if (!disposed) handlers.onStats?.(payload);
+  });
 
   return () => {
     disposed = true;
-    unlisten();
+    unlistenPacket();
+    unlistenSession();
+    unlistenStats();
     stopDecoder();
   };
 }
