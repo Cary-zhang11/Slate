@@ -1,32 +1,50 @@
 {
   "date": "2026-11-20",
   "kind": "windows-native-toolchain-readiness",
-  "status": "blocked",
+  "status": "blocked-on-msvc",
   "commands": {
-    "rustc": "NOT_FOUND",
-    "cargo": "NOT_FOUND",
-    "cmake": "NOT_FOUND",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09) at %USERPROFILE%\\.cargo\\bin\\rustc.exe",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05) at %USERPROFILE%\\.cargo\\bin\\cargo.exe",
+    "cmake": "cmake version 4.5.0 at C:\\Program Files\\CMake\\bin\\cmake.exe",
     "cl": "NOT_FOUND",
     "msbuild": "NOT_FOUND",
     "nasm": "NOT_FOUND",
     "pkg-config": "NOT_FOUND"
   },
-  "visualStudio": "NOT_FOUND",
-  "windowsSdk10": true,
-  "installAttempt": {
+  "installProgress": {
     "rustup": {
-      "chocoPackageState": "rustup.install v1.27.1 already installed",
-      "usableCommands": "rustup/rustc/cargo NOT_FOUND in PATH",
-      "forceReinstallBlockedBy": "Attempt to get headers for https://static.rust-lang.org/rustup/archive/1.27.1/x86_64-pc-windows-msvc/rustup-init.exe failed",
-      "classification": "network-or-mirror-failure",
-      "action": "stop install attempt per user instruction"
+      "source": "Tsinghua Rustup mirror",
+      "rustupInitSize": 12839424,
+      "toolchain": "stable-x86_64-pc-windows-msvc",
+      "profile": "minimal",
+      "result": "installed",
+      "note": "MSVC prerequisites warning appeared; actual cl.exe still missing."
+    },
+    "cmake": {
+      "source": "community.chocolatey.org",
+      "version": "4.5.0",
+      "result": "installed"
+    },
+    "msvc": {
+      "source": "visualstudio2022buildtools via Chocolatey and direct vs_BuildTools.exe",
+      "bootstrapperExit": 0,
+      "installerExit": 0,
+      "observedHeaders": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\include",
+      "missingBinaries": "C:\\Program Files (x86)\\Microsoft Visual Studio\\2022\\BuildTools\\VC\\Tools\\MSVC\\14.44.35207\\bin",
+      "vswhereInstallationPath": "empty",
+      "result": "incomplete"
     }
   },
+  "previousBlocker": {
+    "rustupOfficialStaticSource": "Attempt to get headers for https://static.rust-lang.org/rustup/archive/1.27.1/x86_64-pc-windows-msvc/rustup-init.exe failed",
+    "resolvedBy": "Tsinghua mirror install"
+  },
+  "windowsSdk10": true,
   "impact": [
-    "cannot compile Tauri Rust shell",
+    "cannot compile Tauri Rust shell until cl.exe/MSBuild are available",
     "cannot compile host-windows native media experiment",
     "cannot verify main-window embedding",
     "cannot produce installer"
   ],
-  "nextBoundary": "Rustup 官方静态源当前不可达；按用户指令停止继续安装。需用户提供可用镜像/离线安装包，或授权明确的其他可验证来源。"
+  "nextBoundary": "Rust 与 CMake 已安装；VS Build Tools 安装器返回成功但未生成 cl.exe/bin 和 vswhere 安装记录。需要交互式修复/重跑 Visual Studio Installer，或提供可用的 MSVC 工具链路径。"
 }
