@@ -6,6 +6,7 @@
     "frontend": "MirrorPanel 中新增真实镜像按钮，按预览区 DOMRect 与 devicePixelRatio 调用 Tauri 命令",
     "backend": "media.rs 启动已校验 scrcpy，按窗口标题查找 HWND，SetParent 到 Tauri 主窗口并 SetWindowPos",
     "state": "Tauri State 持有 scrcpy 子进程，停止命令负责 kill/wait",
+    "diagnostics": "受环境变量控制的命令日志与 scrcpy stderr 日志，默认不写文件",
     "build": "npm run build 与 cargo build -p device-console-app 均通过"
   },
   "observations": [
@@ -21,11 +22,23 @@
       "setWindowPos": "succeeded",
       "scrcpyProcessAfterReparent": "exited",
       "childWindowEnumeratedAfterReparent": false,
-      "interpretation": "父窗口切换本身成功，但 scrcpy/SDL 在成为子窗口后退出，尚未形成稳定嵌入"
+      "interpretation": "父窗口切换本身成功，但 scrcpy/SDL 在成为子窗口后退出"
+    },
+    {
+      "attempt": "preserve-sdl-style-and-frame-changed",
+      "setParent": "succeeded",
+      "setWindowPos": "succeeded",
+      "style": "old_style 去除 WS_POPUP/WS_CAPTION/WS_THICKFRAME/WS_SYSMENU/WS_MAXIMIZEBOX/WS_MINIMIZEBOX，加入 WS_CHILD/WS_CLIPSIBLINGS/WS_CLIPCHILDREN/WS_VISIBLE，并带 SWP_FRAMECHANGED",
+      "scrcpyStderr": "仅看到 scrcpy-server push 成功，无显式错误",
+      "scrcpyProcessAfterReparent": "alive",
+      "scrcpyMainWindowHandleAfterReparent": 0,
+      "childWindowFoundByFindWindowEx": false,
+      "interpretation": "保留样式后进程存活，但 SDL 窗口消失，说明直接重父级顶层 SDL 窗口不是稳定嵌入路径"
     }
   ],
   "localLogs": [
-    "evidence/local/media-command.log"
+    "evidence/local/media-command.log",
+    "evidence/local/scrcpy-embed-stderr.log"
   ],
   "notVerified": [
     "stable embedded video process",
@@ -34,5 +47,5 @@
     "DPI and multi-monitor behavior",
     "installer package"
   ],
-  "gateConclusion": "Native Media Gate 仍为 BLOCKED：已实现并编译 Tauri 嵌入命令，但真实 scrcpy 进程在被重父级后退出，未达到稳定嵌入。"
+  "gateConclusion": "Native Media Gate 仍为 BLOCKED：直接 SetParent scrcpy/SDL 顶层窗口不能形成稳定子窗口。下一步应换渲染架构，不再重父级 SDL 顶层窗口，改为可由宿主控制的视频 surface 或受控覆盖窗口方案。"
 }

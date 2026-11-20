@@ -1,5 +1,6 @@
 use std::env;
 use std::ffi::OsStr;
+use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -12,8 +13,10 @@ use serde::Serialize;
 use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{GetLastError, HWND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_CHILD, WS_VISIBLE,
+    FindWindowW, GetWindowLongPtrW, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWL_STYLE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
 
 const WINDOW_TITLE: &str = "DeviceConsoleEmbeddedScrcpy";
@@ -110,7 +113,9 @@ pub fn device_console_embed_scrcpy(
 
     let exe = scrcpy_exe()?;
     trace(&format!("scrcpy exe={}", exe.display()));
-    let child = Command::new(exe)
+    let stderr_path = env::var("DEVICE_CONSOLE_SCRCPY_STDERR").ok();
+    let mut command = Command::new(exe);
+    command
         .args([
             "-s",
             &serial,
@@ -118,8 +123,21 @@ pub fn device_console_embed_scrcpy(
             &format!("--window-title={WINDOW_TITLE}"),
         ])
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::null());
+    if stderr_path.is_some() {
+        command.args(["-V", "debug"]);
+    }
+    match stderr_path {
+        Some(path) => {
+            let file = File::create(&path)
+                .map_err(|error| format!("failed to create scrcpy stderr log: {error}"))?;
+            command.stderr(Stdio::from(file));
+        }
+        None => {
+            command.stderr(Stdio::null());
+        }
+    }
+    let child = command
         .spawn()
         .map_err(|error| format!("failed to start scrcpy: {error}"))?;
     trace("scrcpy process spawned");
@@ -147,11 +165,19 @@ pub fn device_console_embed_scrcpy(
     let (style_result, parent_result, parent_error, pos_result, show_result) = unsafe {
         let parent = SetParent(child_hwnd, parent_hwnd);
         let parent_error = GetLastError();
-        let style = SetWindowLongPtrW(
-            child_hwnd,
-            GWL_STYLE,
-            (WS_CHILD | WS_VISIBLE) as isize,
-        );
+        let old_style = GetWindowLongPtrW(child_hwnd, GWL_STYLE) as u32;
+        let new_style = (old_style
+            & !(WS_POPUP
+                | WS_CAPTION
+                | WS_THICKFRAME
+                | WS_SYSMENU
+                | WS_MAXIMIZEBOX
+                | WS_MINIMIZEBOX))
+            | WS_CHILD
+            | WS_CLIPSIBLINGS
+            | WS_CLIPCHILDREN
+            | WS_VISIBLE;
+        let style = SetWindowLongPtrW(child_hwnd, GWL_STYLE, new_style as isize);
         let pos = SetWindowPos(
             child_hwnd,
             std::ptr::null_mut(),
@@ -159,7 +185,7 @@ pub fn device_console_embed_scrcpy(
             y,
             width as i32,
             height as i32,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
         );
         let show = ShowWindow(child_hwnd, SW_SHOW);
         (style, parent, parent_error, pos, show)
