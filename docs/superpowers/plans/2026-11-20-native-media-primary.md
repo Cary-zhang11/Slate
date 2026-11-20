@@ -234,8 +234,9 @@ mod tests {
 
     #[test]
     fn bgra_copy_rejects_short_buffer() {
-        assert!(copy_rows(&[], 4, 2, 4).is_err());
-        assert!(copy_rows(&[0; 8], 2, 2, 4).is_ok());
+        let mut dst = [0u8; 32];
+        assert!(copy_rows(&mut dst, 8, &[], 2, 2).is_err());
+        assert!(copy_rows(&mut dst, 8, &[0; 16], 2, 2).is_ok());
     }
 }
 ```

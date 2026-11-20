@@ -1,0 +1,202 @@
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{HMODULE, HWND};
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDeviceAndSwapChain, D3D11_CPU_ACCESS_WRITE, D3D11_MAP_WRITE_DISCARD,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DYNAMIC,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_DESC, DXGI_MODE_SCALING_UNSPECIFIED,
+    DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIAdapter, IDXGISwapChain,
+};
+
+pub struct D3d11Presenter {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    swap_chain: IDXGISwapChain,
+    width: u32,
+    height: u32,
+}
+
+impl D3d11Presenter {
+    pub fn new(hwnd: isize, width: u32, height: u32) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("presenter dimensions must be positive".to_string());
+        }
+
+        let sample_desc = DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        };
+        let swap_chain_desc = DXGI_SWAP_CHAIN_DESC {
+            BufferDesc: DXGI_MODE_DESC {
+                Width: width,
+                Height: height,
+                RefreshRate: DXGI_RATIONAL {
+                    Numerator: 0,
+                    Denominator: 1,
+                },
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                ScanlineOrdering: DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED,
+                Scaling: DXGI_MODE_SCALING_UNSPECIFIED,
+            },
+            SampleDesc: sample_desc,
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: 2,
+            OutputWindow: HWND(hwnd as *mut c_void),
+            Windowed: true.into(),
+            SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
+            Flags: 0,
+        };
+        let feature_levels = [D3D_FEATURE_LEVEL_11_0];
+        let mut device: Option<ID3D11Device> = None;
+        let mut context: Option<ID3D11DeviceContext> = None;
+        let mut swap_chain: Option<IDXGISwapChain> = None;
+        let mut selected = D3D_FEATURE_LEVEL_11_0;
+
+        unsafe {
+            D3D11CreateDeviceAndSwapChain(
+                None::<&IDXGIAdapter>,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&feature_levels),
+                D3D11_SDK_VERSION,
+                Some(&swap_chain_desc as *const DXGI_SWAP_CHAIN_DESC),
+                Some(&mut swap_chain),
+                Some(&mut device),
+                Some(&mut selected),
+                Some(&mut context),
+            )
+            .map_err(|error| format!("D3D11CreateDeviceAndSwapChain failed: {error}"))?;
+        }
+
+        let device = device.ok_or_else(|| "D3D11 device missing".to_string())?;
+        let context = context.ok_or_else(|| "D3D11 context missing".to_string())?;
+        let swap_chain = swap_chain.ok_or_else(|| "DXGI swap chain missing".to_string())?;
+        let _ = selected;
+
+        Ok(Self {
+            device,
+            context,
+            swap_chain,
+            width,
+            height,
+        })
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if width == 0 || height == 0 {
+            return Err("presenter dimensions must be positive".to_string());
+        }
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+
+    pub fn present_bgra(&mut self, bgra: &[u8], width: u32, height: u32) -> Result<(), String> {
+        if width == 0 || height == 0 {
+            return Err("frame dimensions must be positive".to_string());
+        }
+        if width != self.width || height != self.height {
+            self.resize(width, height)?;
+        }
+
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DYNAMIC,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut staging: Option<ID3D11Texture2D> = None;
+        unsafe {
+            self.device
+                .CreateTexture2D(&desc, None, Some(&mut staging))
+                .map_err(|error| format!("CreateTexture2D failed: {error}"))?;
+        }
+        let staging = staging.ok_or_else(|| "staging texture missing".to_string())?;
+
+        unsafe {
+            let mut mapped: D3D11_MAPPED_SUBRESOURCE = std::mem::zeroed();
+            self.context
+                .Map(&staging, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
+                .map_err(|error| format!("Map failed: {error}"))?;
+            let dst = std::slice::from_raw_parts_mut(
+                mapped.pData.cast::<u8>(),
+                mapped.RowPitch as usize * height as usize,
+            );
+            copy_rows(dst, mapped.RowPitch as usize, bgra, width, height)?;
+            self.context.Unmap(&staging, 0);
+
+            let back_buffer: ID3D11Texture2D = self
+                .swap_chain
+                .GetBuffer(0)
+                .map_err(|error| format!("GetBuffer failed: {error}"))?;
+            self.context.CopyResource(&back_buffer, &staging);
+            self.swap_chain
+                .Present(1, DXGI_PRESENT(0))
+                .ok()
+                .map_err(|error| format!("Present failed: {error}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn copy_rows(
+    dst: &mut [u8],
+    dst_stride: usize,
+    src: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let row_bytes = width as usize * 4;
+    let needed = row_bytes
+        .checked_mul(height as usize)
+        .ok_or_else(|| "frame size overflow".to_string())?;
+    if src.len() < needed {
+        return Err(format!("frame buffer too small: {} < {needed}", src.len()));
+    }
+    if dst_stride < row_bytes {
+        return Err(format!("destination stride too small: {dst_stride} < {row_bytes}"));
+    }
+    for y in 0..height as usize {
+        let dst_start = y * dst_stride;
+        let src_start = y * row_bytes;
+        dst[dst_start..dst_start + row_bytes]
+            .copy_from_slice(&src[src_start..src_start + row_bytes]);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bgra_copy_rejects_short_buffer() {
+        let mut dst = [0u8; 32];
+        assert!(copy_rows(&mut dst, 8, &[], 2, 2).is_err());
+        assert!(copy_rows(&mut dst, 8, &[0; 16], 2, 2).is_ok());
+    }
+
+    #[test]
+    fn bgra_copy_rejects_small_stride() {
+        let mut dst = [0u8; 16];
+        assert!(copy_rows(&mut dst, 4, &[0; 16], 2, 2).is_err());
+    }
+}
