@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-20",
+  "kind": "windows-native-toolchain-readiness",
+  "status": "blocked",
+  "commands": {
+    "rustc": "NOT_FOUND",
+    "cargo": "NOT_FOUND",
+    "cmake": "NOT_FOUND",
+    "cl": "NOT_FOUND",
+    "msbuild": "NOT_FOUND",
+    "nasm": "NOT_FOUND",
+    "pkg-config": "NOT_FOUND"
+  },
+  "visualStudio": "NOT_FOUND",
+  "windowsSdk10": true,
+  "impact": [
+    "cannot compile Tauri Rust shell",
+    "cannot compile host-windows native media experiment",
+    "cannot verify main-window embedding",
+    "cannot produce installer"
+  ],
+  "nextBoundary": "需要安装或提供 Rust toolchain、CMake、MSVC Build Tools；属于工具链安装批准点。"
+}
