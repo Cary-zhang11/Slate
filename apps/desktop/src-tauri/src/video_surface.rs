@@ -28,7 +28,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
     WNDCLASSW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_TOPMOST, WS_VISIBLE,
+    WS_CLIPSIBLINGS, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
@@ -694,7 +694,7 @@ pub fn device_console_create_video_surface(
     let class_name = wide(CLASS_NAME);
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_TOPMOST,
+            WS_EX_TOPMOST | WS_EX_TRANSPARENT,
             class_name.as_ptr(),
             std::ptr::null(),
             (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as u32,

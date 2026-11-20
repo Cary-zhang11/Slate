@@ -7,6 +7,7 @@ import {
 } from "react";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
 import {
+  createNativeSurface,
   destroyNativeSurface,
   GATE_DEVICE_SERIAL,
   nativeKey,
@@ -14,6 +15,8 @@ import {
   nativeText,
   nativeTouch,
   NATIVE_SCRCPY_SERVER,
+  resizeNativeSurface,
+  setRendererMode,
   startNativeScrcpy,
   stopNativeScrcpy
 } from "../../hooks/useMedia";
@@ -50,16 +53,40 @@ export function MirrorPanel({ state, dispatch }: Props) {
     detachVideoRef.current = null;
     setVideoSession(null);
     setVideoStats(null);
-    try {
-      detachVideoRef.current = await attachNativeVideo(canvas, {
-        onSession: (session) => setVideoSession(session),
-        onStats: (stats) => setVideoStats(stats)
-      });
-    } catch (error) {
-      feedback(`WebCodecs 初始化失败 · ${String(error)}`);
-      return;
+
+    const rect = screenRef.current?.getBoundingClientRect();
+    let stream = null;
+    let renderer = "原生";
+
+    await setRendererMode("nativePrimary");
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const x = Math.round(rect.left);
+      const y = Math.round(rect.top);
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      const surface = await createNativeSurface(x, y, width, height);
+      if (surface) {
+        await resizeNativeSurface(x, y, width, height);
+        stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
+      }
     }
-    const stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
+
+    if (!stream) {
+      renderer = "WebCodecs 回退";
+      await setRendererMode("webCodecsFallback");
+      await destroyNativeSurface();
+      try {
+        detachVideoRef.current = await attachNativeVideo(canvas, {
+          onSession: (session) => setVideoSession(session),
+          onStats: (stats) => setVideoStats(stats)
+        });
+      } catch (error) {
+        feedback(`WebCodecs 初始化失败 · ${String(error)}`);
+        return;
+      }
+      stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
+    }
+
     if (!stream) {
       detachVideoRef.current?.();
       detachVideoRef.current = null;
@@ -67,7 +94,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
     setEmbedded(true);
-    feedback(`真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port}`);
+    feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port}`);
   };
 
   const stopRealDevice = async () => {
@@ -157,6 +184,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [embedded]);
+
+  useEffect(() => {
+    if (!embedded) return;
+    const rect = screenRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    void resizeNativeSurface(
+      Math.round(rect.left),
+      Math.round(rect.top),
+      Math.round(rect.width),
+      Math.round(rect.height)
+    );
+  }, [embedded, state.zoom, state.rotated]);
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 

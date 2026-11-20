@@ -36,6 +36,25 @@ export async function createNativeSurface(
   }
 }
 
+export async function resizeNativeSurface(
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_resize_video_surface", {
+      x,
+      y,
+      width,
+      height
+    });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function destroyNativeSurface(): Promise<boolean> {
   try {
     const value = await invoke<boolean>("device_console_destroy_video_surface");
