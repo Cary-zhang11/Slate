@@ -114,11 +114,42 @@
     "behavior": "drains active touches and keys, sends UP messages, and keeps the video stream running"
   },
   "nativeMediaImplementation": {
-    "status": "implemented-not-live-verified",
+    "status": "live-started-but-black-screen",
     "rendererMode": "native-primary",
     "decoder": "media-foundation-h264-mft",
     "presenter": "d3d11-swapchain",
-    "fallback": "webcodecs-canvas"
+    "presenterInit": "d3d11-create-device-plus-dxgi-factory2-create-swapchain-for-hwnd",
+    "fallback": "webcodecs-canvas",
+    "lastObservedFailure": {
+      "api": "CreateSwapChainForHwnd",
+      "hresult": "0x887A0001",
+      "technicalCode": "DXGI_ERROR_INVALID_CALL",
+      "localizedText": "没有注册类",
+      "status": "addressed-by-removing-ws-ex-topmost-from-video-surface",
+      "rootCause": "WS_EX_TOPMOST on the child video-surface window makes IDXGIFactory2::CreateSwapChainForHwnd fail with DXGI_ERROR_INVALID_CALL; empirically isolated with an extended-style matrix (plain child, grandchild, worker thread, hidden parent all succeed; only WS_EX_TOPMOST / SetWindowPos(HWND_TOPMOST) fails)"
+    },
+    "previousFailures": [
+      {
+        "api": "D3D11CreateDeviceAndSwapChain",
+        "hresult": "0x887A0001",
+        "technicalCode": "DXGI_ERROR_INVALID_CALL",
+        "status": "addressed-by-explicit-device-and-factory-swapchain-creation"
+      }
+    ],
+    "verification": {
+      "unitTests": "passed",
+      "workspaceTests": "passed",
+      "desktopBuild": "passed-in-isolated-target-dir",
+      "liveGate": "failed-black-screen",
+      "liveGateEvidence": {
+        "observed": "user live report after clicking native video control",
+        "observedAt": "2026-11-23",
+        "uiMessage": "原生真机视频已启动 · 50cef7fc · 主机端口 51024",
+        "sessionTag": "50cef7fc",
+        "hostPort": 51024,
+        "executableSha256": "D943CB080098089D76F16D1A48C2B7CB66EBCE3CD72A6D87195BD5946A3DEEB4"
+      }
+    }
   },
   "statusReporting": {
     "phase": "live-preview-controlled",
@@ -126,7 +157,7 @@
     "mediaEmbed": "ready",
     "mediaPathPrimary": "native-host-decode-render",
     "mediaPathFallback": "webcodecs-canvas",
-    "nativeMediaGate": "IMPLEMENTED-NOT-LIVE-VERIFIED",
+    "nativeMediaGate": "FAILED-BLACK-SCREEN",
     "input": "ready",
     "ime": "NOT_RUN",
     "adbCoexistence": "NOT_RUN",
@@ -142,12 +173,14 @@
     "Live second control socket acceptance with control=true",
     "Live HOME keycode injection changed the real device from the app to the launcher",
     "Live touch swipe injection changed the Android launcher page",
-    "Live text injection placed the ASCII probe string into a focused Android input field and UIAutomator read it back"
+    "Live text injection placed the ASCII probe string into a focused Android input field and UIAutomator read it back",
+    "Live native session started without fallback: 原生真机视频已启动 · 50cef7fc · 主机端口 51024; visual output was black, so live Gate is not passed",
+    "End-to-end real-HWND unit test proves WS_EX_TOPMOST triggers CreateSwapChainForHwnd 0x887A0001 and the fix clears it"
   ],
   "notVerified": [
     "Non-ASCII text injection via scrcpy device clipboard",
     "IME composition behavior",
     "Input release on focus loss or stream disconnect"
   ],
-  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; non-ASCII device-clipboard injection, IME composition and focus-loss release remain pending device validation. Non-ASCII clipboard and focus-loss release implementations are present but not live-verified. Product architecture is native host decode/render primary with WebCodecs Canvas as fallback; native media implementation is present but live Gate remains unverified."
+  "conclusion": "scrcpy v5.0.1 control socket, key injection, touch injection and ASCII text injection are live-verified; non-ASCII device-clipboard injection, IME composition and focus-loss release remain pending device validation. Non-ASCII clipboard and focus-loss release implementations are present but not live-verified. Product architecture is native host decode/render primary with WebCodecs Canvas as fallback; after removing WS_EX_TOPMOST the native session starts without fallback, but the main-window surface is black, so native media live Gate remains failed."
 }

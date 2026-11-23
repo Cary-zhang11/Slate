@@ -208,7 +208,9 @@ impl D3d11Presenter {
 
 实现要求：
 
-- `D3D11CreateDeviceAndSwapChain` 使用 `D3D_DRIVER_TYPE_HARDWARE`、`D3D11_CREATE_DEVICE_BGRA_SUPPORT`。
+- 先以 `D3D11CreateDevice` 创建设备/上下文，再用 `CreateDXGIFactory2` 与 `CreateSwapChainForHwnd` 创建交换链；二者均使用 `D3D_DRIVER_TYPE_HARDWARE`、`D3D11_CREATE_DEVICE_BGRA_SUPPORT`。真机曾反馈组合 API `D3D11CreateDeviceAndSwapChain` 返回 `0x887A0001`（技术码 `DXGI_ERROR_INVALID_CALL`），因此不把组合 API 作为唯一创建路径。
+- `DXGI_SWAP_CHAIN_DESC1` 使用 `DXGI_FORMAT_B8G8R8A8_UNORM`、`DXGI_SWAP_EFFECT_DISCARD`、双缓冲、非立体、`DXGI_SCALING_STRETCH`、`DXGI_ALPHA_MODE_UNSPECIFIED`；窗口化 `CreateSwapChainForHwnd` 传空 `pFullscreenDesc`。
+- 视频表面子窗口的扩展样式只允许 `WS_EX_TRANSPARENT`，不得使用 `WS_EX_TOPMOST`。本机探针实测：普通子窗口、孙窗口、隐藏父窗、跨线程创建均可成功创建 HWND 交换链，加入 `WS_EX_TOPMOST` 或 `SetWindowPos(HWND_TOPMOST)` 即返回 `0x887A0001`；Z 序改用 `HWND_TOP`。
 - swap chain 格式 `DXGI_FORMAT_B8G8R8A8_UNORM`，`DXGI_SWAP_EFFECT_DISCARD`，窗口化。
 - `present_bgra` 创建 `D3D11_USAGE_DYNAMIC` staging texture，`D3D11_CPU_ACCESS_WRITE`，按行拷贝 BGRA。
 - 从 swap chain 获取 back buffer，`CopyResource` 后 `Present(1, 0)`。

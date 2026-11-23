@@ -4,12 +4,12 @@ use std::slice;
 
 use windows::core::{Error, GUID};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFMediaType, IMFSample, IMFTransform, MFT_OUTPUT_DATA_BUFFER,
-    MFT_REGISTER_TYPE_INFO, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFStartup,
-    MFTEnumEx, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE,
-    MFMediaType_Video, MFSTARTUP_NOSOCKET, MF_VERSION,
+    IMFActivate, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx, MFVideoFormat_H264,
+    MFVideoFormat_NV12, MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT,
+    MFT_OUTPUT_DATA_BUFFER, MFT_REGISTER_TYPE_INFO, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
+    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
+    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_VERSION,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 
@@ -18,6 +18,9 @@ pub struct DecodedFrame {
     pub width: u32,
     pub height: u32,
     pub stride: u32,
+    /// Rows in the decoder's Y plane; may exceed `height` because the decoder
+    /// aligns the coded size (e.g. 2340 -> 2352).
+    pub plane_height: u32,
     pub nv12: Vec<u8>,
 }
 
@@ -26,11 +29,12 @@ impl DecodedFrame {
         let width = self.width as usize;
         let height = self.height as usize;
         let stride = self.stride as usize;
+        let uv_offset = stride * (self.plane_height.max(self.height) as usize);
         let mut rgba = vec![0u8; width * height * 4];
 
         for y in 0..height {
             let y_row = &self.nv12[y * stride..y * stride + width];
-            let uv_row = &self.nv12[stride * height + (y / 2) * stride..];
+            let uv_row = &self.nv12[uv_offset + (y / 2) * stride..];
             for x in 0..width {
                 let y_value = y_row[x] as f32;
                 let u = uv_row[(x / 2) * 2] as f32 - 128.0;
@@ -55,6 +59,8 @@ pub struct H264Decoder {
     width: u32,
     height: u32,
     stride: u32,
+    plane_height: u32,
+    pending_header: Option<Vec<u8>>,
     configured: bool,
 }
 
@@ -72,22 +78,19 @@ impl H264Decoder {
                 .map_err(|error| format!("MFStartup failed: {error}"))?;
 
             let transform = create_decoder_mft()?;
-            let input = create_video_media_type(
-                &MFVideoFormat_H264,
-                width,
-                height,
-                Some(sequence_header),
-            )?;
+            let attributes = transform
+                .GetAttributes()
+                .map_err(|error| format!("GetAttributes failed: {error}"))?;
+            attributes
+                .SetUINT32(&MF_LOW_LATENCY, 1)
+                .map_err(|error| format!("SetUINT32 MF_LOW_LATENCY failed: {error}"))?;
+            let input =
+                create_video_media_type(&MFVideoFormat_H264, width, height, Some(sequence_header))?;
             transform
                 .SetInputType(0, &input, 0)
                 .map_err(|error| format!("SetInputType failed: {error}"))?;
 
-            let output = create_video_media_type(
-                &MFVideoFormat_NV12,
-                width,
-                height,
-                None,
-            )?;
+            let output = create_video_media_type(&MFVideoFormat_NV12, width, height, None)?;
             transform
                 .SetOutputType(0, &output, 0)
                 .map_err(|error| format!("SetOutputType failed: {error}"))?;
@@ -105,8 +108,18 @@ impl H264Decoder {
                 width,
                 height,
                 stride,
+                plane_height: height,
+                pending_header: Some(sequence_header.to_vec()),
                 configured: true,
             })
+        }
+    }
+
+    /// Queue a new SPS/PPS config packet; it is prepended in-band to the next
+    /// decoded packet, matching how scrcpy merges config with the next frame.
+    pub fn queue_sequence_header(&mut self, header: &[u8]) {
+        if !header.is_empty() {
+            self.pending_header = Some(header.to_vec());
         }
     }
 
@@ -119,7 +132,13 @@ impl H264Decoder {
         }
 
         unsafe {
-            let input = create_sample(packet)?;
+            let input = match self.pending_header.take() {
+                Some(mut merged) => {
+                    merged.extend_from_slice(packet);
+                    create_sample(&merged)?
+                }
+                None => create_sample(packet)?,
+            };
             self.transform
                 .ProcessInput(0, &input, 0)
                 .map_err(|error| format!("ProcessInput failed: {error}"))?;
@@ -139,12 +158,38 @@ impl H264Decoder {
         self.read_output_inner(0)
     }
 
+    /// After MF_E_TRANSFORM_STREAM_CHANGE the client must pick and set an
+    /// output type again; choose the decoder's own NV12 offer.
+    unsafe fn select_nv12_output_type(&mut self) -> Result<IMFMediaType, String> {
+        let mut index = 0u32;
+        loop {
+            let candidate = self
+                .transform
+                .GetOutputAvailableType(0, index)
+                .map_err(|error| format!("GetOutputAvailableType failed: {error}"))?;
+            let subtype = candidate
+                .GetGUID(&MF_MT_SUBTYPE)
+                .map_err(|error| format!("GetGUID subtype failed: {error}"))?;
+            if subtype == MFVideoFormat_NV12 {
+                self.transform
+                    .SetOutputType(0, &candidate, 0)
+                    .map_err(|error| format!("SetOutputType after change failed: {error}"))?;
+                return self
+                    .transform
+                    .GetOutputCurrentType(0)
+                    .map_err(|error| format!("GetOutputCurrentType after change failed: {error}"));
+            }
+            index += 1;
+        }
+    }
+
     unsafe fn read_output_inner(&mut self, retry: u8) -> Result<Option<DecodedFrame>, String> {
         let info = self
             .transform
             .GetOutputStreamInfo(0)
             .map_err(|error| format!("GetOutputStreamInfo failed: {error}"))?;
-        let min_size = self.stride * self.height + self.stride * ((self.height + 1) / 2);
+        let rows = self.plane_height.max(self.height);
+        let min_size = self.stride * rows + self.stride * ((rows + 1) / 2);
         let sample = MFCreateSample().map_err(|error| format!("MFCreateSample failed: {error}"))?;
         let buffer = MFCreateMemoryBuffer(info.cbSize.max(min_size))
             .map_err(|error| format!("MFCreateMemoryBuffer failed: {error}"))?;
@@ -166,6 +211,16 @@ impl H264Decoder {
         let sample = ManuallyDrop::take(&mut output.pSample);
         let events = ManuallyDrop::take(&mut output.pEvents);
         drop(events);
+        if std::env::var_os("SLATE_MFT_TRACE").is_some() {
+            eprintln!(
+                "mft ProcessOutput -> {:?} dwStatus={:#x} status={:#x} cbSize={} stride={}",
+                result.as_ref().map_err(|e| e.code()),
+                output.dwStatus,
+                status,
+                info.cbSize,
+                self.stride
+            );
+        }
 
         match result {
             Ok(()) => {
@@ -177,7 +232,8 @@ impl H264Decoder {
                     .map_err(|error| format!("ConvertToContiguousBuffer failed: {error}"))?;
                 let length = buffer
                     .GetCurrentLength()
-                    .map_err(|error| format!("GetCurrentLength failed: {error}"))? as usize;
+                    .map_err(|error| format!("GetCurrentLength failed: {error}"))?
+                    as usize;
                 let mut ptr = null_mut();
                 buffer
                     .Lock(&mut ptr, None, None)
@@ -190,6 +246,7 @@ impl H264Decoder {
                     width: self.width,
                     height: self.height,
                     stride: self.stride,
+                    plane_height: self.plane_height,
                     nv12,
                 }))
             }
@@ -201,14 +258,28 @@ impl H264Decoder {
                 if retry >= 2 {
                     return Err(format!("ProcessOutput stream change repeated: {error}"));
                 }
-                let current = self
-                    .transform
-                    .GetOutputCurrentType(0)
-                    .map_err(|error| format!("GetOutputCurrentType after change failed: {error}"))?;
+                let current = self.select_nv12_output_type()?;
                 let next_stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(0);
-                if next_stride > 0 {
-                    self.stride = next_stride;
+                let size = current.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
+                if std::env::var_os("SLATE_MFT_TRACE").is_some() {
+                    eprintln!(
+                        "mft stream change: frame_size={}x{} default_stride={next_stride}",
+                        size >> 32,
+                        size & 0xffff_ffff
+                    );
                 }
+                let coded_width = (size >> 32) as u32;
+                let coded_height = (size & 0xffff_ffff) as u32;
+                if coded_height > 0 {
+                    self.plane_height = coded_height;
+                }
+                self.stride = if next_stride > 0 {
+                    next_stride
+                } else if coded_width > 0 {
+                    coded_width
+                } else {
+                    self.stride
+                };
                 self.read_output_inner(retry + 1)
             }
             Err(error) => Err(format!("ProcessOutput failed: {error}")),

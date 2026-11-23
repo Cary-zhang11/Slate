@@ -14,9 +14,9 @@ use tauri::WebviewWindow;
 use windows_sys::Win32::Foundation::{GetLastError, HWND};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetWindowLongPtrW, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_STYLE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+    GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WS_CAPTION,
+    WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+    WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
 
 const WINDOW_TITLE: &str = "DeviceConsoleEmbeddedScrcpy";
@@ -62,9 +62,8 @@ fn scrcpy_exe() -> Result<PathBuf, String> {
         return Err("DEVICE_CONSOLE_SCRCPY does not point to a file".to_string());
     }
 
-    let path = PathBuf::from(
-        "evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy.exe",
-    );
+    let path =
+        PathBuf::from("evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy.exe");
     if path.is_file() {
         return Ok(path);
     }
@@ -73,7 +72,10 @@ fn scrcpy_exe() -> Result<PathBuf, String> {
 }
 
 fn stop_session(state: &ScrcpyState) -> Result<bool, String> {
-    let mut guard = state.session.lock().map_err(|_| "scrcpy state lock failed")?;
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "scrcpy state lock failed")?;
     let Some(mut session) = guard.take() else {
         return Ok(false);
     };
@@ -98,7 +100,9 @@ pub fn device_console_embed_scrcpy(
     if width == 0 || height == 0 {
         return Err("embedded viewport must have positive size".to_string());
     }
-    trace(&format!("embed invoked serial={serial} size={width}x{height}"));
+    trace(&format!(
+        "embed invoked serial={serial} size={width}x{height}"
+    ));
 
     stop_session(&state)?;
 
@@ -195,7 +199,10 @@ pub fn device_console_embed_scrcpy(
         child_hwnd, style_result, parent_result, parent_error, pos_result, show_result
     ));
 
-    let mut guard = state.session.lock().map_err(|_| "scrcpy state lock failed")?;
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "scrcpy state lock failed")?;
     *guard = Some(ScrcpySession { child });
 
     Ok(ScrcpyEmbedView {

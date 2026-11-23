@@ -49,9 +49,7 @@ impl VideoStreamPrefix {
                 .ok()?,
         ));
         let mut header = [0u8; PACKET_HEADER_SIZE];
-        header.copy_from_slice(
-            &bytes[DEVICE_META_SIZE + CODEC_ID_SIZE..header_end],
-        );
+        header.copy_from_slice(&bytes[DEVICE_META_SIZE + CODEC_ID_SIZE..header_end]);
 
         Some(Self {
             codec,

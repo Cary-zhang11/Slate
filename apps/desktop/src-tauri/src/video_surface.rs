@@ -27,8 +27,8 @@ use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRES
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
-    WNDCLASSW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_VISIBLE,
+    HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TRANSPARENT, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
@@ -145,6 +145,15 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Extended style of the native video surface.
+///
+/// `WS_EX_TOPMOST` must not be used here: on a child window it makes
+/// `IDXGIFactory2::CreateSwapChainForHwnd` fail with `DXGI_ERROR_INVALID_CALL`
+/// (0x887A0001). `WS_EX_TRANSPARENT` keeps mouse input flowing to the canvas.
+fn video_surface_ex_style() -> u32 {
+    WS_EX_TRANSPARENT
+}
+
 fn hwnd_from_isize(value: isize) -> HWND {
     value as *mut c_void
 }
@@ -167,7 +176,14 @@ fn require_adb_success(label: &str, output: &std::process::Output) -> Result<(),
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(format!("{label} failed: {}", if stderr.is_empty() { "unknown error" } else { &stderr }))
+    Err(format!(
+        "{label} failed: {}",
+        if stderr.is_empty() {
+            "unknown error"
+        } else {
+            &stderr
+        }
+    ))
 }
 
 fn stop_stream(state: &NativeSurfaceState) -> bool {
@@ -209,10 +225,7 @@ fn accept_connection(
     }
 }
 
-fn send_control_bytes(
-    control: &Arc<Mutex<Option<TcpStream>>>,
-    bytes: &[u8],
-) -> Result<(), String> {
+fn send_control_bytes(control: &Arc<Mutex<Option<TcpStream>>>, bytes: &[u8]) -> Result<(), String> {
     let mut guard = control
         .lock()
         .map_err(|_| "control socket state lock failed".to_string())?;
@@ -281,7 +294,13 @@ fn run_native_stream(
         "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true audio=false control=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
     );
 
-    let _ = run_adb(&["-s", &serial, "reverse", "--remove", &format!("localabstract:{socket_name}")]);
+    let _ = run_adb(&[
+        "-s",
+        &serial,
+        "reverse",
+        "--remove",
+        &format!("localabstract:{socket_name}"),
+    ]);
     let push = run_adb(&["-s", &serial, "push", &server_path, &remote_jar])?;
     require_adb_success("adb push", &push)?;
     let reverse = run_adb(&[
@@ -294,12 +313,7 @@ fn run_native_stream(
     require_adb_success("adb reverse", &reverse)?;
 
     let mut server = ProcessCommand::new("adb")
-        .args([
-            "-s",
-            &serial,
-            "shell",
-            &server_options,
-        ])
+        .args(["-s", &serial, "shell", &server_options])
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
@@ -454,6 +468,13 @@ fn run_native_stream(
     let mut dropped = 0u64;
     let mut last_stats = Instant::now();
     let mut decoder: Option<H264Decoder> = None;
+    let mut decoded_frames = 0u64;
+    let mut presented_frames = 0u64;
+    let mut dumped_deltas = 0u64;
+    let dump_dir = std::path::PathBuf::from("evidence/local/h264-dump");
+    if std::env::var_os("SLATE_DUMP_H264").is_some() {
+        let _ = std::fs::create_dir_all(&dump_dir);
+    }
     let emit_stats = |app: &AppHandle,
                       scid: &str,
                       width: u32,
@@ -514,14 +535,35 @@ fn run_native_stream(
         }
         if packet_count <= 3 || packet_count % 100 == 0 {
             eprintln!(
-                "native packet {packet_count}: config={} key={} size={}",
+                "native packet {packet_count}: config={} key={} size={} decoded={decoded_frames} presented={presented_frames}",
                 packet.config, packet.key_frame, packet.size
             );
         }
 
+        if std::env::var_os("SLATE_DUMP_H264").is_some() {
+            let name = if packet.config {
+                Some("config.bin".to_string())
+            } else if packet.key_frame {
+                Some("key.bin".to_string())
+            } else if dumped_deltas < 10 {
+                dumped_deltas += 1;
+                Some(format!("delta-{dumped_deltas:02}.bin"))
+            } else {
+                None
+            };
+            if let Some(name) = name {
+                let path = dump_dir.join(name);
+                if !path.exists() {
+                    let _ = std::fs::write(&path, &payload);
+                }
+            }
+        }
+
         if matches!(renderer_mode, RendererMode::NativePrimary) {
             if packet.config {
-                if decoder.is_none() {
+                if let Some(existing) = decoder.as_mut() {
+                    existing.queue_sequence_header(&payload);
+                } else {
                     match H264Decoder::new(width, height, &payload) {
                         Ok(value) => decoder = Some(value),
                         Err(error) => {
@@ -533,7 +575,18 @@ fn run_native_stream(
             } else if let Some(decoder) = decoder.as_mut() {
                 match decoder.decode(&payload) {
                     Ok(Some(frame)) => {
+                        decoded_frames += 1;
                         let bgra = frame.to_bgra();
+                        if decoded_frames == 1 || decoded_frames % 100 == 0 {
+                            eprintln!(
+                                "native decoded frame {decoded_frames}: {}x{} stride={} nv12_len={} bgra_prefix={:02x?}",
+                                frame.width,
+                                frame.height,
+                                frame.stride,
+                                frame.nv12.len(),
+                                &bgra[..bgra.len().min(8)]
+                            );
+                        }
                         let result = match presenter.lock() {
                             Ok(mut guard) => match guard.as_mut() {
                                 Some(presenter) => {
@@ -546,6 +599,10 @@ fn run_native_stream(
                         if let Err(error) = result {
                             cleanup(&mut server);
                             return Err(format!("native present failed: {error}"));
+                        }
+                        presented_frames += 1;
+                        if presented_frames == 1 || presented_frames % 100 == 0 {
+                            eprintln!("native presented frame {presented_frames}");
                         }
                     }
                     Ok(None) => {}
@@ -663,6 +720,77 @@ fn parent_hwnd(window: &WebviewWindow) -> Result<HWND, String> {
     Ok(win32.hwnd.get() as isize as HWND)
 }
 
+/// Create the child video-surface window under `parent` and bring up its D3D11
+/// presenter. On failure the partially created window is destroyed.
+///
+/// Returns the surface HWND as `isize` plus the live presenter.
+fn create_surface_under(
+    parent: HWND,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(isize, D3d11Presenter), String> {
+    ensure_class()?;
+    let class_name = wide(CLASS_NAME);
+    let hwnd = unsafe {
+        CreateWindowExW(
+            video_surface_ex_style(),
+            class_name.as_ptr(),
+            std::ptr::null(),
+            (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as u32,
+            x,
+            y,
+            width as i32,
+            height as i32,
+            parent,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    if hwnd.is_null() {
+        return Err(format!("CreateWindowExW failed: {}", unsafe {
+            GetLastError()
+        }));
+    }
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+        SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            x,
+            y,
+            width as i32,
+            height as i32,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+    let value = hwnd as isize;
+    eprintln!(
+        "native surface created: hwnd={value:#x} parent={:#x} ex_style={:#x} rect=({}, {}, {}, {})",
+        parent as isize,
+        video_surface_ex_style(),
+        x,
+        y,
+        width,
+        height
+    );
+    match D3d11Presenter::new(value, width, height) {
+        Ok(presenter) => {
+            eprintln!("native presenter initialized: hwnd={value:#x} {width}x{height}");
+            Ok((value, presenter))
+        }
+        Err(error) => {
+            eprintln!("native presenter init failed: hwnd={value:#x} {error}");
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+            Err(error)
+        }
+    }
+}
+
 fn destroy_current(state: &NativeSurfaceState) -> bool {
     stop_stream(state);
     let mut guard = match state.hwnd.lock() {
@@ -707,49 +835,10 @@ pub fn device_console_create_video_surface(
             return Err(error);
         }
     };
-    let class_name = wide(CLASS_NAME);
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TRANSPARENT,
-            class_name.as_ptr(),
-            std::ptr::null(),
-            (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as u32,
-            x,
-            y,
-            width as i32,
-            height as i32,
-            parent,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-        )
-    };
-    if hwnd.is_null() {
-        let error = format!("CreateWindowExW failed: {}", unsafe { GetLastError() });
-        set_fallback_reason(&state, Some(&error));
-        return Err(error);
-    }
-    unsafe {
-        ShowWindow(hwnd, SW_SHOW);
-        SetWindowPos(
-            hwnd,
-            (-2isize) as HWND,
-            x,
-            y,
-            width as i32,
-            height as i32,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
-    }
-
-    let value = hwnd as isize;
-    let presenter = match D3d11Presenter::new(value, width, height) {
-        Ok(presenter) => presenter,
+    let (value, presenter) = match create_surface_under(parent, x, y, width, height) {
+        Ok(result) => result,
         Err(error) => {
             set_fallback_reason(&state, Some(&error));
-            unsafe {
-                DestroyWindow(hwnd);
-            }
             return Err(error);
         }
     };
@@ -880,7 +969,10 @@ pub fn device_console_start_native_scrcpy(
         }
     });
 
-    let mut guard = state.stream.lock().map_err(|_| "stream state lock failed")?;
+    let mut guard = state
+        .stream
+        .lock()
+        .map_err(|_| "stream state lock failed")?;
     *guard = Some(NativeStreamHandle {
         cancel,
         join: Some(join),
@@ -1058,6 +1150,89 @@ mod tests {
     use device_console_host_windows::scrcpy_control::{
         TYPE_INJECT_KEYCODE, TYPE_INJECT_TOUCH_EVENT,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST;
+
+    #[test]
+    fn video_surface_ex_style_avoids_topmost_which_breaks_dxgi_swap_chain() {
+        let style = video_surface_ex_style();
+        assert_eq!(style & WS_EX_TOPMOST, 0);
+        assert_ne!(style & WS_EX_TRANSPARENT, 0);
+    }
+
+    /// End-to-end check of the real surface path: build a parent window, create
+    /// the child video surface under it and initialize the D3D11 presenter.
+    /// This is the exact code path the app uses, so a swap-chain rejection shows
+    /// up here instead of only on a physical device.
+    #[test]
+    fn create_surface_under_initializes_presenter_for_real_hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, ShowWindow, CS_HREDRAW,
+            CS_VREDRAW, SW_SHOW, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        };
+
+        unsafe extern "system" fn test_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let class_name = wide("DeviceConsoleVideoSurfaceTestParent");
+        let instance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
+        assert!(!instance.is_null(), "module handle unavailable");
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(test_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        unsafe {
+            RegisterClassW(&class);
+        }
+        let parent = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW as u32,
+                0,
+                0,
+                640,
+                480,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            )
+        };
+        assert!(!parent.is_null(), "parent window creation failed");
+        unsafe {
+            ShowWindow(parent, SW_SHOW);
+        }
+
+        let outcome = create_surface_under(parent, 0, 0, 195, 439);
+        let result = match &outcome {
+            Ok((hwnd, _presenter)) => {
+                unsafe {
+                    DestroyWindow(hwnd_from_isize(*hwnd));
+                }
+                Ok(())
+            }
+            Err(error) => Err(error.clone()),
+        };
+        unsafe {
+            DestroyWindow(parent);
+        }
+        result.expect("create_surface_under should initialize the D3D11 presenter");
+    }
 
     #[test]
     fn release_messages_drain_active_inputs() {

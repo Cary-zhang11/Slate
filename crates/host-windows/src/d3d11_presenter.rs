@@ -1,19 +1,21 @@
 use std::ffi::c_void;
 
+use windows::core::Interface as _;
 use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDeviceAndSwapChain, D3D11_CPU_ACCESS_WRITE, D3D11_MAP_WRITE_DISCARD,
-    D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DYNAMIC,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_WRITE,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_WRITE,
+    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_DESC, DXGI_MODE_SCALING_UNSPECIFIED,
-    DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED, DXGI_RATIONAL, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_DISCARD,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGISwapChain,
+    CreateDXGIFactory2, IDXGIAdapter, IDXGIFactory2, IDXGIOutput, IDXGISwapChain,
+    DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FULLSCREEN_DESC, DXGI_SWAP_EFFECT_DISCARD,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 pub struct D3d11Presenter {
@@ -29,58 +31,57 @@ impl D3d11Presenter {
         if width == 0 || height == 0 {
             return Err("presenter dimensions must be positive".to_string());
         }
+        let target = HWND(hwnd as *mut c_void);
+        if target.0.is_null() {
+            return Err("presenter target HWND is null".to_string());
+        }
 
-        let sample_desc = DXGI_SAMPLE_DESC {
-            Count: 1,
-            Quality: 0,
-        };
-        let swap_chain_desc = DXGI_SWAP_CHAIN_DESC {
-            BufferDesc: DXGI_MODE_DESC {
-                Width: width,
-                Height: height,
-                RefreshRate: DXGI_RATIONAL {
-                    Numerator: 0,
-                    Denominator: 1,
-                },
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                ScanlineOrdering: DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED,
-                Scaling: DXGI_MODE_SCALING_UNSPECIFIED,
-            },
-            SampleDesc: sample_desc,
-            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: 2,
-            OutputWindow: HWND(hwnd as *mut c_void),
-            Windowed: true.into(),
-            SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
-            Flags: 0,
-        };
         let feature_levels = [D3D_FEATURE_LEVEL_11_0];
         let mut device: Option<ID3D11Device> = None;
         let mut context: Option<ID3D11DeviceContext> = None;
-        let mut swap_chain: Option<IDXGISwapChain> = None;
         let mut selected = D3D_FEATURE_LEVEL_11_0;
-
         unsafe {
-            D3D11CreateDeviceAndSwapChain(
+            D3D11CreateDevice(
                 None::<&IDXGIAdapter>,
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 Some(&feature_levels),
                 D3D11_SDK_VERSION,
-                Some(&swap_chain_desc as *const DXGI_SWAP_CHAIN_DESC),
-                Some(&mut swap_chain),
                 Some(&mut device),
                 Some(&mut selected),
                 Some(&mut context),
             )
-            .map_err(|error| format!("D3D11CreateDeviceAndSwapChain failed: {error}"))?;
+            .map_err(|error| format!("D3D11CreateDevice failed: {error}"))?;
         }
-
         let device = device.ok_or_else(|| "D3D11 device missing".to_string())?;
         let context = context.ok_or_else(|| "D3D11 context missing".to_string())?;
-        let swap_chain = swap_chain.ok_or_else(|| "DXGI swap chain missing".to_string())?;
         let _ = selected;
+
+        let factory: IDXGIFactory2 = unsafe {
+            CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))
+                .map_err(|error| format!("CreateDXGIFactory2 failed: {error}"))?
+        };
+        let desc = swap_chain_desc1(width, height);
+        let fullscreen = fullscreen_desc();
+        let swap_chain1 = unsafe {
+            factory
+                .CreateSwapChainForHwnd(
+                    &device,
+                    target,
+                    &desc,
+                    fullscreen.as_ref().map(|value| value as *const _),
+                    None::<&IDXGIOutput>,
+                )
+                .map_err(|error| {
+                    format!(
+                        "CreateSwapChainForHwnd failed for hwnd {hwnd:#x} {width}x{height}: {error}"
+                    )
+                })?
+        };
+        let swap_chain = swap_chain1
+            .cast::<IDXGISwapChain>()
+            .map_err(|error| format!("IDXGISwapChain cast failed: {error}"))?;
 
         Ok(Self {
             device,
@@ -134,7 +135,7 @@ impl D3d11Presenter {
                 Count: 1,
                 Quality: 0,
             },
-            Usage: D3D11_USAGE_DYNAMIC,
+            Usage: D3D11_USAGE_STAGING,
             BindFlags: 0,
             CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
             MiscFlags: 0,
@@ -152,13 +153,19 @@ impl D3d11Presenter {
         unsafe {
             let mut mapped: D3D11_MAPPED_SUBRESOURCE = std::mem::zeroed();
             self.context
-                .Map(&staging, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
+                .Map(&staging, 0, D3D11_MAP_WRITE, 0, Some(&mut mapped))
                 .map_err(|error| format!("Map failed: {error}"))?;
             let dst = std::slice::from_raw_parts_mut(
                 mapped.pData.cast::<u8>(),
                 mapped.RowPitch as usize * dst_height as usize,
             );
-            copy_rows(dst, mapped.RowPitch as usize, &source, dst_width, dst_height)?;
+            copy_rows(
+                dst,
+                mapped.RowPitch as usize,
+                &source,
+                dst_width,
+                dst_height,
+            )?;
             self.context.Unmap(&staging, 0);
 
             let back_buffer: ID3D11Texture2D = self
@@ -173,6 +180,29 @@ impl D3d11Presenter {
         }
         Ok(())
     }
+}
+
+fn swap_chain_desc1(width: u32, height: u32) -> DXGI_SWAP_CHAIN_DESC1 {
+    DXGI_SWAP_CHAIN_DESC1 {
+        Width: width,
+        Height: height,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Stereo: false.into(),
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        Scaling: DXGI_SCALING_STRETCH,
+        SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
+        AlphaMode: DXGI_ALPHA_MODE_UNSPECIFIED,
+        Flags: 0,
+    }
+}
+
+fn fullscreen_desc() -> Option<DXGI_SWAP_CHAIN_FULLSCREEN_DESC> {
+    None
 }
 
 fn copy_rows(
@@ -190,7 +220,9 @@ fn copy_rows(
         return Err(format!("frame buffer too small: {} < {needed}", src.len()));
     }
     if dst_stride < row_bytes {
-        return Err(format!("destination stride too small: {dst_stride} < {row_bytes}"));
+        return Err(format!(
+            "destination stride too small: {dst_stride} < {row_bytes}"
+        ));
     }
     for y in 0..height as usize {
         let dst_start = y * dst_stride;
@@ -210,7 +242,8 @@ fn scale_bgra(
 ) -> Vec<u8> {
     let dst_len = dst_width as usize * dst_height as usize * 4;
     let src_len = src_width as usize * src_height as usize * 4;
-    if dst_width == 0 || dst_height == 0 || src_width == 0 || src_height == 0 || src.len() < src_len {
+    if dst_width == 0 || dst_height == 0 || src_width == 0 || src_height == 0 || src.len() < src_len
+    {
         return vec![0; dst_len];
     }
     let mut dst = vec![0u8; dst_len];
@@ -250,5 +283,23 @@ mod tests {
         assert_eq!(scaled.len(), 16);
         assert_eq!(&scaled[0..4], &src);
         assert_eq!(&scaled[12..16], &src);
+    }
+
+    #[test]
+    fn swap_chain_desc1_uses_windowed_bgra_target() {
+        let desc = swap_chain_desc1(640, 480);
+        assert_eq!(desc.Width, 640);
+        assert_eq!(desc.Height, 480);
+        assert_eq!(desc.Format, DXGI_FORMAT_B8G8R8A8_UNORM);
+        assert_eq!(desc.BufferCount, 2);
+        assert_eq!(desc.SampleDesc.Count, 1);
+        assert_eq!(desc.SampleDesc.Quality, 0);
+        assert_eq!(desc.Scaling.0, 0);
+        assert_eq!(desc.AlphaMode.0, 0);
+    }
+
+    #[test]
+    fn hwnd_swap_chain_omits_fullscreen_desc() {
+        assert!(fullscreen_desc().is_none());
     }
 }
