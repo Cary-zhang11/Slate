@@ -180,6 +180,7 @@ fn hwnd_from_isize(value: isize) -> HWND {
 }
 
 fn set_fallback_reason(state: &NativeSurfaceState, reason: Option<&str>) {
+    diag_log(&format!("SURFACE fallback_reason={reason:?}"));
     if let Ok(mut guard) = state.fallback_reason.lock() {
         *guard = reason.map(|value| value.to_string());
     }
@@ -976,14 +977,14 @@ fn run_native_stream(
                         decoded_frames += 1;
                         let bgra = frame.to_bgra();
                         if decoded_frames == 1 || decoded_frames % 100 == 0 {
-                            eprintln!(
+                            diag_log(&format!(
                                 "native decoded frame {decoded_frames}: {}x{} stride={} nv12_len={} bgra_prefix={:02x?}",
                                 frame.width,
                                 frame.height,
                                 frame.stride,
                                 frame.nv12.len(),
                                 &bgra[..bgra.len().min(8)]
-                            );
+                            ));
                         }
                         let result = match presenter.lock() {
                             Ok(mut guard) => match guard.as_mut() {
@@ -1000,7 +1001,7 @@ fn run_native_stream(
                         }
                         presented_frames += 1;
                         if presented_frames == 1 || presented_frames % 100 == 0 {
-                            eprintln!("native presented frame {presented_frames}");
+                            diag_log(&format!("native presented frame {presented_frames}"));
                         }
                     }
                     Ok(None) => {}
@@ -1188,7 +1189,7 @@ fn create_surface_under(
         );
     }
     let value = hwnd as isize;
-    eprintln!(
+    diag_log(&format!(
         "native surface created: hwnd={value:#x} parent={:#x} ex_style={:#x} rect=({}, {}, {}, {})",
         parent as isize,
         video_surface_ex_style(),
@@ -1196,14 +1197,18 @@ fn create_surface_under(
         y,
         width,
         height
-    );
+    ));
     match D3d11Presenter::new(value, width, height) {
         Ok(presenter) => {
-            eprintln!("native presenter initialized: hwnd={value:#x} {width}x{height}");
+            diag_log(&format!(
+                "native presenter initialized: hwnd={value:#x} {width}x{height}"
+            ));
             Ok((value, presenter))
         }
         Err(error) => {
-            eprintln!("native presenter init failed: hwnd={value:#x} {error}");
+            diag_log(&format!(
+                "native presenter init FAILED: hwnd={value:#x} {error}"
+            ));
             unsafe {
                 DestroyWindow(hwnd);
             }
@@ -1370,6 +1375,10 @@ pub fn device_console_start_native_scrcpy(
     } else {
         configured_mode
     };
+    diag_log(&format!(
+        "RENDERER configured={configured_mode:?} has_presenter={has_presenter} -> stream_mode={stream_mode:?} fallback_reason={:?}",
+        state.fallback_reason.lock().ok().and_then(|g| g.clone())
+    ));
     let error_app = app.clone();
     let error_cancel = cancel.clone();
     let join = thread::spawn(move || {

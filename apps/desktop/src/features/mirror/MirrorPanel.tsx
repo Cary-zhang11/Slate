@@ -36,9 +36,19 @@ import {
 
 // WebCodecs is the default renderer: it draws into the canvas inside the
 // WebView, so it needs no separate window and mouse/touch input works through
-// ordinary DOM events. Set to true only to experiment with the native D3D11
-// path (which owns a separate top-level window).
-const USE_NATIVE_RENDERER = false;
+// ordinary DOM events.
+//
+// The native D3D11 path is NOT usable in the embedded form: decoding and
+// Present() both succeed (see slate-mirror-diag.log), but the WS_CHILD HWND is
+// not composited above the WebView2 DirectComposition layer, so the screen
+// stays black. Kept behind localStorage "slate.native" = "1" for experiments.
+const USE_NATIVE_RENDERER = (() => {
+  try {
+    return window.localStorage.getItem("slate.native") === "1";
+  } catch {
+    return false;
+  }
+})();
 
 // 物理键盘 → Android keycode（scrcpy 控制协议）。未列出的单字符走 inject text / 剪贴板粘贴。
 const ANDROID_KEY_MAP: Record<string, number> = {
@@ -97,7 +107,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
     setDiag(null);
 
     let stream = null;
-    let renderer = "WebCodecs";
+    // 注意：原生分支成功时不会走下面的回退分支，所以初始值必须是 D3D11，
+    // 否则状态栏会把成功的原生会话误报成 "WebCodecs"。
+    let renderer = USE_NATIVE_RENDERER ? "D3D11" : "WebCodecs";
 
     if (USE_NATIVE_RENDERER) {
       const rect = screenRef.current?.getBoundingClientRect();
