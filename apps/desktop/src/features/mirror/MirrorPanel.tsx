@@ -5,27 +5,55 @@ import {
   type Dispatch,
   type PointerEvent as ReactPointerEvent
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
 import {
   createNativeSurface,
   destroyNativeSurface,
-  GATE_DEVICE_SERIAL,
-  getFallbackReason,
+  expandPanel,
+  lastNativeError,
   nativeKey,
   nativeReleaseInputs,
+  nativeScroll,
   nativeText,
   nativeTouch,
   NATIVE_SCRCPY_SERVER,
   resizeNativeSurface,
+  rotateDevice,
   setRendererMode,
+  setScreenPower,
   startNativeScrcpy,
   stopNativeScrcpy
 } from "../../hooks/useMedia";
+import { listDevices } from "../../hooks/useDevices";
+import { Icon, type IconName } from "../../components/Icon";
 import {
   attachNativeVideo,
   type NativeVideoSession,
-  type NativeVideoStats
+  type NativeVideoStats,
+  type WebCodecsDiagnostics
 } from "../../hooks/useNativeVideo";
+
+// WebCodecs is the default renderer: it draws into the canvas inside the
+// WebView, so it needs no separate window and mouse/touch input works through
+// ordinary DOM events. Set to true only to experiment with the native D3D11
+// path (which owns a separate top-level window).
+const USE_NATIVE_RENDERER = false;
+
+// 物理键盘 → Android keycode（scrcpy 控制协议）。未列出的单字符走 inject text / 剪贴板粘贴。
+const ANDROID_KEY_MAP: Record<string, number> = {
+  Enter: 66,
+  Backspace: 67,
+  Delete: 112,
+  Escape: 4,
+  Tab: 61,
+  ArrowUp: 19,
+  ArrowDown: 20,
+  ArrowLeft: 21,
+  ArrowRight: 22,
+  Home: 3,
+  End: 123
+};
 
 interface Props {
   state: ConsoleState;
@@ -41,8 +69,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const [embedded, setEmbedded] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
   const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
+  const [diag, setDiag] = useState<WebCodecsDiagnostics | null>(null);
   const [textInputOpen, setTextInputOpen] = useState(false);
   const [textInput, setTextInput] = useState("");
+  const [screenOn, setScreenOn] = useState(true);
 
   const embedRealDevice = async () => {
     const canvas = canvasRef.current;
@@ -50,62 +80,69 @@ export function MirrorPanel({ state, dispatch }: Props) {
       feedback("未找到视频画布，无法启动真机视频");
       return;
     }
+
+    // 动态发现设备（阶段 03 根治：不再硬编码串口，设备插拔/切换后自动适配）。
+    const discovered = await listDevices().catch(() => []);
+    const usable = discovered.find(device => device.usable);
+    if (!usable) {
+      feedback("未发现可用的 ADB 设备 · 请连接并授权真机");
+      return;
+    }
+    const serial = usable.serial;
+
     detachVideoRef.current?.();
     detachVideoRef.current = null;
     setVideoSession(null);
     setVideoStats(null);
+    setDiag(null);
 
-    const rect = screenRef.current?.getBoundingClientRect();
     let stream = null;
-    let renderer = "原生";
-    let fallbackReason = "";
+    let renderer = "WebCodecs";
 
-    await setRendererMode("nativePrimary");
-    if (rect && rect.width > 0 && rect.height > 0) {
-      const x = Math.round(rect.left);
-      const y = Math.round(rect.top);
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
-      const surface = await createNativeSurface(x, y, width, height);
-      if (surface) {
-        await resizeNativeSurface(x, y, width, height);
-        stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
-      } else {
-        fallbackReason = (await getFallbackReason()) || "native surface creation failed";
+    if (USE_NATIVE_RENDERER) {
+      const rect = screenRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const x = Math.round(rect.left);
+        const y = Math.round(rect.top);
+        const width = Math.round(rect.width);
+        const height = Math.round(rect.height);
+        await setRendererMode("nativePrimary");
+        const surface = await createNativeSurface(x, y, width, height);
+        if (surface) {
+          await resizeNativeSurface(x, y, width, height);
+          stream = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER);
+        }
       }
-    } else {
-      fallbackReason = "native surface rect unavailable";
+      if (!stream) {
+        await destroyNativeSurface();
+      }
     }
 
     if (!stream) {
-      renderer = "WebCodecs 回退";
-      if (!fallbackReason) {
-        fallbackReason = (await getFallbackReason()) || "native stream failed";
-      }
+      renderer = "WebCodecs";
       await setRendererMode("webCodecsFallback");
       await destroyNativeSurface();
       try {
         detachVideoRef.current = await attachNativeVideo(canvas, {
           onSession: (session) => setVideoSession(session),
-          onStats: (stats) => setVideoStats(stats)
+          onStats: (stats) => setVideoStats(stats),
+          onDiagnostics: (value) => setDiag(value)
         });
       } catch (error) {
-        feedback(`WebCodecs 初始化失败 · ${fallbackReason} · ${String(error)}`);
+        feedback(`WebCodecs 初始化失败 · ${String(error)}`);
         return;
       }
-      stream = await startNativeScrcpy(GATE_DEVICE_SERIAL, NATIVE_SCRCPY_SERVER);
+      stream = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER);
     }
 
     if (!stream) {
       detachVideoRef.current?.();
       detachVideoRef.current = null;
-      feedback(`H.264 视频流启动失败 · ${fallbackReason} · 请检查 ADB 与 scrcpy server`);
+      feedback("H.264 视频流启动失败 · 请检查 ADB 与 scrcpy server");
       return;
     }
     setEmbedded(true);
-    feedback(
-      `${renderer}真机视频已启动 · ${fallbackReason ? `原生失败原因：${fallbackReason} · ` : ""}${stream.scid} · 主机端口 ${stream.port}`
-    );
+    feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port} · 键盘/鼠标可直接操作`);
   };
 
   const stopRealDevice = async () => {
@@ -116,6 +153,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     setEmbedded(false);
     setVideoSession(null);
     setVideoStats(null);
+    setDiag(null);
     feedback(
       streamStopped && stopped
         ? "原生视频流与 surface 已停止"
@@ -123,7 +161,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     );
   };
 
-  const nativePoint = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+  const nativePoint = (event: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
     const width = videoSession?.width ?? videoStats?.width ?? 1080;
     const height = videoSession?.height ?? videoStats?.height ?? 2340;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -137,17 +175,42 @@ export function MirrorPanel({ state, dispatch }: Props) {
     event.preventDefault();
     const point = nativePoint(event);
     const ok = await nativeTouch(action, point.x, point.y, 0);
-    if (!ok) feedback("设备触摸注入失败");
+    if (!ok) {
+      // 控制通道已断/未连接时继续点击毫无意义：复位到未投屏态，提示重新投屏。
+      if (/control|not connected|write/i.test(lastNativeError)) {
+        detachVideoRef.current?.();
+        detachVideoRef.current = null;
+        void stopNativeScrcpy();
+        setEmbedded(false);
+        setVideoSession(null);
+        setVideoStats(null);
+        setDiag(null);
+        feedback(`投屏控制通道已断开 · ${lastNativeError} · 请重新启动投屏`);
+      } else {
+        feedback(`设备触摸注入失败 · ${lastNativeError}`);
+      }
+    }
   };
 
-  const tapKey = async (keycode: number, label: string) => {
+  const tapKey = async (keycode: number, label: string, onOk?: () => void) => {
     if (!embedded) {
       feedback("请先启动真机视频");
       return;
     }
     const down = await nativeKey("down", keycode);
     const up = await nativeKey("up", keycode);
+    if (down && up) onOk?.();
     feedback(down && up ? `${label} 已注入` : `${label} 注入失败`);
+  };
+
+  // 真实设备控制操作（需投屏中）：统一做 embedded 校验与结果反馈。
+  const runDeviceAction = async (label: string, fn: () => Promise<boolean>) => {
+    if (!embedded) {
+      feedback("请先启动真机视频");
+      return;
+    }
+    const ok = await fn();
+    feedback(ok ? `${label}已执行` : `${label}失败`);
   };
 
   const submitText = async () => {
@@ -178,6 +241,41 @@ export function MirrorPanel({ state, dispatch }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  // 投屏后键盘直接操作真机：功能键映射为 Android keycode，可打印字符（含中文）走文本/剪贴板注入。
+  useEffect(() => {
+    if (!embedded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (textInputOpen || event.isComposing) return;
+      // Ctrl+V：把电脑剪贴板文本粘贴到手机（走 scrcpy set_clipboard+paste / inject_text）
+      if ((event.ctrlKey || event.metaKey) && (event.key === "v" || event.key === "V")) {
+        event.preventDefault();
+        void navigator.clipboard
+          .readText()
+          .then((text) => {
+            if (text) void nativeText(text);
+            else feedback("系统剪贴板为空");
+          })
+          .catch(() => feedback("无法读取系统剪贴板 · 请用注入文本框"));
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const keycode = ANDROID_KEY_MAP[event.key];
+      if (keycode !== undefined) {
+        event.preventDefault();
+        void nativeKey("down", keycode).then((down) => {
+          if (down) void nativeKey("up", keycode);
+        });
+        return;
+      }
+      if (event.key.length === 1) {
+        event.preventDefault();
+        void nativeText(event.key);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [embedded, textInputOpen]);
+
   useEffect(() => {
     const releaseInputs = () => {
       if (!embedded) return;
@@ -197,7 +295,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
   }, [embedded]);
 
   useEffect(() => {
-    if (!embedded) return;
+    if (!embedded || !USE_NATIVE_RENDERER) return;
     const rect = screenRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     void resizeNativeSurface(
@@ -210,8 +308,37 @@ export function MirrorPanel({ state, dispatch }: Props) {
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 
-  const pill = (label: string, action: () => void, className = "") => (
-    <button type="button" className={className} onClick={action}>{label}</button>
+  // 投屏流在后端意外结束（server 退出 / 控制通道断开）时立即提示并回到未投屏态，
+  // 避免界面停留在"看似投屏中"但每次操作都报错的死流状态。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<string>("native-video-error", ({ payload }) => {
+      // 必须真正停掉后端流：否则旧会话的 adb reverse 隧道和 server 残留，
+      // 下一次投屏会连到旧连接上，表现为反复自动断开。
+      void stopNativeScrcpy();
+      setEmbedded(false);
+      setVideoSession(null);
+      setVideoStats(null);
+      setDiag(null);
+      feedback(`投屏流已中断 · ${payload} · 请重新启动投屏`);
+    }).then(fn => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  // 投屏中手机框宽高比跟随真实视频（设备旋转后自动横屏），避免横屏画面被竖框拉伸。
+  const videoLandscape = !!videoSession && videoSession.width > videoSession.height;
+  const landscape = embedded ? videoLandscape : state.rotated;
+  const frameAspect =
+    embedded && videoSession ? `${videoSession.width} / ${videoSession.height}` : undefined;
+
+  const pill = (icon: IconName, label: string, action: () => void, className = "") => (
+    <button type="button" className={className} aria-label={label} title={label} onClick={action}>
+      <Icon name={icon} />
+    </button>
   );
 
   return (
@@ -222,15 +349,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
           <small>{device.os} · {device.transport} · 演示设备</small>
         </div>
         <div className="dc-head-actions">
-          <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}>◧</button>
-          <button type="button" className="dc-round" aria-label="显示或隐藏 Inspector" title="Inspector" onClick={() => dispatch({ type: "toggle-inspector" })}>◨</button>
+          <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}><Icon name="sidebar" /></button>
+          <button type="button" className="dc-round" aria-label="显示或隐藏 Inspector" title="Inspector" onClick={() => dispatch({ type: "toggle-inspector" })}><Icon name="inspector" /></button>
         </div>
       </header>
 
       <div className="dc-mirror-space">
         <div
-          className={state.rotated ? "dc-phone landscape" : "dc-phone"}
-          style={{ width: `${Math.round(213 * state.zoom)}px` }}
+          className={landscape ? "dc-phone landscape" : "dc-phone"}
+          style={{
+            transform: `scale(${state.zoom})`,
+            ...(frameAspect ? { aspectRatio: frameAspect } : null)
+          }}
           aria-label="示例设备画面"
         >
           <div className="dc-screen" ref={screenRef}>
@@ -254,15 +384,38 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 void sendTouch("down", event);
               }}
               onPointerMove={(event) => {
-                if (event.buttons !== 1) return;
+                // 用 pointercapture 下 buttons 可能为 0（某些设备/触控板），
+                // 改判"是否处于按下状态"而不是严格等 1，避免拖动突然中断丢 UP 之外的空转。
+                if (event.buttons === 0 && event.pressure === 0) return;
                 void sendTouch("move", event);
               }}
               onPointerUp={(event) => {
                 void sendTouch("up", event);
-                event.currentTarget.releasePointerCapture(event.pointerId);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  event.currentTarget.releasePointerCapture(event.pointerId);
+                }
               }}
               onPointerCancel={(event) => {
                 void sendTouch("up", event);
+              }}
+              onLostPointerCapture={(event) => {
+                // 窗口失焦/指针被系统收走时不会触发 pointerup，必须补发 UP，
+                // 否则设备端手指永远按着，之后完全无法触屏。
+                void sendTouch("up", event);
+              }}
+              onWheel={(event) => {
+                if (!embedded) return;
+                event.preventDefault();
+                const point = nativePoint(event);
+                // 滚轮位移转 16.16 定点数；向下滚 deltaY>0 → 内容下移取负。
+                const vscroll = Math.max(-1, Math.min(1, -event.deltaY / 100)) * 65536;
+                const hscroll = Math.max(-1, Math.min(1, -event.deltaX / 100)) * 65536;
+                void nativeScroll(point.x, point.y, hscroll, vscroll);
+              }}
+              onContextMenu={(event) => {
+                if (!embedded) return;
+                event.preventDefault();
+                void tapKey(4, "返回键");
               }}
             />
             {videoStats && (
@@ -284,6 +437,29 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 }}
               >
                 {videoStats.width}x{videoStats.height} · 包 {videoStats.packets} · 发 {videoStats.emitted} · 丢 {videoStats.dropped}
+              </div>
+            )}
+            {diag && (
+              <div
+                style={{
+                  position: "absolute",
+                  left: 6,
+                  top: videoStats ? 40 : 6,
+                  zIndex: 9,
+                  maxWidth: "calc(100% - 12px)",
+                  padding: "3px 6px",
+                  borderRadius: 6,
+                  background: "rgba(0, 0, 0, 0.68)",
+                  color: "#fff",
+                  fontSize: 9,
+                  lineHeight: 1.4,
+                  pointerEvents: "none",
+                  whiteSpace: "normal"
+                }}
+              >
+                解 {diag.fps.toFixed(1)}fps · 帧距 p95 {diag.p95FrameIntervalMs.toFixed(1)}ms
+                <br />队列峰 {diag.queuePeak} · 绘制累计 {diag.drawMsTotal.toFixed(0)}ms · 包/秒 {diag.packetsPerSec.toFixed(0)}
+                <br />读包 p95 {diag.rustReadP95Ms.toFixed(1)}ms · 投递均 {diag.rustEmitAvgMs.toFixed(2)}ms · 读/秒 {diag.rustReadPerSec.toFixed(0)}
               </div>
             )}
             <div className="dc-phone-status"><span>9:41</span><span>5G</span></div>
@@ -315,11 +491,11 @@ export function MirrorPanel({ state, dispatch }: Props) {
         </div>
 
         <div className="dc-zoom">
-          {pill(embedded ? "停" : "真", embedded ? stopRealDevice : embedRealDevice, "dc-zoom-button")}
-          {pill("键", () => setTextInputOpen((open) => !open), "dc-zoom-button")}
-          {pill("+", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
-          {pill("适", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
-          {pill("−", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
+          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动实机投屏", embedded ? stopRealDevice : embedRealDevice, "dc-zoom-button")}
+          {pill("keyboard", "注入文本", () => setTextInputOpen((open) => !open), "dc-zoom-button")}
+          {pill("zoomIn", "放大", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
+          {pill("maximize", "适应屏幕", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
+          {pill("zoomOut", "缩小", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
         </div>
 
         {textInputOpen && (
@@ -370,17 +546,34 @@ export function MirrorPanel({ state, dispatch }: Props) {
           <span data-live>{state.recording ? "REC" : "Live"}</span>
         </span>
         <div className="dc-pill">
-          {pill("返回", () => void tapKey(4, "返回键"))}
-          {pill("主页", () => void tapKey(3, "主页键"))}
-          {pill("最近", () => void tapKey(187, "最近任务键"))}
+          {pill("back", "返回键", () => void tapKey(4, "返回键"))}
+          {pill("home", "主页键", () => void tapKey(3, "主页键"))}
+          {pill("recent", "最近任务", () => void tapKey(187, "最近任务键"))}
         </div>
         <div className="dc-pill">
-          {pill("截图", () => dispatch({ type: "capture" }))}
-          {pill("录制", () => dispatch({ type: "record" }), state.recording ? "recording" : "")}
+          {pill("camera", "截图", () => dispatch({ type: "capture" }))}
+          {pill("record", state.recording ? "停止录制" : "录制", () => dispatch({ type: "record" }), state.recording ? "recording" : "")}
         </div>
         <div className="dc-pill">
-          {pill("旋转", () => dispatch({ type: "rotate" }))}
-          {pill("MCP", () => dispatch({ type: "tab", value: "mcp" }))}
+          {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
+          {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"))}
+          {pill("power", "电源键", () => void tapKey(26, "电源键", () => setScreenOn(on => !on)))}
+          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", () => expandPanel("notification")))}
+          {pill(
+            screenOn ? "moon" : "sun",
+            screenOn ? "息屏" : "亮屏",
+            () =>
+              void runDeviceAction(screenOn ? "息屏" : "亮屏", async () => {
+                const next = !screenOn;
+                const ok = await setScreenPower(next);
+                if (ok) setScreenOn(next);
+                return ok;
+              })
+          )}
+        </div>
+        <div className="dc-pill">
+          {pill("rotate", "旋转设备", () => void runDeviceAction("旋转", rotateDevice))}
+          {pill("mcp", "MCP 配置", () => dispatch({ type: "tab", value: "mcp" }))}
         </div>
       </footer>
     </main>

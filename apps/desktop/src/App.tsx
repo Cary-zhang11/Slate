@@ -1,4 +1,6 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useReducer, useState, type CSSProperties, type MouseEvent } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { DeviceList } from "./features/devices/DeviceList";
 import { Inspector } from "./features/inspector/Inspector";
 import { MirrorPanel } from "./features/mirror/MirrorPanel";
@@ -11,9 +13,35 @@ const FALLBACK_STATUS: AppStatus = {
   devicesReady: false
 };
 
+const appWindow = getCurrentWindow();
+
+const startTitlebarDrag = (event: MouseEvent<HTMLElement>) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("button, select, input, a")) return;
+  void appWindow.startDragging();
+};
+
 export default function App() {
   const [state, dispatch] = useReducer(consoleReducer, initialState);
   const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
+
+  const handleResizeStart = (event: MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const aside = event.currentTarget.parentElement;
+    if (!aside) return;
+    const startX = event.clientX;
+    const startWidth = aside.offsetWidth;
+    const onMove = (ev: globalThis.MouseEvent) => {
+      setSidebarWidth(Math.min(420, Math.max(150, startWidth + ev.clientX - startX)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -45,7 +73,7 @@ export default function App() {
       data-contrast={state.contrast ? "true" : "false"}
       data-motion={state.motion ? "reduce" : "normal"}
     >
-      <div className="dc-systembar">
+      <div className="dc-systembar" onMouseDown={startTitlebarDrag}>
         <div className="dc-brand">
           <span className="dc-lights" aria-hidden="true"><i /><i /><i /></span>
           <span aria-hidden="true">▦</span>
@@ -61,12 +89,19 @@ export default function App() {
             <option value="windows">Windows</option>
             <option value="mac">macOS</option>
           </select>
-          <span className="dc-window-controls" aria-hidden="true"><span>−</span><span>□</span><span>×</span></span>
+          <div className="dc-window-controls">
+            <button type="button" aria-label="最小化" title="最小化" onClick={() => void invoke("device_console_minimize_window")}>−</button>
+            <button type="button" aria-label="最大化" title="最大化" onClick={() => void appWindow.toggleMaximize()}>□</button>
+            <button type="button" aria-label="关闭" title="关闭" onClick={() => void appWindow.close()}>×</button>
+          </div>
         </div>
       </div>
 
-      <div className={workspaceClass}>
-        <DeviceList state={state} dispatch={dispatch} />
+      <div
+        className={workspaceClass}
+        style={sidebarWidth ? ({ "--dc-sidebar-width": `${sidebarWidth}px` } as CSSProperties) : undefined}
+      >
+        <DeviceList state={state} dispatch={dispatch} onResizeStart={handleResizeStart} />
         <MirrorPanel state={state} dispatch={dispatch} />
         <Inspector state={state} dispatch={dispatch} />
       </div>

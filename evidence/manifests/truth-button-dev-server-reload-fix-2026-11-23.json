@@ -1,0 +1,34 @@
+{
+  "id": "truth-button-dev-server-reload-fix-2026-11-23",
+  "date": "2026-11-23",
+  "status": "fixed-and-verified",
+  "symptom": "用户报告：启动之后『真』按钮没法点了（投屏启动按钮无响应）。",
+  "rootCause": "用户运行的是 debug 构建的目标 exe（`target/debug/device-console-app.exe`）。Tauri 2 的 debug 构建在直接运行（不经过 `tauri dev`）时，主窗口从 dev server（`http://127.0.0.1:1420`）加载前端，而当时没有 dev server 运行 → WebView2 显示 `ERR_CONNECTION_REFUSED`（『嗯… 无法访问此页面』错误页）。前端 JS 根本未加载，`<button>真`（`MirrorPanel` 的投屏按钮）没有被渲染出来，F9 的 keydown 监听也未注册，因此点击/按键都无响应。这不是投屏流或解码器问题，而是前端资源加载方式问题。",
+  "evidenceOfRootCause": {
+    "uiaInspection": "WebView2 窗口 UIA 树为 Edge 错误页：Document name='127.0.0.1'，Text『嗯… 无法访问此页面』『拒绝连接』『ERR_CONNECTION_REFUSED』，仅暴露一个 name='刷新' 的按钮",
+    "logEmpty": "debug 进程 stderr 日志 0 字节（listDevices 从未被调用，证明前端 JS 未执行）",
+    "portCheck": "1420 端口无任何监听、无 node/vite 进程、无 TAURI_* 环境变量"
+  },
+  "fix": "改用 release 构建运行：`cargo build --release -p device-console-app`（tauri-build 将 `../dist` 前端资源打包进二进制，运行时走 `tauri://localhost` 协议加载，不依赖 dev server）。前端 `MirrorPanel` 已含动态设备发现（上一修复），故同时验证了串口动态发现与投屏启动。",
+  "verification": {
+    "device": "HONOR NTH-AN00 (Android 12 / API 31, serial AN2FUT1B24002507)",
+    "runtimeLog": [
+      "device discovery: 1 device(s) -> AN2FUT1B24002507=device",
+      "device info: serial=AN2FUT1B24002507 model=Some(\"NTH-AN00\") api=Some(\"31\") release=Some(\"12\") density=Some(\"480\") size=Some(1080)xSome(2340)",
+      "native video stream connected: h264 1080x2340",
+      "native packet 1..3（SPS 配置 + I 帧 + P 帧，零错误）"
+    ],
+    "uiaButtons": "『真』按钮存在且 enabled=True；点击后按钮变为『停』，投屏流连接",
+    "logPath": "evidence/local/release-load.stderr.log",
+    "logSha256": "E93BD0DF49CA1BF0BCF3C33935F3DBD72550CEB97AD4FD4A56D00648FA84FA6B"
+  },
+  "verified": [
+    "release 构建前端从打包资源正常加载（UIA 渲染出设备列表/手机框/Inspector）",
+    "『真』按钮可点击且触发投屏，流连接成功（1080x2340）",
+    "投屏链路完整：点击 → listDevices 动态发现 → 设备信息 → scrcpy 流连接"
+  ],
+  "notVerified": [
+    "canvas 画面视觉渲染（自动化环境无交互桌面截图受限）"
+  ],
+  "operationalNote": "开发迭代应使用 `tauri dev`（自动启动 vite dev server + HMR）；给用户演示/验证应使用 release 构建（`cargo build --release` 或 `tauri build`）。直接运行 debug exe 而不启动 dev server 会白屏，这是 Tauri 2 的标准行为而非产品缺陷。"
+}

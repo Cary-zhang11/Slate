@@ -1,0 +1,39 @@
+{
+  "id": "display-and-adb-coexistence-2026-11-23",
+  "date": "2026-11-23",
+  "status": "partial-dpi-readonly-adb-coexistence-observed",
+  "goal": "阶段 01W 的 DPI 坐标一致性与 ADB 共存检查。",
+  "display": {
+    "primaryScreenBounds": "1920x1080",
+    "workingArea": "1920x1032",
+    "registryLogPixels": 192,
+    "effectiveScaling": "100% (Bounds 与物理像素一致，registry 值不代表应用实际缩放)",
+    "note": "之前把 LogPixels=192 误判为 200% 缩放是错误假设；实际应用运行在 100%。WebCodecs 路径用 DOM getBoundingClientRect() 按 CSS 像素换算，不依赖宿主 DPI 硬编码。",
+    "dpiLevelsTested": ["100% (当前)"],
+    "dpiLevelsNotTested": ["125%", "150%", "200%", "多屏混合 DPI"],
+    "blockedReason": "切换系统显示缩放属于修改宿主系统设置，roadmap 明确不默认授权；需用户在测试环境自行切换后回归。"
+  },
+  "adbCoexistence": {
+    "device": "AN2FUT1B24002507 (HONOR NTH-AN00, Android 12)",
+    "externalAdbProcessesSeen": true,
+    "forwardList": "空",
+    "reverseListCount": 8,
+    "reverseListPattern": "localabstract:scrcpy_<scid> tcp:<port>",
+    "observation": "投屏运行期间，外部 adb 命令（uiautomator dump、am start、input swipe）可并发执行并成功回读设备状态，说明本产品会话未独占/重置 ADB。",
+    "finding": "adb reverse --list 残留 8 条 scrcpy_* 反向转发。video_surface.rs 的启动前与 cleanup 均调用 reverse --remove，但开发模式热重载/进程强杀（exit 0xffffffff）会绕过 cleanup 闭包，导致转发累积。",
+    "cleanupDecision": "这些 scrcpy_* 转发来自历次测试会话，但无法逐条证明归属，按 roadmap『不删除非本产品创建的转发』原则未清理，仅记录为发现。",
+    "productGap": "进程异常终止时的 reverse 清理缺口未被现有 cleanup 覆盖；正常 stop 路径有清理调用。"
+  },
+  "verified": [
+    "当前 100% 缩放下投屏、触摸、文本注入与 UIAutomator 回读均可并发工作",
+    "投屏期间外部 ADB 命令未被重置或拒绝",
+    "正常停止路径在代码中包含 adb reverse --remove"
+  ],
+  "notVerified": [
+    "125/150/200% 与多屏混合 DPI 下的坐标一致性（阻断：需授权改系统缩放）",
+    "旋转后 canvas 坐标与触点映射",
+    "进程被强杀后遗留 reverse 的自动回收机制",
+    "标准用户安装包下的 ADB 共存与退出清理"
+  ],
+  "conclusion": "100% 缩放与 ADB 并发可用；DPI 多档位因需改系统设置保持 BLOCKED，不伪造通过。发现进程强杀时 scrcpy reverse 转发残留的产品缺口，正常 stop 路径有清理，异常退出回收留待后续。"
+}

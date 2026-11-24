@@ -1,0 +1,34 @@
+{
+  "id": "onescreen-layout-overflow-fix-2026-11-23",
+  "status": "verified",
+  "createdAt": "2026-11-23",
+  "severity": "ui-defect",
+  "summary": "应用界面整体上下滚动，无法一屏展示。手机框由 213px 增大到 320px 后内容总高度超过 900px 视口。",
+  "rootCause": [
+    ".dc-demo 使用 min-height:100vh，内容可撑破视口高度",
+    ".dc-workspace 固定 min-height:720px",
+    ".dc-mirror-space 固定 min-height:492px",
+    ".dc-phone 用固定 width 驱动高度（320px→687px），且 grid + height:100% 存在百分比高度循环依赖，回落为内容固有高度（821px）",
+    ".dc-workspace 的 grid 单行高度为 auto，由内容撑开而非受视口约束"
+  ],
+  "fix": [
+    ".dc-demo: height:100vh + display:flex + flex-direction:column + overflow:hidden",
+    ".dc-workspace: flex:1 1 0 + grid-template-rows:minmax(0,1fr) + min-height:0",
+    ".dc-sidebar/.dc-center/.dc-inspector: 加 min-height:0（grid item 可收缩，避免 auto min-size 撑大行高）",
+    ".dc-mirror-space: display:flex + align/justify center + min-height:0 + overflow:hidden（替代 grid，解除高度循环）",
+    ".dc-phone: 改为 height:100% 高度驱动 + width:auto + aspect-ratio，自适应镜像区可用高度",
+    "zoom 由 width 缩放改为 transform:scale（transform-origin center），landscape 改为 width:100% height:auto",
+    "媒体查询 .dc-phone width:190px → max-width:100%"
+  ],
+  "verification": {
+    "phoneBox": "302x645 (之前 384x821 溢出) · 完整在 1456x939 窗口内，bottom=942 < 窗口 bottom=1080",
+    "toolbar": "返回键/旋转/MCP 配置 按钮 bottom=1007，全部可见",
+    "mirror": "点击「启动实机投屏」→ device discovery AN2FUT1B24002507 → h264 1080x2340 流连接 → 按钮变「停止投屏」",
+    "zoom": "scale(1)→302x645，放大(+0.1)→332x709，适应屏幕→302x645 恢复正确",
+    "evidence": "evidence/local/onescreen3.stderr.log (sha256 49C0D118D58DDFB22A92E67A194044B7F4B99025E0935E743464CF445A80908F)"
+  },
+  "filesChanged": [
+    "apps/desktop/src/styles.css",
+    "apps/desktop/src/features/mirror/MirrorPanel.tsx"
+  ]
+}

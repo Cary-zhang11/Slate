@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export const GATE_DEVICE_SERIAL = "AN2FUT1B24002507";
+export const GATE_DEVICE_SERIAL = "XWN0221608022027";
 export const NATIVE_SCRCPY_SERVER =
   "D:/Slate/evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy-server";
 
@@ -95,6 +95,9 @@ export async function stopNativeScrcpy(): Promise<boolean> {
   }
 }
 
+// 最近一次触摸注入失败的真实原因（之前被吞掉，界面只显示笼统"注入失败"）。
+export let lastNativeError = "";
+
 export async function nativeTouch(
   action: "down" | "move" | "up",
   x: number,
@@ -109,7 +112,8 @@ export async function nativeTouch(
       pointerId
     });
     return value === true;
-  } catch {
+  } catch (error) {
+    lastNativeError = String(error);
     return false;
   }
 }
@@ -130,6 +134,64 @@ export async function nativeKey(action: "down" | "up", keycode: number): Promise
 export async function nativeText(text: string): Promise<boolean> {
   try {
     const value = await invoke<boolean>("device_console_native_text", { text });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+// 滚轮注入：hscroll/vscroll 为 16.16 定点数（1.0 == 65536）。
+export async function nativeScroll(
+  x: number,
+  y: number,
+  hscroll: number,
+  vscroll: number
+): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_native_scroll", {
+      x: Math.round(x),
+      y: Math.round(y),
+      hscroll: Math.round(hscroll),
+      vscroll: Math.round(vscroll)
+    });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function expandPanel(
+  kind: "notification" | "settings" | "collapse"
+): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_expand_panel", { kind });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function setScreenPower(on: boolean): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_set_screen_power", { on });
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function rotateDevice(): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_rotate_device");
+    return value === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getClipboard(): Promise<boolean> {
+  try {
+    const value = await invoke<boolean>("device_console_get_clipboard");
     return value === true;
   } catch {
     return false;

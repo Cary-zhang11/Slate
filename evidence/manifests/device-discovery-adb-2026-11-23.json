@@ -1,0 +1,41 @@
+{
+  "id": "device-discovery-adb-2026-11-23",
+  "date": "2026-11-23",
+  "status": "real-adb-devices-wired-gui-verified-readonly",
+  "goal": "阶段 03 第一步：把 android crate 的 ADB 设备状态分层接到 Tauri，前端设备列表从演示数据升级为真实 `adb devices` 只读发现。",
+  "backend": {
+    "newFile": "apps/desktop/src-tauri/src/device_discovery.rs",
+    "command": "device_console_list_devices",
+    "behavior": "执行 `adb devices`，用 device_console_android::discovery::parse_adb_devices 解析 transport 状态（device/offline/unauthorized/recovery/sideload/no permissions/unknown），投影为 {serial, state, usable} 返回。只读，不改设备状态。",
+    "diagnostics": "命令执行时 eprintln 输出发现的 serial=state 列表（诊断来源可见）。",
+    "dependency": "apps/desktop/src-tauri/Cargo.toml 新增 device-console-android"
+  },
+  "frontend": {
+    "newFile": "apps/desktop/src/hooks/useDevices.ts",
+    "hook": "listDevices() -> invoke<DiscoveredDeviceView[]>(\"device_console_list_devices\")",
+    "ui": "features/devices/DeviceList.tsx 在侧栏新增『已连接设备 · 真实』分组，挂载时 useEffect 调用 listDevices 并显示 serial / state / 可用或受限；演示设备分组保留不动。"
+  },
+  "verification": {
+    "device": "HUAWEI OCE-AN10 (Android 12 / API 31)",
+    "adbDevices": "XWN0221608022027\tdevice",
+    "runtimeLog": "device discovery: 1 device(s) -> XWN0221608022027=device",
+    "logPath": "evidence/local/device-discovery2.stderr.log",
+    "logSha256": "DFD9C03B9758798B7F8B7D87CC8FD24D4B563CABD21B02967CD6768DDA508397"
+  },
+  "tests": {
+    "android_crate": "parse_adb_devices / DeviceState 纯函数测试覆盖",
+    "app_lib": "10 passed（含新增 maps_discovered_devices_to_views）"
+  },
+  "verified": [
+    "前端挂载即调用 device_console_list_devices（日志出现即证明 invoke 链路打通）",
+    "后端真实执行 adb devices 并解析出 XWN0221608022027=device（可用）",
+    "serial/state/usable 投影正确",
+    "只读，不改变设备或 ADB 状态"
+  ],
+  "notVerified": [
+    "前端 DeviceList 的视觉渲染（截图因 WebView2 硬件加速内容无法被 PrintWindow 捕获，跑批环境无交互桌面）",
+    "offline/unauthorized/no permissions 等非 device 状态的真实设备单机复现（需真实异常设备）",
+    "设备信息白名单（型号/API/density 等）仍为演示数据，阶段 03 后续接入"
+  ],
+  "conclusion": "ADB 设备发现的真实只读接线已端到端打通（前端 hook → Tauri 命令 → adb devices → 状态分层解析 → UI 数据）。视觉渲染因环境限制未截图确认，状态分层已由运行时日志确证。"
+}

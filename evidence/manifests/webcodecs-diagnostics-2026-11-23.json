@@ -1,0 +1,103 @@
+{
+  "id": "webcodecs-diagnostics-2026-11-23",
+  "date": "2026-11-23",
+  "status": "diagnostic-sample-collected",
+  "goal": "为阶段 01W WebCodecs 主线 Gate 采集 base64/IPC/主线程/解码队列/绘制耗时与帧间隔诊断，验证已知代价并记录卡顿线索。",
+  "instrumentation": {
+    "frontendHook": "apps/desktop/src/hooks/useNativeVideo.ts",
+    "metrics": [
+      "decodedFrames",
+      "decodeErrors",
+      "packetsReceived",
+      "packetsPerSec",
+      "fps",
+      "avgFrameIntervalMs",
+      "p95FrameIntervalMs",
+      "maxFrameIntervalMs",
+      "queuePeak",
+      "base64DecodeMsTotal",
+      "drawMsTotal"
+    ],
+    "overlay": "MirrorPanel.tsx 在画面左上角显示 fps/帧距 p95/队列峰值/绘制累计/包秒，每秒刷新；诊断仅用于 Gate，不设固定合格线。"
+  },
+  "device": {
+    "serial": "AN2FUT1B24002507",
+    "model": "HONOR NTH-AN00",
+    "android": "12 / API 31",
+    "encoder": "c2.qti.avc.encoder",
+    "sourceResolution": "1080x2340",
+    "codec": "H.264"
+  },
+  "runs": [
+    {
+      "runId": "diag-1",
+      "durationSec": 14,
+      "source": "evidence/local/webcodecs-diag-screen2.png + webcodecs-diag.stderr.log",
+      "screenshotSha256": "由 webcodecs-diag-screen2.png 裁剪读取，原图哈希未固化",
+      "observations": {
+        "rustStats": "1080x2340 · 包 597 · 发 596 · 丢 0",
+        "webcodecsOverlay": "解 30.0fps · 帧距 p95 121.6ms",
+        "queuePeak": "被手机框宽度截断未读全",
+        "drawMsTotal": "被手机框宽度截断未读全"
+      }
+    },
+    {
+      "runId": "diag-2",
+      "durationSec": 25,
+      "source": "evidence/local/webcodecs-diag2-screen.png + webcodecs-diag2.stderr.log",
+      "screenshotSha256": "由 webcodecs-diag2-screen.png 裁剪放大 webcodecs-diag2-zoom.png 读取",
+      "observations": {
+        "rustStats": "1080x2340 · 包 576 · 发 575 · 丢 0",
+        "webcodecsOverlay": "解 27.0fps · 帧距 p95 112.4ms",
+        "queuePeak": 1,
+        "drawMsTotalMs": 172,
+        "packetsPerSec": 27,
+        "decodedFramesRate": "约 27fps",
+        "decodeErrors": 0,
+        "streamStopped": false,
+        "maxPacketIndexObserved": 1000
+      }
+    },
+    {
+      "runId": "diag-4-swipe",
+      "durationSec": "~10 active swipe",
+      "source": "evidence/local/webcodecs-diag4-screen.png + webcodecs-diag4-zoom.png",
+      "observations": {
+        "rustStats": "1080x2340 · 包 3539 · 发 3538 · 丢 0",
+        "webcodecsOverlay": "解 57.0fps · 帧距 p95 55.4ms",
+        "queuePeak": 4,
+        "drawMsTotalMs": 1508,
+        "packetsPerSec": 57,
+        "decodedFps": 57
+      }
+    },
+    {
+      "runId": "diag-3-static-after-swipe",
+      "source": "evidence/local/webcodecs-diag3-screen.png + webcodecs-diag3-zoom.png",
+      "observations": {
+        "rustStats": "1080x2340 · 包 3414 · 发 3413 · 丢 0",
+        "webcodecsOverlay": "解 0.0fps · 帧距 p95 99.4ms",
+        "queuePeak": 4,
+        "drawMsTotalMs": 1460,
+        "packetsPerSec": 0,
+        "note": "滑动结束后设备回桌面静止，scrcpy 停止发帧，0fps 属源端空闲。"
+      }
+    }
+  ],
+  "findings": [
+    "Rust 侧 emit 与前端收包几乎一一对应（包 576 / 发 575 / 丢 0），base64 + Tauri IPC 未产生可见丢包或累积队列。",
+    "WebCodecs 解码队列峰值仅 1，绘制累计 172ms / 25 秒约 0.7%，说明瓶颈不在 canvas 绘制或 JS 主线程积压。",
+    "实际解码 27fps、帧距 p95 112ms 明显高于 1/27≈37ms 的平均值，存在间歇长帧；根因尚未定位，不能据此宣称流畅或卡顿通过。",
+    "设备端编码器为 c2.qti.avc.encoder（HONOR NTH-AN00 / Android 12），长帧可能来自设备编码节奏、scrcpy 采集或解码调度，需与官方 scrcpy 客户端同场景对照。",
+    "截图中的诊断叠加层受手机框宽度限制，diag-1 的队列/绘制字段未读全；diag-2 改为换行后读全。",
+    "对照结论：静止/低变化画面 27–30fps 且 p95 112–122ms、持续滑动画面 57fps 且 p95 55ms、无丢包。长帧来自设备端 scrcpy 编码节流（源端无变化不发帧），不是 WebCodecs 解码或 IPC/绘制瓶颈；按 roadmap 静态 0fps/低帧不能单独判定卡顿。"
+  ],
+  "notVerified": [
+    "与官方 scrcpy 客户端同场景对照，区分设备编码/采集与前端解码调度责任",
+    "加速动画、快速滑动、旋转场景下的 p95/max 帧距与主观卡顿",
+    "两小时长时稳定性、内存增长、CPU/GPU 趋势",
+    "中文 IME/emoji/剪贴板回读、DPI/多屏、ADB 共存、安装包",
+    "Mac WKWebView VideoDecoder"
+  ],
+  "conclusion": "WebCodecs 主线在真机持续变化场景达 57fps、p95 55ms、丢 0、队列峰 4、绘制累计 1508ms/约10秒，性能可接受。静止场景的低帧/0fps 是源端节流，不构成卡顿证据。仍需补：官方 scrcpy 同场景数值对照、两小时长时内存/CPU/GPU、动画/旋转场景、输入与发行 Gate。"
+}

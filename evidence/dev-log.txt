@@ -1,0 +1,31 @@
+
+> device-console-desktop@0.1.0 tauri
+> tauri dev
+
+     Running BeforeDevCommand (`npm run dev`)
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching d:\Slate\apps\desktop\src-tauri for changes...
+        Info Watching D:\Slate\crates\android for changes...
+        Info Watching D:\Slate\crates\domain for changes...
+        Info Watching D:\Slate\crates\mcp-bridge for changes...
+        Info Watching D:\Slate\crates\session for changes...
+        Info Watching D:\Slate\crates\host-macos for changes...
+        Info Watching D:\Slate\crates\host-windows for changes...
+
+> device-console-desktop@0.1.0 dev
+> vite
+
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 1.13s
+[1m[92m     Running[0m `d:\Slate\target\debug\device-console-app.exe`
+[2m10:36:02[22m [36m[1m[vite][22m[39m [90m[2m(client)[22m[39m Re-optimizing dependencies because vite config has changed
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, 10.168.152.129:5555=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, 10.168.152.129:5555=device
+
+  [32m[1mVITE[22m v6.4.6[39m  [2mready in [0m[1m4806[22m[2m[0m ms[22m
+
+  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m1420[22m/[39m
+[2m  [32m➜[39m  [1mNetwork[22m[2m: use [22m[1m--host[22m[2m to expose[22m
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340)
+[minimize] hwnd = 0x5321fc6 requested
+
+[1m[91merror[0m: process didn't exit successfully: `d:\Slate\target\debug\device-console-app.exe` (exit code: 0xffffffff)

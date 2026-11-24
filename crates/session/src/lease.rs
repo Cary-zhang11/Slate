@@ -28,6 +28,10 @@ impl ControlLease {
         &self.holder
     }
 
+    pub fn expires_at(&self) -> u64 {
+        self.expires_at
+    }
+
     pub fn is_expired(&self, now: u64) -> bool {
         now >= self.expires_at
     }

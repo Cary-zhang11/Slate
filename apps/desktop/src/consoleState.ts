@@ -1,4 +1,5 @@
 import type { RendererMode } from "./hooks/useMedia";
+import type { IconName } from "./components/Icon";
 
 export type HostPreview = "windows" | "mac";
 export type DeviceKey = "android" | "avd" | "iphone" | "simulator" | "ipad";
@@ -25,7 +26,7 @@ export interface DeviceInfo {
   codec: string;
   app: string;
   bundleId: string;
-  icon: string;
+  icon: IconName;
 }
 
 export interface ActivityEvent {
@@ -59,7 +60,7 @@ export interface ConsoleState {
 
 export interface TabDefinition {
   id: InspectorTab;
-  icon: string;
+  icon: IconName;
   label: string;
 }
 
@@ -77,7 +78,7 @@ export const DEVICES: Record<DeviceKey, DeviceInfo> = {
     codec: "H.264",
     app: "Sample Android",
     bundleId: "com.example.android",
-    icon: "机"
+    icon: "phone"
   },
   avd: {
     name: "Pixel 8 API 35",
@@ -92,7 +93,7 @@ export const DEVICES: Record<DeviceKey, DeviceInfo> = {
     codec: "H.264",
     app: "Sample Android",
     bundleId: "com.example.android",
-    icon: "仿"
+    icon: "monitor"
   },
   iphone: {
     name: "iPhone",
@@ -107,7 +108,7 @@ export const DEVICES: Record<DeviceKey, DeviceInfo> = {
     codec: "HEVC",
     app: "Sample iOS",
     bundleId: "com.example.ios",
-    icon: "机"
+    icon: "phone"
   },
   simulator: {
     name: "iPhone Simulator",
@@ -122,7 +123,7 @@ export const DEVICES: Record<DeviceKey, DeviceInfo> = {
     codec: "Native surface",
     app: "Sample iOS",
     bundleId: "com.example.ios",
-    icon: "仿"
+    icon: "monitor"
   },
   ipad: {
     name: "iPad Simulator",
@@ -137,17 +138,17 @@ export const DEVICES: Record<DeviceKey, DeviceInfo> = {
     codec: "Native surface",
     app: "Sample iOS",
     bundleId: "com.example.ios",
-    icon: "板"
+    icon: "tablet"
   }
 };
 
 export const TABS: TabDefinition[] = [
-  { id: "settings", icon: "设", label: "设置" },
-  { id: "info", icon: "信", label: "设备信息" },
-  { id: "apps", icon: "用", label: "应用" },
-  { id: "crashes", icon: "崩", label: "崩溃报告" },
-  { id: "projects", icon: "构", label: "项目构建" },
-  { id: "mcp", icon: "MCP", label: "MCP" }
+  { id: "settings", icon: "settings", label: "设置" },
+  { id: "info", icon: "info", label: "设备信息" },
+  { id: "apps", icon: "apps", label: "应用" },
+  { id: "crashes", icon: "crash", label: "崩溃报告" },
+  { id: "projects", icon: "build", label: "项目构建" },
+  { id: "mcp", icon: "mcp", label: "MCP" }
 ];
 
 export const DEVICE_GROUPS: Record<HostPreview, { physical: DeviceKey[]; simulators: DeviceKey[] }> = {

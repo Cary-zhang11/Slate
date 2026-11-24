@@ -5,6 +5,8 @@ use tauri::Manager;
 
 #[cfg(target_os = "windows")]
 mod media;
+mod device_discovery;
+mod service;
 #[cfg(target_os = "windows")]
 mod video_surface;
 
@@ -140,16 +142,51 @@ fn device_console_tools() -> ToolManifestView {
     }
 }
 
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn device_console_minimize_window(window: tauri::Window) -> Result<(), String> {
+    use raw_window_handle::HasWindowHandle;
+
+    let handle = window.window_handle().map_err(|e| e.to_string())?;
+    let hwnd = match handle.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(h) => h.hwnd.get() as isize,
+        _ => return Err("unsupported window handle".to_string()),
+    };
+
+    // A sync `#[tauri::command]` runs on the main (event-loop) thread. A
+    // synchronous ShowWindow(SW_MINIMIZE) from that thread gets reverted by
+    // tao's own window-flag tracking, so minimize from a dedicated thread —
+    // mirroring the cross-process call that is known to work for this
+    // undecorated WS_POPUP window.
+    std::thread::spawn(move || unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow;
+        // SW_MINIMIZE = 6
+        ShowWindow(hwnd as _, 6);
+    });
+
+    eprintln!("[minimize] hwnd = {hwnd:#x} requested");
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(media::ScrcpyState::default())
+        .manage(service::CommandServiceState::default())
         .manage(video_surface::NativeSurfaceState::default())
         .invoke_handler(tauri::generate_handler![
             device_console_status,
             device_console_features,
             device_console_capabilities,
             device_console_tools,
+            #[cfg(target_os = "windows")]
+            device_console_minimize_window,
+            device_discovery::device_console_list_devices,
+            device_discovery::device_console_device_info,
+            service::device_console_acquire_control,
+            service::device_console_release_control,
+            service::device_console_control_status,
+            service::device_console_invoke_command,
             #[cfg(target_os = "windows")]
             media::device_console_embed_scrcpy,
             #[cfg(target_os = "windows")]
@@ -170,6 +207,16 @@ pub fn run() {
             video_surface::device_console_native_key,
             #[cfg(target_os = "windows")]
             video_surface::device_console_native_text,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_native_scroll,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_expand_panel,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_set_screen_power,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_rotate_device,
+            #[cfg(target_os = "windows")]
+            video_surface::device_console_get_clipboard,
             #[cfg(target_os = "windows")]
             video_surface::device_console_native_release_inputs,
             #[cfg(target_os = "windows")]

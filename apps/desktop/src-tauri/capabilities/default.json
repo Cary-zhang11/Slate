@@ -1,11 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
-  "description": "Allow the main window to listen for scrcpy H.264 packet events.",
+  "description": "Allow the main window to listen for scrcpy H.264 packet events and drive custom window controls (frameless titlebar).",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "core:event:default",
-    "core:event:allow-listen"
+    "core:event:allow-listen",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging"
   ]
 }

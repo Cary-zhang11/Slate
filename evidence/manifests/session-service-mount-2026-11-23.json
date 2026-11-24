@@ -1,0 +1,46 @@
+{
+  "id": "session-service-mount-2026-11-23",
+  "date": "2026-11-23",
+  "status": "command-service-mounted-gui-transport-pending",
+  "goal": "阶段 02 产品服务集成第一步：把 `device-console-session` 的 `CommandService` / `ControlLease` / `CallerGrant` 挂载进 Tauri 运行时，使 GUI 能通过共享授权路径获取控制租约并调用命令。",
+  "code": {
+    "newFile": "apps/desktop/src-tauri/src/service.rs",
+    "service_state": "CommandServiceState { service: Mutex<CommandService>, session: SessionId(\"default\"), lease: Mutex<Option<ControlLease>> }",
+    "standard_commands": [
+      "device.list (scope device.read, non-mutating)",
+      "device.info (scope device.read, non-mutating)",
+      "device.tap (scope device.write, mutating)",
+      "device.key (scope device.write, mutating)",
+      "device.text (scope device.write, mutating)",
+      "device.release (scope device.write, mutating)"
+    ],
+    "grant": "静态 gui-console，scope [device.read, device.write]（真实 grant 签发仍未实现）",
+    "lease_ttl_seconds": 900,
+    "tauri_commands": [
+      "device_console_acquire_control",
+      "device_console_release_control",
+      "device_console_control_status",
+      "device_console_invoke_command"
+    ],
+    "lease_getter": "crates/session/src/lease.rs 新增 expires_at() 访问器（此前状态上报无法读取过期时间）",
+    "cargo_toml": "apps/desktop/src-tauri/Cargo.toml 新增 device-console-session 依赖"
+  },
+  "tests": {
+    "session_crate": "9 passed",
+    "app_lib": "20 passed (含新增 default_state_registers_standard_commands、mutating_command_requires_lease_and_operation)"
+  },
+  "verified": [
+    "CommandService 可在 Tauri State 中实例化并注册标准命令表",
+    "只读命令凭 grant 即可调用；写命令须持有效 lease 且带 operation_id",
+    "acquire/release/status 命令可跨 Tauri 边界管理租约生命周期",
+    "ControlLease 现在可正确上报 expires_at"
+  ],
+  "notVerified": [
+    "GUI 前端尚未调用 acquire/release/invoke（无实际 IPC transport 证据）",
+    "现有影像控制命令（device_console_native_touch/key/text）仍直接走 video_surface，未迁移到 shared invoke_command",
+    "真实 grant 签发绑定（当前为静态 gui-console）",
+    "MCP transport、跨进程竞争、双 Host 隔离",
+    "lease 过期/续期在真实 GUI 中的行为"
+  ],
+  "conclusion": "阶段 02 服务集成第一步（CommandService 挂载 + 授权/租约命令 + 测试）已完成；这是阶段 03 把每个功能与 GUI 命令服务一同交付的地基。控制命令迁移与 grant 真实签发改由阶段 03 推进，不在本步破坏已验证的 WebCodecs 控制路径。"
+}

@@ -1,7 +1,7 @@
-# ADR 0002: Windows Media Gate — WebCodecs Canvas 真机视频通过，原生呈现仍待定
+# ADR 0002: Windows Media Gate — WebCodecs Canvas 为默认产品主线，原生呈现降级为实验备选
 
-- Status: `PARTIAL` / WebCodecs Canvas live video passed
-- Date: 2026-11-19
+- Status: `PARTIAL` / WebCodecs Canvas live video + input passed; native D3D11/HWND path unpassed experiment
+- Date: 2026-11-19；2026-11-23 更新默认渲染决策
 - Related:
   - [ADR 0001 Foundation Evidence Gates](0001-foundation-gates.md)
   - [scrcpy 官方源码、协议与许可复核](../reviews/2026-11-19-scrcpy-source-license-review.md)
@@ -30,9 +30,11 @@
 6. **Tauri、解码后端和原生呈现方式仍未定案。** 只有 real live stream 在候选主窗、焦点/DPI、ADB 共存和安装包证据齐备后，才在本 ADR 写入 `PROCEED / REVISE / NO-GO`。
 7. **Windows Native Media Gate 保持 `BLOCKED`。** 缺少构建链与可审查的 scrcpy 版本资产时，不扩大桌面产品实现；共享离线契约可继续，但不能替代硬件和发行证据。
 8. **不再直接重父级 scrcpy/SDL 顶层窗口。** 2026-11-20 已验证该路径在 Tauri 主窗中不稳定：先改样式会返回 Win32 错误 87；先 SetParent 可成功但 scrcpy/SDL 窗口消失或进程退出。后续采用宿主可控的渲染方向；SetParent 命令仅保留为诊断入口，不作为产品路径。
-9. **WebCodecs Canvas 保留为已验证备选/回退。** 2026-11-20 用户截图确认 scrcpy v5.0.1 的 H.264 流已通过 Tauri event 进入前端 `VideoDecoder`，并绘制到主窗内嵌 canvas；scid `75ef5540`、端口 `56735`，证据见 `evidence/manifests/native-media-gate-webcodecs-2026-11-20.json`。这不是原生 HWND/GDI 呈现通过；原生 surface 路径当前显示白色，仍保持未通过。用户后续确认恢复原方案，WebCodecs Canvas 不再作为最终产品主线，仅保留为 fallback 和控制输入验证通道，见 Decision 11。
+9. **WebCodecs Canvas 为已验证路径（2026-11-20 一度降为备选，2026-11-23 恢复为默认主线，见 Decision 12）。** 2026-11-20 用户截图确认 scrcpy v5.0.1 的 H.264 流已通过 Tauri event 进入前端 `VideoDecoder`，并绘制到主窗内嵌 canvas；scid `75ef5540`、端口 `56735`，证据见 `evidence/manifests/native-media-gate-webcodecs-2026-11-20.json`。这不是原生 HWND/GDI 呈现通过；原生 surface 路径当前显示白色，仍保持未通过。2026-11-20 曾确认恢复原方案（Decision 11），但该结论已于 2026-11-23 被 Decision 12 撤销。
 10. **控制输入按 v5.0.1 源码编码。** 已新增 `crates/host-windows/src/scrcpy_control.rs`，按 big-endian 布局编码 keycode/text/touch/back 消息；运行时启用 `control=true` 并接收第二条 scrcpy socket，前端 canvas 指针、文本输入面板与返回/主页/最近按钮转换为真实控制消息。协议单测通过；运行时还跟踪活跃 touch/key，并在停止或断开时补发 `UP` 消息，释放单测通过。HOME 键真机注入已验证：设备从应用页返回桌面，scid `436ad918`、port `56831`，截图哈希与细节见 `evidence/manifests/scrcpy-v5-control-channel-2026-11-20.json`；触摸滑动注入也已验证，桌面从第一页切换到第二页，scid `06b33ce4`、port `50506`；ASCII 文本注入已真机验证，探测字符串进入聚焦输入框并由 UIAutomator 回读；非 ASCII 文本已改为 scrcpy `TYPE_SET_CLIPBOARD` 设备剪贴板方案并写入单测，但尚未真机验证；IME 组合仍待设备验证。
-11. **恢复宿主原生呈现为产品主线，WebCodecs Canvas 为 fallback。** 用户 2026-11-20 确认按原方案推进：主线为 scrcpy H.264 → Rust host 原生解码 → 宿主拥有的 D3D11/DirectComposition 或等价原生表面 → Tauri 主窗；控制继续走 scrcpy control socket。WebCodecs Canvas 保留为已验证备选，用于原生路径不可用时的回退和控制输入验证。SetParent 外挂 scrcpy/SDL 顶层窗口与 HWND/GDI 白色回读路径继续排除，不得作为产品路径。Native Gate 未在真实主窗、焦点/DPI、ADB 共存和安装包通过前，不宣告主线通过。
+11. ~~**恢复宿主原生呈现为产品主线，WebCodecs Canvas 为 fallback。**~~ **已被 Decision 12 撤销，仅保留为历史。** 用户 2026-11-20 曾确认按原方案推进：主线为 scrcpy H.264 → Rust host 原生解码 → 宿主拥有的 D3D11/DirectComposition 或等价原生表面 → Tauri 主窗。2026-11-23 原生会话虽在主窗启动且不再回退，但画面黑屏、点击穿透和窗口对齐问题持续，原生可见画面 live Gate 未通过。
+
+12. **采用 WebCodecs Canvas 为当前默认/产品主线，原生 D3D11/HWND 降级为未通过 Gate 的实验备选。** 用户 2026-11-23 决定「还是用 web 吧」，撤销 Decision 11。主线变为 scrcpy H.264 → Rust 收包经 Tauri event → 前端 `VideoDecoder` → WebView 内 canvas 呈现；控制继续走 scrcpy control socket，canvas 指针事件走 DOM，天然贴合手机框，无需独立原生窗口。原生窗口/DPI/鼠标注入实验全部还原，仅保留静止屏幕 500ms 超时 + 累积式收包修复（WebCodecs 共用收包循环）。`USE_NATIVE_RENDERER = false`（`MirrorPanel.tsx`）使原生路径仅作为实验开关，非实验不开启。真机证据：`evidence/local/web-default.stderr.log` 显示 h264 1080x2340 流已连接、`decoded=0 presented=0`、无 `native surface created`、包数增长到 800 且无 `stream stopped`、`native touch: action=down/up` 完整。已接受的代价：base64 + Tauri IPC 开销、JS 主线程调度、浏览器解码器能力差异、Mac WKWebView 未验证；这些不再是切回原生的理由。原生 Gate 不阻塞产品推进；若未来重开原生实验，须另立 Gate，且不得把 WebCodecs 通过记为原生 HWND/GDI/D3D11 通过。
 
 ## Consequences
 
@@ -57,7 +59,8 @@
 - ADB 共存会破坏用户已有 Android Studio/其他客户端状态。
 - 许可/发布约束不允许按计划打包 scrcpy 组件。
 - 用户改变 Windows/Android 设备范围或首发平台优先级。
+- WebCodecs 主线在长时运行、高速动画、多设备或 Mac WKWebView 上暴露不可接受的解码/调度/内存问题；此时应重新评估渲染架构，而不是默认回退到未通过 Gate 的原生 D3D11/HWND 路径。
 
 ## Current State
 
-`PARTIAL`：已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物，真实 Android 完成静态、前台聚焦、滚动、软件旋转与放大动画场景的外挂窗口诊断，D3D11VA 硬解与持续出帧有证据，但跳过帧仍需解释。Tauri 主窗中直接重父级 scrcpy/SDL 顶层窗口的尝试已判定不可行并写入 Decision 8；WebCodecs Canvas 已在真实主窗显示真机视频并写入 Decision 9，随后按 Decision 11 降级为 fallback。控制消息编码和 UI 接线已写入 Decision 10，HOME 键、触摸滑动与 ASCII 文本注入已在真机验证；非 ASCII 文本设备剪贴板方案已实现并用户手动反馈可用，但证据尚未固化；IME 组合仍待设备验证。产品主线已恢复为宿主原生 decode/render（Decision 11）：renderer mode、D3D11 presenter、H.264 MFT 解码接入与 WebCodecs fallback 均已实现并通过编译/单测，2026-11-23 原生会话已在主窗启动且不再回退，但用户反馈画面黑屏，主窗原生可见画面的 live Gate 未通过；呈现延迟/观感、IME、DPI/多屏、ADB 共存、安装包与长时稳定性证据仍缺，完整 Windows Native Media Gate 仍未通过。真机前三轮回退反馈均为 `0x887A0001`（`DXGI_ERROR_INVALID_CALL`）：首轮出现在组合 API `D3D11CreateDeviceAndSwapChain`，第二轮出现在拆分后的 `CreateSwapChainForHwnd`，两轮 HWND 与尺寸都不同、错误码一致。随后用本机诊断探针做扩展样式矩阵实测，才定位到真正触发条件：视频表面子窗口带 `WS_EX_TOPMOST`（或 `SetWindowPos(HWND_TOPMOST)`）时 `CreateSwapChainForHwnd` 必然失败；普通子窗口、孙窗口、隐藏父窗与跨线程创建均可成功。现已移除该样式、Z 序改用 `HWND_TOP`，并以单测 `video_surface_ex_style_avoids_topmost_which_breaks_dxgi_swap_chain` 和真实 HWND 端到端测试 `create_surface_under_initializes_presenter_for_real_hwnd` 锁定；临时加回 `WS_EX_TOPMOST` 时端到端测试立即复现 `0x887A0001`，修复后通过。2026-11-23 用户在新构建上真机点击“真”后反馈 `原生真机视频已启动 · 50cef7fc · 主机端口 51024`，确认原生会话不再回退，但主窗画面为黑屏，因此 live Gate 仍失败；manifest 中 `nativeMediaGate` 已改为 `FAILED-BLACK-SCREEN`。下一步必须区分解码帧未生成、present 未执行、颜色/缩放错误与子窗 Z 序遮挡，不能把“会话启动”当成“画面可见”。呈现延迟/观感、IME、DPI/多屏、ADB 共存、安装包与长时稳定性仍未验证。
+`PARTIAL`：**WebCodecs Canvas 为当前默认/产品主线（Decision 12），原生 D3D11/HWND 为未通过 Gate 的实验备选。** 已完成只读来源、许可、协议和本机工具链核查；Node 离线契约全量 324/324 通过。2026-11-20 已锁定 scrcpy v5.0.1 实验产物并做外挂窗口诊断；Tauri 主窗直接重父级 scrcpy/SDL 顶层窗口判定不可行（Decision 8）。2026-11-20～23 曾按 Decision 11 尝试原生 decode/render 主线：renderer mode、D3D11 presenter、H.264 MFT 解码接入与 WebCodecs fallback 均实现并通过编译/单测；`0x887A0001`（`DXGI_ERROR_INVALID_CALL`）经本机探针定位为视频表面子窗口的 `WS_EX_TOPMOST`，已移除并改用 `HWND_TOP`，由单测 `video_surface_ex_style_avoids_topmost_which_breaks_dxgi_swap_chain` 和真实 HWND 端到端测试 `create_surface_under_initializes_presenter_for_real_hwnd` 锁定。但 2026-11-23 真机反馈原生会话启动（`原生真机视频已启动 · 50cef7fc · 主机端口 51024`）后画面仍黑屏，live Gate 失败；窗口对齐、DPI、点击穿透（down 丢失/move+up）问题持续，实验路径被放弃。**2026-11-23 用户决定「还是用 web 吧」（Decision 12）：WebCodecs Canvas 升级为默认主线，原生实验改动全部还原，仅保留静止屏幕 500ms 超时 + 累积式收包修复。** 真机证据 `evidence/local/web-default.stderr.log`：h264 1080x2340 流已连接、`decoded=0 presented=0`、无 `native surface created`、包数增长到 800 且无 `stream stopped`、`native touch: action=down/up` 完整、画面贴合手机框。控制消息编码和 UI 接线（Decision 10）继续沿用：HOME 键、触摸滑动与 ASCII 文本注入已在真机验证；非 ASCII 文本设备剪贴板方案已实现并用户手动反馈可用，但证据尚未固化；IME 组合、呈现延迟/观感、长时流畅度、WebCodecs 已知代价（base64+IPC 开销、JS 主线程调度、浏览器解码器差异、Mac WKWebView 未验证）、DPI/多屏、ADB 共存与安装包仍未验证。下一步按阶段 01W 的 WebCodecs 主线 Gate 推进，原生路径不再作为前置条件。

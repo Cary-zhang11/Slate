@@ -10,7 +10,9 @@ import {
   type InspectorTab
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
+import { listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
 import { readTools, type ToolManifestView } from "../../hooks/useTools";
+import { Icon } from "../../components/Icon";
 
 interface Props {
   state: ConsoleState;
@@ -20,6 +22,8 @@ interface Props {
 export function Inspector({ state, dispatch }: Props) {
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
   const [tools, setTools] = useState<ToolManifestView | null>(null);
+  const [realSerial, setRealSerial] = useState<string | null>(null);
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -28,6 +32,15 @@ export function Inspector({ state, dispatch }: Props) {
     });
     readTools().then(value => {
       if (!cancelled) setTools(value);
+    });
+    listDevices().then(devices => {
+      if (cancelled) return;
+      const usable = devices.find(device => device.usable);
+      if (!usable) return;
+      setRealSerial(usable.serial);
+      return readDeviceInfo(usable.serial).then(info => {
+        if (!cancelled) setDeviceInfo(info);
+      });
     });
     return () => {
       cancelled = true;
@@ -106,6 +119,25 @@ export function Inspector({ state, dispatch }: Props) {
         {infoRow("连接", device.transport)}
         {infoRow("显示", device.size)}
       </div>
+      {deviceInfo && (
+        <>
+          <h3>真实设备 · ADB</h3>
+          <div className="dc-group">
+            {infoRow("序列号", realSerial ?? "未知")}
+            {infoRow("型号", deviceInfo.model ?? "未读取")}
+            {infoRow("Android", deviceInfo.release ?? "未读取")}
+            {infoRow("API", deviceInfo.apiLevel ?? "未读取")}
+            {infoRow("ABI", deviceInfo.abi ?? "未读取")}
+            {infoRow("密度", deviceInfo.density ?? "未读取")}
+            {infoRow(
+              "分辨率",
+              deviceInfo.width && deviceInfo.height
+                ? `${deviceInfo.width} × ${deviceInfo.height}`
+                : "未读取"
+            )}
+          </div>
+        </>
+      )}
       <h3>会话</h3>
       <div className="dc-group">
         {infoRow("引擎", device.engine)}
@@ -266,8 +298,8 @@ export function Inspector({ state, dispatch }: Props) {
               title={tab.label}
               onClick={() => dispatch({ type: "tab", value: tab.id })}
             >
-              <span aria-hidden="true">{tab.icon}</span>
-            </button>
+              <Icon name={tab.icon} />
+                      </button>
           ))}
         </div>
       </div>

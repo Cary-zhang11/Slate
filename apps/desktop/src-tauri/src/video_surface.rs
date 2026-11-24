@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
@@ -14,8 +16,10 @@ use std::time::{Duration, Instant};
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
 use device_console_host_windows::h264_decoder::H264Decoder;
 use device_console_host_windows::scrcpy_control::{
-    inject_keycode, inject_text, inject_touch, set_clipboard, ACTION_DOWN, ACTION_MOVE, ACTION_UP,
-    BUTTON_PRIMARY,
+    collapse_panels, expand_notification_panel, expand_settings_panel, get_clipboard,
+    inject_keycode, inject_scroll, inject_text, inject_touch, rotate_device, set_clipboard,
+    set_screen_power_mode, ACTION_DOWN, ACTION_MOVE, ACTION_UP, BUTTON_NONE, BUTTON_PRIMARY,
+    COPY_KEY_COPY,
 };
 use device_console_host_windows::scrcpy_protocol::{
     VideoCodec, VideoPacketHeader, PACKET_HEADER_SIZE,
@@ -23,8 +27,7 @@ use device_console_host_windows::scrcpy_protocol::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
-use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
     HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WS_CHILD,
@@ -111,6 +114,24 @@ pub struct NativeVideoStats {
     pub bytes: u64,
     pub emitted: u64,
     pub dropped: u64,
+    /// 相邻两包"读完 payload"的间隔 p95（毫秒）。反映 socket/编码器侧的出帧抖动，
+    /// 是我们这一侧管线之前的第一段。
+    pub read_p95_ms: f64,
+    /// 每包 `app.emit` 调用耗时 p95（毫秒）。反映 JSON + base64 序列化与投递开销，
+    /// 是 Rust→JS 这一段。
+    pub emit_p95_ms: f64,
+    /// 本统计窗口内每秒读到的包数，用于和 JS 侧 `包/秒` 对照判断是否有积压。
+    pub read_per_sec: f64,
+}
+
+/// 取样本的 p95（毫秒）。会就地排序，调用方传入的必须是临时副本。
+fn p95_of(samples: &mut [f64]) -> f64 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let index = (samples.len() as f64 * 0.95).floor() as usize;
+    samples[index.min(samples.len() - 1)]
 }
 
 #[derive(Debug, Serialize)]
@@ -164,8 +185,18 @@ fn set_fallback_reason(state: &NativeSurfaceState, reason: Option<&str>) {
     }
 }
 
+/// Windows 下隐藏 adb 子进程的控制台窗口（CREATE_NO_WINDOW）：启动链路上每次 adb
+/// 调用都会闪出一个黑色终端并拖慢 UI；常驻的 scrcpy server 终端一旦被误关或被
+/// QuickEdit 点选冻结，会直接掐断投屏流与控制通道。
+fn adb_process() -> ProcessCommand {
+    let mut command = ProcessCommand::new("adb");
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command
+}
+
 fn run_adb(args: &[&str]) -> Result<std::process::Output, String> {
-    ProcessCommand::new("adb")
+    adb_process()
         .args(args)
         .output()
         .map_err(|error| format!("failed to run adb: {error}"))
@@ -195,9 +226,20 @@ fn stop_stream(state: &NativeSurfaceState) -> bool {
         return false;
     };
     release_control_inputs(&state.control, &state.active_touches, &state.active_keys);
+    // 主线程立即断开 control / video_size，避免与异步回收的旧会话竞态覆盖新会话。
+    if let Ok(mut guard) = state.control.lock() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = state.video_size.lock() {
+        *guard = None;
+    }
     handle.cancel.store(true, Ordering::Relaxed);
+    // 异步回收：旧线程 cleanup（kill server、adb reverse --remove）可能耗时 1-3 秒，
+    // 放后台 join，避免阻塞主线程导致点击投屏时 UI 无响应。
     if let Some(join) = handle.join.take() {
-        let _ = join.join();
+        thread::spawn(move || {
+            let _ = join.join();
+        });
     }
     true
 }
@@ -225,6 +267,25 @@ fn accept_connection(
     }
 }
 
+/// 诊断日志。release 构建没有控制台，eprintln 全部不可见，导致"控制通道为何
+/// 断开"只能靠猜。所有关键事件落盘到 %TEMP%\slate-mirror-diag.log。
+fn diag_log(message: &str) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let line = format!("[{secs}] {message}\n");
+    let path = std::env::temp_dir().join("slate-mirror-diag.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+    eprintln!("{}", line.trim_end());
+}
+
 fn send_control_bytes(control: &Arc<Mutex<Option<TcpStream>>>, bytes: &[u8]) -> Result<(), String> {
     let mut guard = control
         .lock()
@@ -232,9 +293,34 @@ fn send_control_bytes(control: &Arc<Mutex<Option<TcpStream>>>, bytes: &[u8]) -> 
     let stream = guard
         .as_mut()
         .ok_or_else(|| "scrcpy control socket is not connected".to_string())?;
-    stream
-        .write_all(bytes)
-        .map_err(|error| format!("write control message failed: {error}"))
+    let kind = bytes.first().copied().unwrap_or(0xff);
+    let result = stream.write_all(bytes);
+    let outcome = match &result {
+        Ok(()) => "ok".to_string(),
+        Err(error) => format!("ERR {error}"),
+    };
+    diag_log(&format!(
+        "CTRL TX type={kind} len={} {outcome}",
+        bytes.len()
+    ));
+    result.map_err(|error| format!("write control message failed: {error}"))
+}
+
+/// 发送一条控制消息，写失败时把通道标记为失效（置空），避免后续每次操作
+/// 都对着一条已死的 socket 空写、界面只看到笼统失败。
+fn send_control_or_reset(
+    control: &Arc<Mutex<Option<TcpStream>>>,
+    bytes: &[u8],
+) -> Result<(), String> {
+    match send_control_bytes(control, bytes) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            if let Ok(mut guard) = control.lock() {
+                *guard = None;
+            }
+            Err(error)
+        }
+    }
 }
 
 fn release_messages(
@@ -288,11 +374,36 @@ fn run_native_stream(
     listener: TcpListener,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    diag_log(&format!(
+        "=== NEW STREAM scid={scid} port={port} serial={serial} ==="
+    ));
     let socket_name = format!("scrcpy_{scid}");
-    let remote_jar = format!("/data/local/tmp/scrcpy-v5-native-{scid}.jar");
+    // jar 路径固定（不带 scid），配合存在性检查实现跨会话缓存，避免每次启动重复 push。
+    let remote_jar = "/data/local/tmp/scrcpy-server-v5.0.1.jar".to_string();
+    // 画质/性能参数（可用环境变量覆盖，便于 A/B 实测）：
+    //   SLATE_MAX_SIZE  长边像素，默认 1280
+    //   SLATE_BIT_RATE  码率，默认 12000000
+    //   SLATE_MAX_FPS   帧率上限，默认 60
+    //
+    // 为什么默认 1280 而不是 0（原始 1080x2340）：
+    //   1) 帧率：设备编译器 c2.qti.avc.encoder 在 1080x2340 下跑不满 60fps，
+    //      实测只有 17fps 左右（诊断浮层"包/发"计数增长慢，瓶颈在设备侧，
+    //      不是我们的 IPC 或 canvas）。降分辨率直接减轻编码器负载。
+    //   2) 清晰度：canvas 实际显示宽度仅约 330 CSS px，1080 源被缩小约 3.3 倍，
+    //      浏览器合成器对 canvas 纹理只做线性过滤（无 mipmap），大倍率缩小时
+    //      高频细节直接混叠成模糊。590x1280（长边 1280）只需缩小约 1.8 倍，
+    //      且码率相对充裕、压缩伪影更少，视觉上反而更锐利。
+    //   3) 码率提到 12M：分辨率降了，每像素比特更充裕，静态文字边缘更干净。
+    // clipboard_autosync=true：让 server 回报设备剪贴板变化并对 SET_CLIPBOARD
+    // 回 ACK_CLIPBOARD（中文输入依赖此路径）。
+    // cleanup=false：退出时不改动设备端残留状态，避免影响后续会话。
+    let max_size = std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string());
+    let bit_rate = std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "12000000".to_string());
+    let max_fps = std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "60".to_string());
     let server_options = format!(
-        "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true audio=false control=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
+        "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true video_bit_rate={bit_rate} max_size={max_size} max_fps={max_fps} stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
     );
+    diag_log(&format!("SERVER CMD {server_options}"));
 
     let _ = run_adb(&[
         "-s",
@@ -301,8 +412,16 @@ fn run_native_stream(
         "--remove",
         &format!("localabstract:{socket_name}"),
     ]);
-    let push = run_adb(&["-s", &serial, "push", &server_path, &remote_jar])?;
-    require_adb_success("adb push", &push)?;
+    // 仅当设备上不存在该 jar 时才 push（缓存命中可省去数百 ms 传输）。
+    let exists = run_adb(&["-s", &serial, "shell", "[", "-f", &remote_jar, "]", "&&", "echo", "ok"]);
+    let need_push = match &exists {
+        Ok(output) => !String::from_utf8_lossy(&output.stdout).contains("ok"),
+        Err(_) => true,
+    };
+    if need_push {
+        let push = run_adb(&["-s", &serial, "push", &server_path, &remote_jar])?;
+        require_adb_success("adb push", &push)?;
+    }
     let reverse = run_adb(&[
         "-s",
         &serial,
@@ -312,24 +431,57 @@ fn run_native_stream(
     ])?;
     require_adb_success("adb reverse", &reverse)?;
 
-    let mut server = ProcessCommand::new("adb")
+    // 只清理"我们自己 scid"的残留 server，绝不能全局 pkill：
+    // 全局 pkill 会杀掉 Cove/QtScrcpy 等其它投屏工具的 server，触发它们
+    // 自动重启并反过来抢占同一个显示编码器，把我们的 server 挤掉 ——
+    // 表现就是"不操作也在几秒内断开，server 日志只有 Terminated 无错误"。
+    let _ = run_adb(&[
+        "-s",
+        &serial,
+        "shell",
+        &format!("pkill -f 'scid={scid}'; true"),
+    ]);
+    thread::sleep(Duration::from_millis(200));
+
+    // server 的 stdout/stderr 落盘：release 构建没有控制台，之前丢到 null 导致
+    // "控制通道为何被 server 关闭"完全不可见。日志在 %TEMP%\slate-scrcpy-server.log。
+    let server_log = std::env::temp_dir().join("slate-scrcpy-server.log");
+    let (log_out, log_err) = match std::fs::File::create(&server_log) {
+        Ok(file) => match file.try_clone() {
+            Ok(clone) => (Stdio::from(file), Stdio::from(clone)),
+            Err(_) => (Stdio::from(file), Stdio::null()),
+        },
+        Err(_) => (Stdio::null(), Stdio::null()),
+    };
+    let mut server = adb_process()
         .args(["-s", &serial, "shell", &server_options])
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
+        .stdin(Stdio::null())
+        .stdout(log_out)
+        .stderr(log_err)
         .spawn()
         .map_err(|error| format!("failed to start scrcpy server: {error}"))?;
+    diag_log(&format!("SERVER spawned pid={}", server.id()));
 
     let emitted = Arc::new(AtomicU64::new(0));
     let emitted_bytes = Arc::new(AtomicU64::new(0));
-    let (packet_tx, packet_rx) = sync_channel::<PacketMessage>(24);
+    // emit 耗时统计（毫秒累计 + 样本数），由 worker 线程写入、收包循环读取，
+    // 用于区分"Rust 投递慢"和"socket 出帧慢"两种抖动来源。
+    let emit_cost_ms_x1000 = Arc::new(AtomicU64::new(0));
+    let emit_cost_samples = Arc::new(AtomicU64::new(0));
+    // 队列过小会在 JS 主线程瞬时卡顿（base64 解码大关键帧）时丢 delta 帧，
+    // 破坏 H.264 参考链导致花屏直到下一关键帧；加大到 128 帧缓冲避免丢帧。
+    let (packet_tx, packet_rx) = sync_channel::<PacketMessage>(128);
     let worker_app = app.clone();
     let worker_emitted = emitted.clone();
     let worker_bytes = emitted_bytes.clone();
+    let worker_emit_cost = emit_cost_ms_x1000.clone();
+    let worker_emit_samples = emit_cost_samples.clone();
     let worker_mode = renderer_mode;
     let mut emit_thread = Some(thread::spawn(move || {
         while let Ok(message) = packet_rx.recv() {
             if matches!(worker_mode, RendererMode::WebCodecsFallback) {
                 let bytes = message.data.len() as u64;
+                let started = Instant::now();
                 let _ = worker_app.emit(
                     "native-scrcpy-packet",
                     NativeH264Packet {
@@ -339,6 +491,9 @@ fn run_native_stream(
                         data: BASE64.encode(&message.data),
                     },
                 );
+                let cost = started.elapsed().as_secs_f64() * 1_000_000.0;
+                worker_emit_cost.fetch_add(cost as u64, Ordering::Relaxed);
+                worker_emit_samples.fetch_add(1, Ordering::Relaxed);
                 worker_emitted.fetch_add(1, Ordering::Relaxed);
                 worker_bytes.fetch_add(bytes, Ordering::Relaxed);
             }
@@ -347,18 +502,41 @@ fn run_native_stream(
     let packet_tx = Arc::new(Mutex::new(Some(packet_tx)));
     let cleanup_tx = packet_tx.clone();
     let cleanup_control = control.clone();
-    let cleanup_video_size = video_size.clone();
     let cleanup_touches = active_touches.clone();
     let cleanup_keys = active_keys.clone();
+    // 与 Cove 一致：投屏期间让设备保持唤醒，退出后恢复原设置。
+    // scrcpy 的 stay_awake 只防止 system suspend，屏幕仍会熄屏；熄屏后
+    // SurfaceControl 编码器可能停摆并让 server 退出（日志：无错误、5s 后断）。
+    let stay_on_before = run_adb(&[
+        "-s",
+        &serial,
+        "shell",
+        "settings get global stay_on_while_plugged_in",
+    ])
+    .ok()
+    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    .filter(|value| !value.is_empty() && value.chars().all(|c| c.is_ascii_digit()));
+    let _ = run_adb(&["-s", &serial, "shell", "svc power stayon true"]);
+    diag_log(&format!(
+        "POWER stayon=true previous={:?}",
+        stay_on_before.as_deref().unwrap_or("unknown")
+    ));
+    let cleanup_stay_on = stay_on_before.clone();
 
     let mut cleanup = |server: &mut Child| {
+        // 关键诊断：进入清理时 server 若已退出（Some），说明是它自己死的；
+        // 若仍在运行（None），说明是清理流程主动杀的。
+        diag_log(&format!("CLEANUP enter server_status={:?}", server.try_wait()));
+        if let Some(value) = &cleanup_stay_on {
+            let _ = run_adb(&[
+                "-s",
+                &serial,
+                "shell",
+                &format!("settings put global stay_on_while_plugged_in {value}"),
+            ]);
+        }
         release_control_inputs(&cleanup_control, &cleanup_touches, &cleanup_keys);
-        if let Ok(mut guard) = cleanup_control.lock() {
-            *guard = None;
-        }
-        if let Ok(mut guard) = cleanup_video_size.lock() {
-            *guard = None;
-        }
+        // control / video_size 的清理由 stop_stream 主线程完成，避免异步回收覆盖新会话。
         if let Some(tx) = cleanup_tx.lock().ok().and_then(|mut guard| guard.take()) {
             drop(tx);
         }
@@ -374,7 +552,7 @@ fn run_native_stream(
             "--remove",
             &format!("localabstract:{socket_name}"),
         ]);
-        let _ = run_adb(&["-s", &serial, "shell", "rm", "-f", &remote_jar]);
+        // 保留 jar 缓存，不再删除，下次启动可命中缓存跳过 push。
     };
 
     listener
@@ -402,8 +580,12 @@ fn run_native_stream(
         return Ok(());
     };
     let _ = stream.set_nonblocking(false);
+    // scrcpy only pushes frames when the device screen changes; a static
+    // screen produces no packets for arbitrarily long periods. A long read
+    // timeout would tear down a healthy stream, so poll with a short timeout
+    // and treat idleness as "no new frame yet".
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
+        .set_read_timeout(Some(Duration::from_millis(500)))
         .map_err(|error| format!("set_read_timeout failed: {error}"))?;
 
     let mut device_meta = [0u8; 64];
@@ -443,7 +625,141 @@ fn run_native_stream(
             return Err(error);
         }
     };
+    // accept() 得到的 socket 在 Windows 下会继承监听套接字的非阻塞状态，
+    // 必须显式转回阻塞：否则下面的读取线程会立刻拿到 WouldBlock，
+    // 被误判成"控制通道已断开"，表现为一点投屏就自动关闭。
+    if let Err(error) = control_stream.set_nonblocking(false) {
+        cleanup(&mut server);
+        return Err(format!("set control blocking failed: {error}"));
+    }
     let _ = control_stream.set_nodelay(true);
+    // 持续读取设备->主机消息（剪贴板等）：控制通道真正断开时立即上报，
+    // 避免"视频还在但触摸全部失效"的半死状态。
+    if let Ok(mut reader) = control_stream.try_clone() {
+        let reader_app = app.clone();
+        let reader_cancel = cancel.clone();
+        let reader_serial = serial.clone();
+        thread::spawn(move || {
+            diag_log("CTRL reader thread started");
+            // device -> host 消息需要按协议分帧：0 = CLIPBOARD(u32 len + utf8)，
+            // 1 = ACK_CLIPBOARD(u64 sequence)。不解析就无法区分"无数据"和"边界错位"，
+            // 也永远发现不了我们发的消息被 server 拒绝。
+            let mut pending: Vec<u8> = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut total_rx = 0usize;
+            let started = Instant::now();
+            loop {
+                let read = reader.read(&mut buf);
+                match read {
+                    Ok(0) => {
+                        // EOF 是关键分界：若此时 server 进程仍在，说明是 server 主动
+                        // 关闭控制 socket（多半是收到了它认为非法的控制消息）；
+                        // 若进程已不在，则是 server 崩溃/退出连带断开。
+                        let processes = adb_process()
+                            .args([
+                                "-s",
+                                &reader_serial,
+                                "shell",
+                                "pgrep -af com.genymobile.scrcpy.Server",
+                            ])
+                            .output()
+                            .map(|output| {
+                                String::from_utf8_lossy(&output.stdout)
+                                    .lines()
+                                    .filter(|line| !line.contains("pgrep"))
+                                    .collect::<Vec<_>>()
+                                    .join(" | ")
+                            })
+                            .unwrap_or_else(|error| format!("adb failed: {error}"));
+                        diag_log(&format!(
+                            "CTRL EOF after {}ms total_rx={} cancel={} server_alive=[{processes}]",
+                            started.elapsed().as_millis(),
+                            total_rx,
+                            reader_cancel.load(Ordering::Relaxed)
+                        ));
+                        if !reader_cancel.load(Ordering::Relaxed) {
+                            let _ = reader_app
+                                .emit("native-video-error", "控制通道已断开".to_string());
+                        }
+                        break;
+                    }
+                    Ok(n) => {
+                        total_rx += n;
+                        diag_log(&format!(
+                            "CTRL RX {n} bytes total={total_rx} first_type={}",
+                            buf[0]
+                        ));
+                        pending.extend_from_slice(&buf[..n]);
+                        // 丢弃已完成的消息，只保留不完整的尾巴。
+                        loop {
+                            if pending.is_empty() {
+                                break;
+                            }
+                            match pending[0] {
+                                0 => {
+                                    if pending.len() < 5 {
+                                        break;
+                                    }
+                                    let len = u32::from_be_bytes([
+                                        pending[1],
+                                        pending[2],
+                                        pending[3],
+                                        pending[4],
+                                    ]) as usize;
+                                    if len > 100_000 {
+                                        pending.clear();
+                                        break;
+                                    }
+                                    if pending.len() < 5 + len {
+                                        break;
+                                    }
+                                    pending.drain(..5 + len);
+                                }
+                                1 => {
+                                    if pending.len() < 9 {
+                                        break;
+                                    }
+                                    pending.drain(..9);
+                                }
+                                // 未知类型无法推断长度：丢弃缓冲，避免后续全部错位。
+                                // 记录原始字节：若为 0xff/0x00 长串，通常是我们发出的消息
+                                // 被 server 判为非法后它关闭通道前的残留。
+                                _ => {
+                                    diag_log(&format!(
+                                        "CTRL device msg UNKNOWN type={} pending={:02x?}",
+                                        pending[0],
+                                        &pending[..pending.len().min(32)]
+                                    ));
+                                    pending.clear();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // 无数据可读不是断开，继续等待。
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            || error.kind() == std::io::ErrorKind::TimedOut
+                            || error.kind() == std::io::ErrorKind::Interrupted =>
+                    {
+                        continue;
+                    }
+                    Err(error) => {
+                        diag_log(&format!(
+                            "CTRL read ERROR error={error} kind={:?} cancel={}",
+                            error.kind(),
+                            reader_cancel.load(Ordering::Relaxed)
+                        ));
+                        if !reader_cancel.load(Ordering::Relaxed) {
+                            let _ = reader_app
+                                .emit("native-video-error", "控制通道读取失败".to_string());
+                        }
+                        break;
+                    }
+                }
+            }
+        });
+    }
     if let Ok(mut guard) = control.lock() {
         *guard = Some(control_stream);
     }
@@ -467,6 +783,10 @@ fn run_native_stream(
     let mut bytes = 0u64;
     let mut dropped = 0u64;
     let mut last_stats = Instant::now();
+    // 统计样本（仅用于诊断，不影响数据流）：读包间隔，每 2 秒窗口重置。
+    let mut read_intervals_ms: Vec<f64> = Vec::new();
+    let mut last_read_at: Option<Instant> = None;
+    let mut window_reads: u64 = 0;
     let mut decoder: Option<H264Decoder> = None;
     let mut decoded_frames = 0u64;
     let mut presented_frames = 0u64;
@@ -483,7 +803,10 @@ fn run_native_stream(
                       config_packets: u64,
                       key_frames: u64,
                       bytes: u64,
-                      dropped: u64| {
+                      dropped: u64,
+                      read_p95_ms: f64,
+                      emit_p95_ms: f64,
+                      read_per_sec: f64| {
         let _ = app.emit(
             "native-video-stats",
             NativeVideoStats {
@@ -496,6 +819,9 @@ fn run_native_stream(
                 bytes,
                 emitted: emitted.load(Ordering::Relaxed),
                 dropped,
+                read_p95_ms,
+                emit_p95_ms,
+                read_per_sec,
             },
         );
     };
@@ -505,12 +831,42 @@ fn run_native_stream(
             break;
         }
         let mut header = [0u8; PACKET_HEADER_SIZE];
-        if let Err(error) = stream.read_exact(&mut header) {
-            if error.kind() == std::io::ErrorKind::UnexpectedEof {
-                break;
+        let mut header_filled = 0usize;
+        while header_filled < header.len() {
+            match stream.read(&mut header[header_filled..]) {
+                Ok(0) => {
+                    diag_log(&format!(
+                        "VIDEO EOF reading header filled={header_filled}/{}",
+                        header.len()
+                    ));
+                    break;
+                }
+                Ok(n) => header_filled += n,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::TimedOut
+                        || error.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    // server 进程已退出但 adb 隧道保持半开（无 FIN）时，read 会永远
+                    // 超时空转：前端卡在最后一帧且控制全部失败。探测进程存活，退出即报错走恢复流。
+                    if matches!(server.try_wait(), Ok(Some(_)) | Err(_)) {
+                        diag_log("VIDEO read timeout: scrcpy server exited -> stream failed");
+                        cleanup(&mut server);
+                        return Err("scrcpy server 进程已退出，视频流中断".to_string());
+                    }
+                    continue;
+                }
+                Err(error) => {
+                    diag_log(&format!("VIDEO read header ERROR {error}"));
+                    cleanup(&mut server);
+                    return Err(format!("read packet header failed: {error}"));
+                }
             }
-            cleanup(&mut server);
-            return Err(format!("read packet header failed: {error}"));
+        }
+        if header_filled < header.len() {
+            break;
         }
         if header[0] & 0x80 != 0 {
             continue;
@@ -520,12 +876,54 @@ fn run_native_stream(
             return Err("invalid media packet header".to_string());
         };
         let mut payload = vec![0u8; packet.size as usize];
-        if let Err(error) = stream.read_exact(&mut payload) {
-            cleanup(&mut server);
-            return Err(format!("read packet payload failed: {error}"));
+        let mut payload_filled = 0usize;
+        while payload_filled < payload.len() {
+            match stream.read(&mut payload[payload_filled..]) {
+                Ok(0) => {
+                    diag_log(&format!(
+                        "VIDEO EOF reading payload filled={payload_filled}/{}",
+                        payload.len()
+                    ));
+                    break;
+                }
+                Ok(n) => payload_filled += n,
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::TimedOut
+                        || error.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if matches!(server.try_wait(), Ok(Some(_)) | Err(_)) {
+                        diag_log("VIDEO read timeout: scrcpy server exited -> stream failed");
+                        cleanup(&mut server);
+                        return Err("scrcpy server 进程已退出，视频流中断".to_string());
+                    }
+                    continue;
+                }
+                Err(error) => {
+                    diag_log(&format!("VIDEO read payload ERROR {error}"));
+                    cleanup(&mut server);
+                    return Err(format!("read packet payload failed: {error}"));
+                }
+            }
+        }
+        if payload_filled < payload.len() {
+            break;
         }
 
         packet_count += 1;
+        let read_now = Instant::now();
+        if let Some(prev) = last_read_at {
+            let gap = read_now.duration_since(prev).as_secs_f64() * 1000.0;
+            // 超过 200ms 视为静止空档（编码器不出帧），不计入 p95，
+            // 否则静止画面会把 p95 抬到百毫秒级，失去诊断意义。
+            if gap <= 200.0 {
+                read_intervals_ms.push(gap);
+            }
+        }
+        last_read_at = Some(read_now);
+        window_reads += 1;
         bytes += payload.len() as u64;
         if packet.config {
             config_packets += 1;
@@ -631,13 +1029,13 @@ fn run_native_stream(
         match sender.try_send(message) {
             Ok(()) => {}
             Err(TrySendError::Full(message)) => {
-                if message.config || message.key {
-                    if sender.send(message).is_err() {
-                        cleanup(&mut server);
-                        return Err("video event worker stopped".to_string());
-                    }
-                } else {
-                    dropped += 1;
+                // 永不丢帧：丢 delta 会破坏 H.264 参考链，解码器持续报错/输出坏帧
+                // 直到下一个关键帧，表现即"画面突然卡死"。改为短暂阻塞读取形成
+                // TCP 背压（与 scrcpy 客户端行为一致）。dropped 仅统计背压次数。
+                dropped += 1;
+                if sender.send(message).is_err() {
+                    cleanup(&mut server);
+                    return Err("video event worker stopped".to_string());
                 }
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -647,6 +1045,17 @@ fn run_native_stream(
         }
 
         if last_stats.elapsed() >= Duration::from_secs(2) {
+            let window_secs = last_stats.elapsed().as_secs_f64();
+            let read_p95 = p95_of(&mut read_intervals_ms);
+            let stats_emit_count = emit_cost_samples.swap(0, Ordering::Relaxed);
+            let stats_emit_total = emit_cost_ms_x1000.swap(0, Ordering::Relaxed);
+            // 单包平均 emit 耗时（微秒）。p95 需要逐样本，这里用均值足够区分量级：
+            // 若均值已在毫秒级以上，说明 JSON+base64 是抖动来源。
+            let emit_avg_ms = if stats_emit_count > 0 {
+                (stats_emit_total as f64 / stats_emit_count as f64) / 1000.0
+            } else {
+                0.0
+            };
             emit_stats(
                 &app,
                 &scid,
@@ -657,7 +1066,12 @@ fn run_native_stream(
                 key_frames,
                 bytes,
                 dropped,
+                read_p95,
+                emit_avg_ms,
+                (window_reads as f64) / window_secs.max(0.001),
             );
+            read_intervals_ms.clear();
+            window_reads = 0;
             last_stats = Instant::now();
         }
     }
@@ -672,7 +1086,14 @@ fn run_native_stream(
         key_frames,
         bytes,
         dropped,
+        p95_of(&mut read_intervals_ms),
+        0.0,
+        0.0,
     );
+    diag_log(&format!(
+        "STREAM END (video loop exited) packets={packet_count} cancel={}",
+        cancel.load(Ordering::Relaxed)
+    ));
     cleanup(&mut server);
     Ok(())
 }
@@ -949,6 +1370,8 @@ pub fn device_console_start_native_scrcpy(
     } else {
         configured_mode
     };
+    let error_app = app.clone();
+    let error_cancel = cancel.clone();
     let join = thread::spawn(move || {
         if let Err(error) = run_native_stream(
             app,
@@ -965,7 +1388,12 @@ pub fn device_console_start_native_scrcpy(
             listener,
             stream_cancel,
         ) {
+            diag_log(&format!("STREAM FAILED: {error}"));
             eprintln!("native scrcpy stream stopped: {error}");
+            // 非主动停止时通知前端，避免界面停留在"看似可操作"的死流状态。
+            if !error_cancel.load(Ordering::Relaxed) {
+                let _ = error_app.emit("native-video-error", error);
+            }
         }
     });
 
@@ -1014,6 +1442,28 @@ pub fn device_console_native_touch(
         other => return Err(format!("unsupported touch action: {other}")),
     };
     let active = action_value != ACTION_UP;
+    // 兜底：设备端若残留未松开的指针（丢过一次 up），后续所有触摸都会被系统丢弃，
+    // 表现即"完全无法触屏"。新的 DOWN 到来前先给残留指针补发 UP。
+    if action_value == ACTION_DOWN {
+        let stale: Vec<i64> = match state.active_touches.lock() {
+            Ok(mut guard) => guard.drain().collect(),
+            Err(_) => Vec::new(),
+        };
+        for id in stale {
+            let release = inject_touch(
+                ACTION_UP,
+                id,
+                x,
+                y,
+                width as u16,
+                height as u16,
+                0,
+                0,
+                0,
+            );
+            let _ = send_control_bytes(&state.control, &release);
+        }
+    }
     let message = inject_touch(
         action_value,
         pointer_id,
@@ -1029,7 +1479,7 @@ pub fn device_console_native_touch(
         },
         if active { BUTTON_PRIMARY } else { 0 },
     );
-    send_control_bytes(&state.control, &message)?;
+    send_control_or_reset(&state.control, &message)?;
     let mut touches = state
         .active_touches
         .lock()
@@ -1059,7 +1509,7 @@ pub fn device_console_native_key(
         other => return Err(format!("unsupported key action: {other}")),
     };
     let message = inject_keycode(action_value, keycode, 0, meta_state);
-    send_control_bytes(&state.control, &message)?;
+    send_control_or_reset(&state.control, &message)?;
     let mut keys = state
         .active_keys
         .lock()
@@ -1077,7 +1527,9 @@ pub fn device_console_native_key(
 }
 
 fn text_requires_paste(text: &str) -> bool {
-    !text.is_ascii()
+    // 仅可打印 ASCII（0x20..=0x7e）能走 INJECT_TEXT；换行/制表符/中文等 server
+    // 无法映射，会抛异常并关闭控制通道，必须走剪贴板粘贴（与 Cove 一致）。
+    !text.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
 }
 
 #[tauri::command]
@@ -1090,11 +1542,73 @@ pub fn device_console_native_text(
     }
     if text_requires_paste(&text) {
         let message = set_clipboard(&text, true);
-        send_control_bytes(&state.control, &message)?;
+        send_control_or_reset(&state.control, &message)?;
     } else {
         let message = inject_text(&text);
-        send_control_bytes(&state.control, &message)?;
+        send_control_or_reset(&state.control, &message)?;
     }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_native_scroll(
+    state: tauri::State<'_, NativeSurfaceState>,
+    x: i32,
+    y: i32,
+    hscroll: i32,
+    vscroll: i32,
+) -> Result<bool, String> {
+    let (width, height) = state
+        .video_size
+        .lock()
+        .map_err(|_| "video size state lock failed".to_string())?
+        .ok_or_else(|| "video size is not available".to_string())?;
+    let message = inject_scroll(x, y, width as u16, height as u16, hscroll, vscroll, BUTTON_NONE);
+    send_control_or_reset(&state.control, &message)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_expand_panel(
+    state: tauri::State<'_, NativeSurfaceState>,
+    kind: String,
+) -> Result<bool, String> {
+    let message: Vec<u8> = match kind.as_str() {
+        "notification" => expand_notification_panel().to_vec(),
+        "settings" => expand_settings_panel().to_vec(),
+        "collapse" => collapse_panels().to_vec(),
+        other => return Err(format!("unsupported panel kind: {other}")),
+    };
+    send_control_or_reset(&state.control, &message)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_set_screen_power(
+    state: tauri::State<'_, NativeSurfaceState>,
+    on: bool,
+) -> Result<bool, String> {
+    let message = set_screen_power_mode(on);
+    send_control_or_reset(&state.control, &message)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_rotate_device(
+    state: tauri::State<'_, NativeSurfaceState>,
+) -> Result<bool, String> {
+    let message = rotate_device();
+    send_control_or_reset(&state.control, &message)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn device_console_get_clipboard(
+    state: tauri::State<'_, NativeSurfaceState>,
+) -> Result<bool, String> {
+    // 触发设备把当前剪贴板发回（device->host 消息），并先模拟一次复制。
+    let message = get_clipboard(COPY_KEY_COPY);
+    send_control_or_reset(&state.control, &message)?;
     Ok(true)
 }
 

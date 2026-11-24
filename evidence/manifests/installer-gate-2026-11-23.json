@@ -1,0 +1,44 @@
+{
+  "id": "installer-gate-2026-11-23",
+  "date": "2026-11-23",
+  "status": "release-exe-built-bundle-blocked-by-network",
+  "goal": "阶段 01W 发行 Gate：标准用户安装包。验证可生成安装包与可安装/卸载/升级。",
+  "build": {
+    "releaseExe": "D:\\Slate\\target\\release\\device-console-app.exe",
+    "releaseExeSizeBytes": 9206784,
+    "releaseExeSha256": "BCDEF1AE8C2B2235786D0F3EF262A62E043B0B048891ECE8E7BF78164E1F0DB4",
+    "builtAt": "2026-11-23 17:51:09",
+    "conclusion": "release profile 应用构建成功，前端 (vite) 与 Rust (cargo) 联编通过。"
+  },
+  "bundle": {
+    "targets": ["msi", "nsis"],
+    "result": "BLOCKED",
+    "reason": "Tauri bundler 需从 GitHub 下载打包工具链，但当前网络无法连接 github.com（`timeout: global`；`Invoke-WebRequest` 报『无法连接到远程服务器』，无代理环境变量）。",
+    "failedDownloads": [
+      "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip (MSI)",
+      "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip (NSIS)"
+    ],
+    "localCacheNote": "仅有 electron-builder 的 NSIS 3.0.4.1 缓存，不适用于 Tauri bundler；Tauri 专用 NSIS 3.13 未缓存。"
+  },
+  "installVerify": {
+    "standardUserInstall": "NOT_RUN（依赖安装包产物，当前 BLOCKED）",
+    "uninstall": "NOT_RUN",
+    "upgrade": "NOT_RUN",
+    "minimizeRestore": "NOT_RUN",
+    "cableUnplug": "NOT_RUN",
+    "webcodecsDecoderRebuild": "NOT_RUN",
+    "exitCleanup": "已确认正常 stop 路径含 adb reverse --remove；异常强杀残留见 display-and-adb-coexistence-2026-11-23.json"
+  },
+  "verified": [
+    "release exe 构建成功（前端联编 + Rust release）",
+    "release exe 大小与 SHA-256 已固化"
+  ],
+  "notVerified": [
+    "MSI 安装包生成（GitHub WiX 下载阻断）",
+    "NSIS 安装包生成（GitHub NSIS 下载阻断）",
+    "标准用户安装/卸载/升级",
+    "最小化恢复、拔线、WebCodecs 解码器重建"
+  ],
+  "unblockRequirement": "恢复访问 github.com（或提供 Tauri bundler 工具链镜像/离线缓存）后再 `npx tauri build --bundles nsis` 或 `--bundles msi`，随后在标准用户环境执行安装/卸载/升级验证。",
+  "conclusion": "发行 Gate 部分完成：release 应用可构建；安装包产物因 GitHub 网络不可达而 BLOCKED，标准用户安装验证因此未运行。不伪造通过。"
+}

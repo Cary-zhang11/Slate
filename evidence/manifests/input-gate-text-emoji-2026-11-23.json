@@ -1,0 +1,63 @@
+{
+  "id": "input-gate-text-emoji-2026-11-23",
+  "date": "2026-11-23",
+  "status": "non-ascii-text-and-emoji-live-verified",
+  "goal": "验证阶段 01W 输入 Gate：非 ASCII 中文与 emoji 通过 scrcpy TYPE_SET_CLIPBOARD(paste=true) 注入后，由设备端 UIAutomator 回读确认文本正确，不以发送成功代替文本正确。",
+  "implementation": {
+    "encoder": "crates/host-windows/src/scrcpy_control.rs set_clipboard() TYPE_SET_CLIPBOARD=9",
+    "runtime": "apps/desktop/src-tauri/src/video_surface.rs text_requires_paste(): !text.is_ascii() -> set_clipboard(text, true); ASCII -> inject_text",
+    "probe": "apps/desktop/src-tauri/src/lib.rs DEVICE_CONSOLE_NATIVE_INPUT_PROBE + DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT"
+  },
+  "device": {
+    "serial": "AN2FUT1B24002507",
+    "model": "HONOR NTH-AN00",
+    "android": "12 / API 31",
+    "targetApp": "com.cubic.autohome",
+    "targetControl": "android.widget.EditText (focused, 搜索框)"
+  },
+  "probes": [
+    {
+      "probeId": "cn-text",
+      "inputText": "测试中文 Slate",
+      "before": "秋季大捡漏",
+      "uiReadback": "测试中文 Slate",
+      "result": "Ok(true)",
+      "evidence": {
+        "xml": "evidence/local/cn-text-probe-window.xml",
+        "xmlSha256": "CA305A9D72ACBA95391816AC6DE946821FAC62148A8AB5A0A297DF9547405DA3",
+        "log": "evidence/local/cn-text-probe.stderr.log",
+        "logSha256": "91084E68758369A7FCE00AC09F38F7FAD8DE9FD50035EB4E4E14CA569AC6437A"
+      },
+      "serverLog": "[server] INFO: Device clipboard set"
+    },
+    {
+      "probeId": "emoji-text",
+      "inputText": "Slate🎯emoji😀",
+      "before": "测试中文 Slate",
+      "uiReadback": "测试中文 SlateSlate🎯emoji😀",
+      "uiReadbackRaw": "测试中文 SlateSlate&#127919;emoji&#128512;",
+      "result": "Ok(true)",
+      "resultNote": "UIAutomator 将 emoji 以 HTML 数字实体回读，&#127919;=🎯、&#128512;=😀，证明 emoji 随剪贴板正确到达输入框。",
+      "evidence": {
+        "xml": "evidence/local/emoji-text-probe-window.xml",
+        "xmlSha256": "F34273C3252AF44F1BCE08048540C859AAC4C50933C533249AB8BB5DD7740E6C",
+        "log": "evidence/local/emoji-text-probe.stderr.log",
+        "logSha256": "1720ADC21B8ECE9895C0A21577C9123F680D68B25B60CF2148EA88F4CE1F6AC1"
+      },
+      "serverLog": "[server] INFO: Device clipboard set"
+    }
+  ],
+  "verified": [
+    "非 ASCII 中文经 TYPE_SET_CLIPBOARD(paste=true) 注入后被设备输入框接收并由 UIAutomator 精确回读",
+    "emoji 与中文混排经同一路径注入后完整回读（emoji 以 HTML 实体形式）",
+    "注入前后输入框文本发生可观察变化，排除了仅发送成功未到达设备的假阳性",
+    "scrcpy server 日志出现 Device clipboard set，与回读结果一致"
+  ],
+  "notVerified": [
+    "宿主 IME 组合输入（拼音候选、组合中取消）通过注入链路的真实行为",
+    "ASCII 文本走 TYPE_INJECT_TEXT 在本次未重测；其真机证据见 scrcpy-v5-control-channel-2026-11-20.json",
+    "密码框/不可粘贴输入框的非 ASCII 降级行为",
+    "失焦释放、DPI/多屏、ADB 共存、安装包"
+  ],
+  "conclusion": "非 ASCII 中文与 emoji 的输入回读 Gate 通过：设备端 UIAutomator 回读值与注入值一致，证明 WebCodecs 主线使用的 scrcpy 控制通道在非 ASCII 文本上正确。宿主 IME 组合输入仍未真机验证，保留为未通过项。"
+}

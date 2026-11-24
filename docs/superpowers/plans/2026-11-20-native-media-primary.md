@@ -1,4 +1,6 @@
-# 原生媒体主线实现计划
+# 原生媒体主线实现计划（已归档 / 非当前方向）
+
+> **状态：已被 2026-11-23 决策冻结，不再执行。** 用户 2026-11-23 决定改用 WebCodecs Canvas 为默认/产品主线，原生 D3D11/HWND 降级为未通过 Gate 的实验备选。本计划的任务 1–4 代码已实现但被还原为实验开关，Task 5（原生主线 Gate 证据）不再作为产品前置条件。当前方向见 roadmap 阶段 01W 与 `docs/adr/0002-windows-media.md` Decision 12。以下内容仅作历史记录。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

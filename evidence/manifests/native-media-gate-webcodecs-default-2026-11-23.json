@@ -1,0 +1,78 @@
+{
+  "id": "native-media-gate-webcodecs-default-2026-11-23",
+  "date": "2026-11-23",
+  "status": "webcodecs-default-switch-evidence",
+  "decisionRef": {
+    "adr": "docs/adr/0002-windows-media.md",
+    "decision": 12,
+    "note": "用户 2026-11-23 决定『还是用 web 吧』；WebCodecs Canvas 为默认/产品主线，原生 D3D11/HWND 降级为未通过 Gate 的实验备选。"
+  },
+  "renderer": {
+    "default": "WebCodecs VideoDecoder + Canvas 2D",
+    "flag": "apps/desktop/src/features/mirror/MirrorPanel.tsx USE_NATIVE_RENDERER=false",
+    "embeddedInTauriWindow": true,
+    "firstCommand": "setRendererMode('webCodecsFallback')"
+  },
+  "stream": {
+    "sourceResolution": "1080x2340",
+    "codec": "H.264",
+    "configPacketBytes": 33,
+    "keyPacketBytesObserved": [36192, 45360],
+    "maxPacketIndexObserved": 1100,
+    "readTimeoutMs": 500,
+    "accumulatedRead": true,
+    "streamStoppedSeen": false
+  },
+  "nativePathAbsent": {
+    "decoded": 0,
+    "presented": 0,
+    "noNativeSurfaceCreatedLog": true,
+    "note": "decoded/presented 恒为 0 且日志未出现 native surface created，证明 Rust 侧未做原生解码/呈现，帧由前端 WebCodecs 完成。"
+  },
+  "input": {
+    "transport": "canvas DOM pointer -> scrcpy control socket",
+    "diagnosticLog": "native touch: action=<down|up> x=<n> y=<n> video=<w>x<h>",
+    "observedPairs": [
+      { "down": [307, 312], "up": [307, 312] },
+      { "down": [230, 387], "up": [230, 387] },
+      { "down": [280, 355], "up": [280, 355] },
+      { "down": [374, 206], "up": [374, 206] },
+      { "down": [496, 206], "up": [496, 206] }
+    ],
+    "note": "down/up 成对出现且坐标落在 1080x2340 视频范围内；诊断打印已在本轮验证后从生产代码移除。"
+  },
+  "evidence": {
+    "logLocalPath": "evidence/local/web-default.stderr.log",
+    "screenshotLocalPath": "evidence/local/web-default-screen.png",
+    "screenshotSha256": "90973EFA3AB9747E38202D493AB6F57A00A6C748914F34FC1BE5B1B65A39376E",
+    "observed": [
+      "native video stream connected: h264 1080x2340",
+      "packet 1 config=true key=false size=33 decoded=0 presented=0",
+      "packet 2 config=false key=true size>0 decoded=0 presented=0",
+      "packet indices progress to 1100 with decoded=0 presented=0 and no stream stopped",
+      "canvas DOM pointer events produce paired native touch down/up at in-range coordinates",
+      "screenshot shows the live Android screen rendered inside the phone frame in the Tauri window"
+    ],
+    "caveats": [
+      "Screenshot is partially occluded by VS Code and shows an on-screen keyboard; it confirms the mirror canvas is inside the phone frame but is not a clean full-screen proof.",
+      "scid and host port are not present in this log and are intentionally not asserted here.",
+      "The dev server hot-reloaded multiple times and the final process exited with 0xffffffff during a rebuild; this is a development-session termination, not a measured stream failure."
+    ]
+  },
+  "verified": [
+    "Default launch takes the WebCodecs path without any environment override",
+    "scrcpy H.264 stream connects at 1080x2340 and packets keep arriving past 1100 without a stop event",
+    "Rust does not decode or present natively (decoded=0 presented=0, no native surface created)",
+    "Canvas pointer events reach the Rust control channel as paired touch down/up with valid coordinates",
+    "Live device screen is visible inside the embedded phone frame"
+  ],
+  "notVerified": [
+    "Clean occlusion-free screenshot and pixel-level fit of canvas to phone frame",
+    "WebCodecs latency, dropped/duplicate/long frames, CPU/GPU/memory under animation and long runs",
+    "Chinese IME composition, emoji, non-ASCII clipboard readback",
+    "DPI/multi-monitor/rotation coordinate consistency",
+    "ADB coexistence, installer/package, minimize/reconnect/GPU recovery",
+    "Mac WKWebView VideoDecoder availability"
+  ],
+  "conclusion": "Evidence supports the 2026-11-23 decision to make WebCodecs Canvas the default product path: live video is embedded, native decode/present is absent by design, and input reaches the control channel. This manifest does not claim native HWND/GDI/D3D11 presentation passed, nor does it claim full 01W Gate pass; the notVerified items remain as next tasks."
+}

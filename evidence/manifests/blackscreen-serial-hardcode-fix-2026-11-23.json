@@ -1,0 +1,34 @@
+{
+  "id": "blackscreen-serial-hardcode-fix-2026-11-23",
+  "date": "2026-11-23",
+  "status": "fixed-and-verified",
+  "symptom": "用户报告投屏黑屏。",
+  "rootCause": "投屏启动串口硬编码为 `GATE_DEVICE_SERIAL = \"XWN0221608022027\"`（OCE-AN10），但当时连接设备已换回 `AN2FUT1B24002507`（HONOR NTH-AN00）。scrcpy 用不存在的串口启动，连不到设备，画面无帧 → 黑屏。这是阶段 03 原先记录的『serial 硬编码』已知缺口被设备切换触发。",
+  "fix": {
+    "file": "apps/desktop/src/features/mirror/MirrorPanel.tsx",
+    "change": "embedRealDevice() 启动前改调 `listDevices()`（阶段 03 已实现的 `device_console_list_devices`）动态发现首个 usable 设备，用其 serial 启动 scrcpy；移除 `GATE_DEVICE_SERIAL` 导入。设备插拔/切换后自动适配，不再硬编码。",
+    "fallback": "无 usable 设备时 feedback『未发现可用的 ADB 设备 · 请连接并授权真机』并中止，不再静默黑屏。"
+  },
+  "verification": {
+    "device": "HONOR NTH-AN00 (Android 12 / API 31)",
+    "runtimeLog": [
+      "device discovery: 1 device(s) -> AN2FUT1B24002507=device",
+      "device info: serial=AN2FUT1B24002507 model=Some(\"NTH-AN00\") api=Some(\"31\") release=Some(\"12\") density=Some(\"480\") size=Some(1080)xSome(2340)",
+      "[server] INFO: Device: [HONOR] HONOR NTH-AN00 (Android 12)",
+      "native video stream connected: h264 1080x2340",
+      "native packet 1: config=true ... native packet 200"
+    ],
+    "logPath": "evidence/local/blackscreen-fix.stderr.log",
+    "logSha256": "F06C1DB695F8EB4DF0FCCB6893CCA0A9331932132C377207521153E5E67748D5"
+  },
+  "verified": [
+    "动态发现找到 AN2FUT1B24002507 并标记 device（usable）",
+    "scrcpy 连上正确设备 HONOR NTH-AN00（非硬编码的 OCE-AN10）",
+    "H.264 流连接成功（1080x2340），packet 持续到 200，含 SPS 配置包 + I 帧 + 持续 P 帧",
+    "未发现 stream stopped / decode error / panic"
+  ],
+  "notVerified": [
+    "canvas 画面视觉渲染（自动化环境无交互桌面，截图受 WebView2 硬件加速限制）"
+  ],
+  "conclusion": "黑屏根因是串口硬编码被设备切换触发，非解码器/流层问题。用阶段 03 的动态设备发现根治后，投屏自动适配当前设备并成功恢复（运行时日志确证）。"
+}

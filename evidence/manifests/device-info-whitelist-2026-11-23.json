@@ -1,0 +1,46 @@
+{
+  "id": "device-info-whitelist-2026-11-23",
+  "date": "2026-11-23",
+  "status": "real-device-info-whitelist-wired-verified",
+  "goal": "阶段 03 设备信息白名单：把 android crate 的白名单属性解析接到 Tauri，Inspector 设备信息页显示真实设备型号/API/系统/density/尺寸，读取失败不猜值。",
+  "backend": {
+    "command": "device_console_device_info(serial)",
+    "whitelistedGetprop": [
+      "ro.product.model",
+      "ro.build.version.sdk",
+      "ro.build.version.release",
+      "ro.product.cpu.abi",
+      "ro.sf.lcd_density"
+    ],
+    "physicalSize": "wm size → parse_wm_size (Physical size: WxH)",
+    "returnType": "DeviceInfoView { model/apiLevel/release/abi/density: Option<String>, width/height: Option<u32> } — 每个字段缺省为 None，不猜值。"
+  },
+  "deviceQuirks": {
+    "multiKeyGetprop": "HUAWEI OCE-AN10 报 `getprop: Max 2 arguments (see \"getprop --help\")`，多字段一次调用 exit 255",
+    "singleKeyFormat": "`adb shell getprop <key>` 返回裸值（如 `OCE-AN10`），而非无参数 `getprop` 的 `[key]: [value]` 方括号格式；android crate 的 from_getprop 针对后者，故 app 层改用单字段裸值直接映射（更严格白名单，不读取非白名单属性）",
+    "resolution": "逐字段 getprop（5 次 adb 调用）+ 单次 wm size"
+  },
+  "frontend": {
+    "hook": "useDevices.ts 扩展 readDeviceInfo(serial) + DeviceInfoView 接口",
+    "ui": "Inspector.tsx useEffect 先 listDevices 找首个 usable 设备，再 readDeviceInfo；infoPane 新增『真实设备 · ADB』分组显示 serial/型号/Android/API/ABI/密度/分辨率"
+  },
+  "verification": {
+    "device": "HUAWEI OCE-AN10 (Android 12 / API 31)",
+    "runtimeLog": "device info: serial=XWN0221608022027 model=Some(\"OCE-AN10\") api=Some(\"31\") release=Some(\"12\") density=Some(\"480\") size=Some(1080)xSome(2376)",
+    "logPath": "evidence/local/device-info3.stderr.log",
+    "logSha256": "A8989D7448A0E7B1474F60569C51D7F411C916C43DA4A7DAA0675914BFD61AAD"
+  },
+  "verified": [
+    "前端 Inspector → listDevices → readDeviceInfo 链路打通（devices 两次 + info 一次日志确证）",
+    "model/api/release/density/size 白名单字段真实读回且与设备一致",
+    "读取失败/为空字段返回 None 不猜值",
+    "只读取白名单 getprop 字段，不读取非白名单属性"
+  ],
+  "notVerified": [
+    "前端『真实设备 · ADB』分组的视觉渲染（环境无交互桌面，截图受限）",
+    "abi 字段数值（日志未打印 abi，但 DeviceInfoView 含该字段）",
+    "电量、方向等其余白名单字段（阶段 03 后续按需扩展）",
+    "无线设备 / unauthorized 设备的 getprop 失败表现"
+  ],
+  "conclusion": "设备信息白名单已完成真实接线并通过运行时日志确证（型号/API/系统/density/分辨率与设备一致）；逐字段读取规避了 OCE-AN10 的 `getprop Max 2 arguments` 限制与裸值格式差异。视觉渲染因环境限制未截图。"
+}

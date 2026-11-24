@@ -24,11 +24,40 @@ export interface NativeVideoStats {
   bytes: number;
   emitted: number;
   dropped: number;
+  /** Rust 侧相邻两包读取完成的间隔 p95（毫秒），反映 socket/编码器出帧抖动 */
+  readP95Ms: number;
+  /** Rust 侧单包 emit 平均耗时（毫秒），反映 base64+JSON 投递开销 */
+  emitP95Ms: number;
+  /** Rust 侧本窗口每秒读包数，与前端 packetsPerSec 对照可判断 IPC 积压 */
+  readPerSec: number;
+}
+
+export interface WebCodecsDiagnostics {
+  decodedFrames: number;
+  decodeErrors: number;
+  packetsReceived: number;
+  packetsPerSec: number;
+  fps: number;
+  avgFrameIntervalMs: number;
+  p95FrameIntervalMs: number;
+  maxFrameIntervalMs: number;
+  queuePeak: number;
+  base64DecodeMsTotal: number;
+  drawMsTotal: number;
+  colorRange: string;
+  /** Rust 侧读包间隔 p95（毫秒）：socket/编码器出帧抖动 */
+  rustReadP95Ms: number;
+  /** Rust 侧单包 emit 平均耗时（毫秒）：base64+JSON 投递开销 */
+  rustEmitAvgMs: number;
+  /** Rust 侧每秒读包数，与 packetsPerSec 对照判断 IPC 是否积压 */
+  rustReadPerSec: number;
+  timestampMs: number;
 }
 
 export interface NativeVideoHandlers {
   onSession?: (session: NativeVideoSession) => void;
   onStats?: (stats: NativeVideoStats) => void;
+  onDiagnostics?: (diagnostics: WebCodecsDiagnostics) => void;
 }
 
 const KIND_CONFIG = "native-scrcpy-packet";
@@ -128,36 +157,116 @@ export async function attachNativeVideo(
   } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
   if (!context) throw new Error("canvas 2d context 不可用");
   context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
 
   let decoder: any = null;
-  let decodedSurface: any = null;
+  // 缓存最近一次 SPS/PPS 配置：scrcpy server 只在流开始发一次 config，
+  // 解码器出错关闭后必须靠它在下一个关键帧重建，否则画面永久卡死。
+  let lastConfig: { codec: string; description: Uint8Array } | null = null;
   let waitingForKey = true;
   let disposed = false;
+
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  let decodedFrames = 0;
+  let decodeErrors = 0;
+  let packetsReceived = 0;
+  let packetsSinceTick = 0;
+  let queuePeak = 0;
+  let base64DecodeMsTotal = 0;
+  let drawMsTotal = 0;
+  let colorRange = "unknown";
+  // Rust 侧最近一次 2 秒窗口的诊断值，由 native-video-stats 事件更新。
+  const rustStats = { readP95Ms: 0, emitAvgMs: 0, readPerSec: 0 };
+  let lastFrameAt = 0;
+  let framesSinceTick = 0;
+  const intervals: number[] = [];
 
   const onDecoded = (frame: any) => {
     if (disposed) {
       frame.close?.();
       return;
     }
-    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-      canvas.width = frame.displayWidth;
-      canvas.height = frame.displayHeight;
-      decodedSurface = null;
+    // scrcpy server 编码的是 limited range（SPS video_full_range_flag=0，
+    // Y∈[16,235]，BT.709）。scrcpy 桌面客户端在渲染 shader 里做 limited→full
+    // 拉伸；WebCodecs 解码后 drawImage 到 canvas 2d 时 Chromium 不做这一步，
+    // 于是黑变 6% 灰、白变 92% 灰，整幅画面像蒙了一层灰。
+    // 按 VideoFrame 的色彩范围自适应校正：out = (in-16/255)/(219/255)
+    //   ≈ contrast(1.164)（截距差 <1%，肉眼不可见），只作用于本 canvas。
+    if (colorRange === "unknown" && decodedFrames < 30) {
+      const cs = frame.colorSpace as { fullRange?: boolean } | undefined;
+      if (cs?.fullRange === false) {
+        colorRange = "limited→full";
+        canvas.style.filter = "contrast(1.164)";
+      } else if (cs?.fullRange === true) {
+        colorRange = "full";
+      }
+      // scrcpy 固定输出 limited；若解码器没填充 colorSpace，第 30 帧后按 limited 处理。
+      if (colorRange === "unknown" && decodedFrames >= 29) {
+        colorRange = "limited→full(assumed)";
+        canvas.style.filter = "contrast(1.164)";
+      }
     }
-    if (!decodedSurface) {
-      const OffscreenCanvasCtor = (globalThis as unknown as { OffscreenCanvas?: any })
-        .OffscreenCanvas;
-      decodedSurface = OffscreenCanvasCtor
-        ? new OffscreenCanvasCtor(canvas.width, canvas.height)
-        : null;
+    decodedFrames += 1;
+    framesSinceTick += 1;
+    const arrivedAt = now();
+    if (lastFrameAt > 0) {
+      intervals.push(arrivedAt - lastFrameAt);
+      if (intervals.length > 240) intervals.shift();
     }
-    if (decodedSurface) {
-      decodedSurface.getContext("2d").drawImage(frame, 0, 0);
-      context.drawImage(decodedSurface, 0, 0, canvas.width, canvas.height);
-    } else {
-      context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+    lastFrameAt = arrivedAt;
+    // backing 保持视频原生分辨率，drawImage 1:1 不失真；缩放交给 CSS
+    // 合成器（GPU 双线性）一次完成。这是 Cove 的做法（screen.js:959-971）。
+    // 之前把 backing 降到 CSS 尺寸（如 1080→375）等于在 JS 侧先做一次
+    // imageSmoothingQuality=high 的有损下采样，细节被抹掉，画面发糊。
+    const targetWidth = frame.displayWidth as number;
+    const targetHeight = frame.displayHeight as number;
+    if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      // 改 backing 会重置 context 状态，需重新设置采样质量。
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
     }
+    const drawStart = now();
+    context.drawImage(frame, 0, 0, targetWidth, targetHeight);
+    drawMsTotal += now() - drawStart;
     frame.close?.();
+  };
+
+  const emitDiagnostics = (elapsedMs: number) => {
+    if (!handlers.onDiagnostics || elapsedMs <= 0) return;
+    // 只统计"连续出帧"的间隔：静止时 scrcpy 编码器不出帧（间隔可达数百毫秒），
+    // 那些空档混进来会把 p95 抬到 100ms 以上，与实测 60fps 自相矛盾。
+    // 用 STALL_MS 把静止空档排除，p95 才代表真实的出帧抖动。
+    const STALL_MS = 200;
+    const active = intervals.filter((value) => value <= STALL_MS);
+    const sorted = [...active].sort((a, b) => a - b);
+    const pick = (ratio: number) =>
+      sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * ratio))] : 0;
+    const avg = sorted.length
+      ? sorted.reduce((sum, value) => sum + value, 0) / sorted.length
+      : 0;
+    handlers.onDiagnostics({
+      decodedFrames,
+      decodeErrors,
+      packetsReceived,
+      packetsPerSec: (packetsSinceTick * 1000) / elapsedMs,
+      fps: (framesSinceTick * 1000) / elapsedMs,
+      avgFrameIntervalMs: avg,
+      p95FrameIntervalMs: pick(0.95),
+      maxFrameIntervalMs: sorted.length ? sorted[sorted.length - 1] : 0,
+      queuePeak,
+      base64DecodeMsTotal,
+      drawMsTotal,
+      colorRange,
+      rustReadP95Ms: rustStats.readP95Ms,
+      rustEmitAvgMs: rustStats.emitAvgMs,
+      rustReadPerSec: rustStats.readPerSec,
+      timestampMs: now()
+    });
+    intervals.length = 0;
+    packetsSinceTick = 0;
+    framesSinceTick = 0;
   };
 
   const stopDecoder = () => {
@@ -167,26 +276,43 @@ export async function attachNativeVideo(
       // ignore decoder close failure
     }
     decoder = null;
-    decodedSurface = null;
     waitingForKey = true;
+  };
+
+  const createDecoder = (avc: { codec: string; description: Uint8Array }) => {
+    stopDecoder();
+    let instance: any = null;
+    instance = new VideoDecoderCtor({
+      output: onDecoded,
+      error: (error: unknown) => {
+        decodeErrors += 1;
+        console.error("WebCodecs decode error", error);
+        // 出错后 decoder 已转入 closed，继续喂帧无效：置空等待关键帧自动重建，
+        // 避免画面永久冻结在最后一帧。
+        if (decoder === instance) {
+          decoder = null;
+          waitingForKey = true;
+        }
+      }
+    });
+    instance.configure({
+      codec: avc.codec,
+      description: avc.description,
+      optimizeForLatency: true
+    });
+    decoder = instance;
   };
 
   const configureDecoder = (payload: Uint8Array) => {
     const avc = avcConfigFromAnnexB(payload);
     if (!avc) return;
-    stopDecoder();
-    decoder = new VideoDecoderCtor({
-      output: onDecoded,
-      error: (error: unknown) => console.error("WebCodecs decode error", error)
-    });
-    decoder.configure({
-      codec: avc.codec,
-      description: avc.description,
-      optimizeForLatency: true
-    });
+    lastConfig = avc;
+    createDecoder(avc);
   };
 
   const handleFrame = (payload: Uint8Array, isKey: boolean, pts: number) => {
+    // 解码器崩溃关闭后：用缓存 config 在关键帧处自动重建，无需手动重连。
+    if (!decoder && isKey && lastConfig) createDecoder(lastConfig);
     if (!decoder || decoder.state !== "configured") return;
     if (waitingForKey) {
       if (!isKey) return;
@@ -198,11 +324,18 @@ export async function attachNativeVideo(
       data: toLengthPrefixed(payload)
     });
     decoder.decode(chunk);
+    if (typeof decoder.decodeQueueSize === "number") {
+      queuePeak = Math.max(queuePeak, decoder.decodeQueueSize);
+    }
   };
 
   const unlistenPacket = await listen<NativeH264Packet>(KIND_CONFIG, ({ payload }) => {
     if (disposed) return;
+    const decodeStart = now();
     const bytes = base64ToBytes(payload.data);
+    base64DecodeMsTotal += now() - decodeStart;
+    packetsReceived += 1;
+    packetsSinceTick += 1;
     if (payload.config) configureDecoder(bytes);
     else handleFrame(bytes, payload.key, payload.pts);
   });
@@ -210,14 +343,27 @@ export async function attachNativeVideo(
     if (!disposed) handlers.onSession?.(payload);
   });
   const unlistenStats = await listen<NativeVideoStats>("native-video-stats", ({ payload }) => {
-    if (!disposed) handlers.onStats?.(payload);
+    if (disposed) return;
+    rustStats.readP95Ms = payload.readP95Ms;
+    rustStats.emitAvgMs = payload.emitP95Ms;
+    rustStats.readPerSec = payload.readPerSec;
+    handlers.onStats?.(payload);
   });
+
+  let lastTick = now();
+  const diagTimer = window.setInterval(() => {
+    const tick = now();
+    emitDiagnostics(tick - lastTick);
+    lastTick = tick;
+  }, 1000);
 
   return () => {
     disposed = true;
+    window.clearInterval(diagTimer);
     unlistenPacket();
     unlistenSession();
     unlistenStats();
     stopDecoder();
+    canvas.style.filter = "";
   };
 }
