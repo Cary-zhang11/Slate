@@ -38,13 +38,28 @@ pub struct ApprovalRequest {
 
 /// Bounded approval state. `now` is injected as seconds so tests are
 /// deterministic (timeout behavior is a Gate requirement).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ApprovalPolicy {
+    /// Master switch: `true` = risk-based approval (only risky tools prompt,
+    /// allowlisted tools auto-run); `false` = approve everything (no prompts).
+    enabled: bool,
     always_allowed: Vec<String>,
     requests: BTreeMap<String, ApprovalRequest>,
     /// Approved lease token -> (digest, expiry). Single-use: consumed on call.
     grants: BTreeMap<String, (String, u64)>,
     deny: Vec<String>,
+}
+
+impl Default for ApprovalPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            always_allowed: Vec::new(),
+            requests: BTreeMap::new(),
+            grants: BTreeMap::new(),
+            deny: Vec::new(),
+        }
+    }
 }
 
 impl ApprovalPolicy {
@@ -53,6 +68,16 @@ impl ApprovalPolicy {
             always_allowed: always_allowed.into_iter().map(Into::into).collect(),
             ..Self::default()
         }
+    }
+
+    /// Whether approval prompts are currently enabled.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Flip the master switch. `false` approves every call without a prompt.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
     }
 
     /// Decide whether a tool call may proceed.
@@ -64,6 +89,11 @@ impl ApprovalPolicy {
         timeout_secs: u64,
         now: u64,
     ) -> ApprovalDecision {
+        // Master switch off = approve everything; the switch is the user's
+        // explicit "trust this agent" decision (Device MCP askBeforeRiskyActions).
+        if !self.enabled {
+            return ApprovalDecision::AutoAllowed;
+        }
         if self.always_allowed.iter().any(|t| t == tool) {
             return ApprovalDecision::AutoAllowed;
         }
@@ -164,6 +194,26 @@ mod tests {
             policy.decide("device.list", "device.read", "d", 120, 0),
             ApprovalDecision::AutoAllowed
         );
+    }
+
+    #[test]
+    fn disabled_switch_approves_everything() {
+        let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
+        assert_eq!(policy.enabled(), true);
+        policy.set_enabled(false);
+        assert_eq!(policy.enabled(), false);
+        // Even a risky, non-allowlisted tool runs without a prompt.
+        assert_eq!(
+            policy.decide("uninstall_app", "device.write", "d", 120, 0),
+            ApprovalDecision::AutoAllowed
+        );
+        assert_eq!(policy.pending(0).len(), 0);
+        // Re-enabling restores the risk gate.
+        policy.set_enabled(true);
+        assert!(matches!(
+            policy.decide("uninstall_app", "device.write", "d", 120, 1),
+            ApprovalDecision::Pending { .. }
+        ));
     }
 
     #[test]

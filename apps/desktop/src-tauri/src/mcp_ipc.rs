@@ -14,6 +14,9 @@ use device_console_mcp_bridge::ipc::{
 use serde_json::json;
 use tauri::Manager;
 
+use crate::app_control::{
+    do_install_app, do_launch_app, do_stop_app, do_uninstall_app,
+};
 use crate::device_discovery::{
     device_console_device_info, device_console_list_apps, device_console_list_devices,
 };
@@ -25,6 +28,7 @@ use crate::video_surface::{
     device_console_native_touch, device_console_rotate_device, device_console_set_screen_power,
     NativeSurfaceState,
 };
+use device_console_mcp_bridge::manifest::{external_name, internal_name};
 use device_console_session::approval::ApprovalDecision;
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -41,6 +45,8 @@ fn execute_tool(
     arguments: &serde_json::Value,
     data_dir: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
+    // The MCP host sends the external `slate_` name; dispatch on the internal name.
+    let tool = internal_name(tool);
     let serial = || -> Result<String, String> {
         arguments
             .get("serial")
@@ -112,16 +118,32 @@ fn execute_tool(
         "list_simulators" | "start_simulator" | "stop_simulator" | "create_simulator" | "delete_simulator" => Err(
             "simulator tools require GUI-owned process tracking; use the desktop UI".to_string(),
         ),
-        // Mutating tools: approve via policy, then execute real commands.
+        // High-frequency gestures: auto-allowed. Risk-based approval treats
+        // tapping/typing as normal (Device MCP / cove precedent) — prompting on
+        // every tap trains the user to click through, which is the failure mode
+        // the approval switch exists to avoid.
         "device.tap" | "double_tap" | "long_press" | "swipe" | "drag" | "pinch" | "go_back"
         | "input_text" | "set_clipboard" | "rotate_device" | "scroll" | "press_key"
         | "hide_keyboard" | "screen_power" => {
+            execute_input_tool(app, tool, arguments, &serial()?)
+        }
+        "launch_app" => {
+            let package = arguments.get("package").and_then(|v| v.as_str()).ok_or("package is required")?;
+            Ok(json!({ "tool": external_name(tool), "ok": do_launch_app(&serial()?, package)? }))
+        }
+        "stop_app" => {
+            let package = arguments.get("package").and_then(|v| v.as_str()).ok_or("package is required")?;
+            Ok(json!({ "tool": external_name(tool), "ok": do_stop_app(&serial()?, package)? }))
+        }
+        // Risky tools: approval decides (switch on = prompt, off = auto-run).
+        "install_app" | "uninstall_app" | "open_url" | "open_settings"
+        | "set_setting" | "set_appearance" => {
             let scope = "device.write";
             let digest = format!("{tool}:{}", arguments);
             let service = app.state::<CommandServiceState>();
             match service.decide_mcp(tool, scope, &digest)? {
                 ApprovalDecision::AutoAllowed | ApprovalDecision::Approved { .. } => {
-                    execute_input_tool(app, tool, arguments, &serial()?)
+                    execute_risky_tool(tool, arguments, &serial()?)
                 }
                 ApprovalDecision::Pending { request_id, expires_at } => Err(format!(
                     "APPROVAL_REQUIRED: request={request_id} expiresAt={expires_at} · approve in GUI then retry"
@@ -131,16 +153,51 @@ fn execute_tool(
                 ApprovalDecision::Unsupported => Err("tool scope not supported".to_string()),
             }
         }
-        "launch_app" | "stop_app" | "install_app" | "uninstall_app" | "open_url"
-        | "open_settings" | "start_recording" | "stop_recording" | "connect_device"
+        "start_recording" | "stop_recording" | "connect_device"
         | "request_control" | "request_human_action" | "release_control" | "batch_commands"
-        | "tap_element" | "fill_element" | "scroll_to_element" | "set_setting"
-        | "set_location" | "clear_location" | "set_appearance" | "select_device"
+        | "tap_element" | "fill_element" | "scroll_to_element"
+        | "set_location" | "clear_location" | "select_device"
         | "reconnect_device" | "unpair_device" => Err(
-            "mutating tool requires GUI command service lease; see approval queue in desktop UI".to_string(),
+            "tool requires GUI command service lease or a dedicated command; see desktop UI".to_string(),
         ),
         other => Err(format!("tool not available over IPC: {other}")),
     }
+}
+
+/// Execute a risky tool after approval (or with the switch off). Routes to the
+/// lease-free `do_*` implementations shared with the GUI command service.
+fn execute_risky_tool(
+    tool: &str,
+    arguments: &serde_json::Value,
+    serial: &str,
+) -> Result<serde_json::Value, String> {
+    let ok = match tool {
+        "install_app" => {
+            let apk = arguments.get("apkPath").and_then(|v| v.as_str()).ok_or("apkPath is required")?;
+            do_install_app(serial, apk)?
+        }
+        "uninstall_app" => {
+            let package = arguments.get("package").and_then(|v| v.as_str()).ok_or("package is required")?;
+            do_uninstall_app(serial, package)?
+        }
+        "open_url" => {
+            let url = arguments.get("url").and_then(|v| v.as_str()).ok_or("url is required")?;
+            crate::app_control::do_open_url(serial, url)?
+        }
+        "open_settings" => crate::app_control::do_open_settings(serial)?,
+        "set_setting" => {
+            let namespace = arguments.get("namespace").and_then(|v| v.as_str()).unwrap_or("system");
+            let key = arguments.get("key").and_then(|v| v.as_str()).ok_or("key is required")?;
+            let value = arguments.get("value").and_then(|v| v.as_str()).ok_or("value is required")?;
+            crate::app_control::do_set_setting(serial, namespace, key, value)?
+        }
+        "set_appearance" => {
+            let dark = arguments.get("dark").and_then(|v| v.as_bool()).unwrap_or(true);
+            crate::app_control::do_set_appearance(serial, dark)?
+        }
+        other => return Err(format!("unsupported risky tool: {other}")),
+    };
+    Ok(json!({ "tool": external_name(tool), "ok": ok }))
 }
 
 /// Execute an approved input tool via the real native commands.
@@ -239,7 +296,7 @@ fn execute_input_tool(
         "rotate_device" => device_console_rotate_device(state).unwrap_or(false),
         other => return Err(format!("unsupported input tool: {other}")),
     };
-    Ok(json!({ "tool": tool, "ok": ok }))
+    Ok(json!({ "tool": external_name(tool), "ok": ok }))
 }
 
 fn handle_client<S: std::io::Read + std::io::Write>(

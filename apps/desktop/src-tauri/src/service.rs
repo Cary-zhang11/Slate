@@ -97,6 +97,17 @@ impl CommandServiceState {
         approval.deny(request_id).map_err(|e| e.to_string())
     }
 
+    pub fn approval_enabled(&self) -> Result<bool, String> {
+        let approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        Ok(approval.enabled())
+    }
+
+    pub fn set_approval_enabled(&self, enabled: bool) -> Result<(), String> {
+        let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        approval.set_enabled(enabled);
+        Ok(())
+    }
+
     fn snapshot(&self) -> ControlStatus {
         let now = now_secs();
         let lease = self.lease.lock().expect("lease mutex");
@@ -138,6 +149,7 @@ impl Default for CommandServiceState {
         }
 
         let approval = ApprovalPolicy::new([
+            // read-only
             "device.list",
             "device.info",
             "device.screenshot",
@@ -145,6 +157,26 @@ impl Default for CommandServiceState {
             "get_device_logs",
             "get_capabilities",
             "get_mirror_stats",
+            // high-frequency gestures: auto-allowed (Device MCP / cove treat
+            // tapping as normal, not risky — prompting on every tap trains the
+            // user to click through, which is the failure mode to avoid).
+            "device.tap",
+            "double_tap",
+            "long_press",
+            "swipe",
+            "drag",
+            "pinch",
+            "go_back",
+            "input_text",
+            "set_clipboard",
+            "rotate_device",
+            "scroll",
+            "press_key",
+            "hide_keyboard",
+            "screen_power",
+            // app lifecycle by known package name is a normal action.
+            "launch_app",
+            "stop_app",
         ]);
         Self {
             service: Mutex::new(service),
@@ -234,6 +266,24 @@ pub fn device_console_deny_request(
     request_id: String,
 ) -> Result<(), String> {
     state.deny_request(&request_id)
+}
+
+/// Whether MCP approval prompts are enabled (true = risk-based approval).
+#[tauri::command]
+pub fn device_console_get_approval_enabled(
+    state: tauri::State<'_, CommandServiceState>,
+) -> Result<bool, String> {
+    state.approval_enabled()
+}
+
+/// Flip the MCP approval switch. `false` approves every tool call without a
+/// prompt (trust mode); `true` restores risk-based prompts.
+#[tauri::command]
+pub fn device_console_set_approval_enabled(
+    state: tauri::State<'_, CommandServiceState>,
+    enabled: bool,
+) -> Result<(), String> {
+    state.set_approval_enabled(enabled)
 }
 
 #[cfg(test)]

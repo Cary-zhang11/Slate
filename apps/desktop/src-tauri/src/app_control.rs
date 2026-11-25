@@ -47,23 +47,19 @@ pub struct LaunchTargetView {
 /// Resolve the launcher activity for a package. Read-only, so it does not
 /// require a lease. `launchable=false` is returned rather than an error when
 /// the package has no default launcher activity.
-#[tauri::command]
-pub fn device_console_resolve_app(
-    serial: String,
-    package: String,
-) -> Result<LaunchTargetView, String> {
-    validate_serial(&serial)?;
-    validate_package(&package)?;
+pub fn do_resolve_app(serial: &str, package: &str) -> Result<LaunchTargetView, String> {
+    validate_serial(serial)?;
+    validate_package(package)?;
     let output = adb_command()
         .args([
             "-s",
-            &serial,
+            serial,
             "shell",
             "cmd",
             "package",
             "resolve-activity",
             "--brief",
-            &package,
+            package,
         ])
         .output()
         .map_err(|error| format!("failed to resolve activity: {error}"))?;
@@ -76,11 +72,42 @@ pub fn device_console_resolve_app(
         Some("no launchable activity".to_string())
     };
     Ok(LaunchTargetView {
-        package,
+        package: package.to_string(),
         component,
         launchable,
         reason,
     })
+}
+
+#[tauri::command]
+pub fn device_console_resolve_app(
+    serial: String,
+    package: String,
+) -> Result<LaunchTargetView, String> {
+    do_resolve_app(&serial, &package)
+}
+
+/// Launch a package by its resolved component (no lease; callers gate access).
+pub fn do_launch_app(serial: &str, package: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    validate_package(package)?;
+    let resolved = do_resolve_app(serial, package)?;
+    let component = resolved
+        .component
+        .ok_or_else(|| "package has no launchable activity".to_string())?;
+    let output = adb_command()
+        .args(["-s", serial, "shell", "am", "start", "-n", &component])
+        .output()
+        .map_err(|error| format!("failed to launch app: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("am start failed: {}", stderr.trim()));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.to_ascii_lowercase().contains("error") {
+        return Err(format!("am start reported error: {}", stdout.trim()));
+    }
+    Ok(true)
 }
 
 /// Launch a package by its resolved component. Requires a live control lease.
@@ -93,22 +120,20 @@ pub fn device_console_launch_app(
     validate_serial(&serial)?;
     validate_package(&package)?;
     lease.require_write("device.app.launch")?;
+    do_launch_app(&serial, &package)
+}
 
-    let resolved = device_console_resolve_app(serial.clone(), package.clone())?;
-    let component = resolved
-        .component
-        .ok_or_else(|| "package has no launchable activity".to_string())?;
+/// Force-stop a package (no lease; callers gate access).
+pub fn do_stop_app(serial: &str, package: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    validate_package(package)?;
     let output = adb_command()
-        .args(["-s", &serial, "shell", "am", "start", "-n", &component])
+        .args(["-s", serial, "shell", "am", "force-stop", package])
         .output()
-        .map_err(|error| format!("failed to launch app: {error}"))?;
+        .map_err(|error| format!("failed to stop app: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("am start failed: {}", stderr.trim()));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if stdout.to_ascii_lowercase().contains("error") {
-        return Err(format!("am start reported error: {}", stdout.trim()));
+        return Err(format!("am force-stop failed: {}", stderr.trim()));
     }
     Ok(true)
 }
@@ -123,15 +148,7 @@ pub fn device_console_stop_app(
     validate_serial(&serial)?;
     validate_package(&package)?;
     lease.require_write("device.app.stop")?;
-    let output = adb_command()
-        .args(["-s", &serial, "shell", "am", "force-stop", &package])
-        .output()
-        .map_err(|error| format!("failed to stop app: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("am force-stop failed: {}", stderr.trim()));
-    }
-    Ok(true)
+    do_stop_app(&serial, &package)
 }
 
 /// Validate a host-side APK path for install. Only absolute paths ending in
@@ -155,6 +172,25 @@ fn validate_apk_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Install an APK from the host onto the device (no lease; callers gate access).
+pub fn do_install_app(serial: &str, apk_path: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    validate_apk_path(apk_path)?;
+    let output = adb_command()
+        .args(["-s", serial, "install", "-r", apk_path])
+        .output()
+        .map_err(|error| format!("failed to run pm install: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("adb install exit: {}", stderr.trim()).chars().take(64).collect());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match parse_package_op_output(&stdout) {
+        PackageOpResult::Success => Ok(true),
+        PackageOpResult::Failure(reason) => Err(reason),
+    }
+}
+
 /// Install an APK from the host onto the device. Requires a live control lease
 /// (mutating, registered as device.app.install). Returns a structured result
 /// so failure reason codes reach the UI rather than being guessed.
@@ -164,16 +200,21 @@ pub fn device_console_install_app(
     apk_path: String,
     lease: tauri::State<'_, CommandServiceState>,
 ) -> Result<bool, String> {
-    validate_serial(&serial)?;
-    validate_apk_path(&apk_path)?;
     lease.require_write("device.app.install")?;
+    do_install_app(&serial, &apk_path)
+}
+
+/// Uninstall a package (no lease; callers gate access).
+pub fn do_uninstall_app(serial: &str, package: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    validate_package(package)?;
     let output = adb_command()
-        .args(["-s", &serial, "install", "-r", &apk_path])
+        .args(["-s", serial, "uninstall", package])
         .output()
-        .map_err(|error| format!("failed to run pm install: {error}"))?;
+        .map_err(|error| format!("failed to run pm uninstall: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("adb install exit: {}", stderr.trim()).chars().take(64).collect());
+        return Err(format!("adb uninstall exit: {}", stderr.trim()).chars().take(64).collect());
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     match parse_package_op_output(&stdout) {
@@ -191,22 +232,84 @@ pub fn device_console_uninstall_app(
     package: String,
     lease: tauri::State<'_, CommandServiceState>,
 ) -> Result<bool, String> {
-    validate_serial(&serial)?;
-    validate_package(&package)?;
     lease.require_write("device.app.uninstall")?;
+    do_uninstall_app(&serial, &package)
+}
+
+/// Open a URL. Only http/https are accepted so a hostile call cannot reach an
+/// arbitrary intent (file://, tel:, raw am). `am start` args are passed as argv
+/// (no shell), so metacharacters cannot inject further arguments.
+pub fn do_open_url(serial: &str, url: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("url must start with http:// or https://".to_string());
+    }
     let output = adb_command()
-        .args(["-s", &serial, "uninstall", &package])
+        .args([
+            "-s", serial, "shell", "am", "start", "-a",
+            "android.intent.action.VIEW", "-d", trimmed,
+        ])
         .output()
-        .map_err(|error| format!("failed to run pm uninstall: {error}"))?;
+        .map_err(|error| format!("failed to open url: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("adb uninstall exit: {}", stderr.trim()).chars().take(64).collect());
+        return Err(format!("am start failed: {}", stderr.trim()));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    match parse_package_op_output(&stdout) {
-        PackageOpResult::Success => Ok(true),
-        PackageOpResult::Failure(reason) => Err(reason),
+    Ok(true)
+}
+
+/// Open the main Settings activity.
+pub fn do_open_settings(serial: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    let output = adb_command()
+        .args([
+            "-s", serial, "shell", "am", "start",
+            "-a", "android.settings.SETTINGS",
+        ])
+        .output()
+        .map_err(|error| format!("failed to open settings: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("am start failed: {}", stderr.trim()));
     }
+    Ok(true)
+}
+
+/// Write a settings value. `namespace` is restricted to the three real Settings
+/// providers (system/secure/global); `settings put` is invoked via argv.
+pub fn do_set_setting(serial: &str, namespace: &str, key: &str, value: &str) -> Result<bool, String> {
+    validate_serial(serial)?;
+    if !matches!(namespace, "system" | "secure" | "global") {
+        return Err("namespace must be system, secure, or global".to_string());
+    }
+    if key.trim().is_empty() || value.is_empty() {
+        return Err("key and value must not be empty".to_string());
+    }
+    let output = adb_command()
+        .args(["-s", serial, "shell", "settings", "put", namespace, key, value])
+        .output()
+        .map_err(|error| format!("failed to set setting: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("settings put failed: {}", stderr.trim()));
+    }
+    Ok(true)
+}
+
+/// Toggle dark mode via `cmd uimode night`.
+pub fn do_set_appearance(serial: &str, dark: bool) -> Result<bool, String> {
+    validate_serial(serial)?;
+    let mode = if dark { "yes" } else { "no" };
+    let output = adb_command()
+        .args(["-s", serial, "shell", "cmd", "uimode", "night", mode])
+        .output()
+        .map_err(|error| format!("failed to set appearance: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("cmd uimode failed: {}", stderr.trim()));
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
