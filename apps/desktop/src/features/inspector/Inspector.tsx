@@ -246,7 +246,7 @@ export function Inspector({ state, dispatch }: Props) {
   const config = state.agent === "Claude Code"
     ? `claude mcp add device-console -- ${JSON.stringify(bridgeCommand)}`
     : state.agent === "Codex"
-      ? `[mcp_servers.device-console]\ncommand = ${JSON.stringify(bridgeCommand)}\nargs = []`
+      ? `codex mcp add device-console -- ${JSON.stringify(bridgeCommand)}`
       : JSON.stringify({ mcpServers: { "device-console": { command: bridgeCommand, args: [] } } }, null, 2);
 
   const infoRow = (key: string, value: string) => (
@@ -809,8 +809,8 @@ export function Inspector({ state, dispatch }: Props) {
             ? "终端执行上面一行即可注册；项目级配置见「手动配置」标签页"
             : state.agent === "Codex"
               ? state.platform === "mac"
-                ? "合并到 ~/.codex/config.toml 后重启 Codex"
-                : "合并到 %USERPROFILE%\\.codex\\config.toml 后重启 Codex"
+                ? "终端执行上面一行即写入用户级 config.toml；手动合并见 ~/.codex/config.toml，重启 Codex 生效"
+                : "终端执行上面一行即写入用户级 config.toml；手动合并见 %USERPROFILE%\\.codex\\config.toml，重启 Codex 生效"
               : "合并到 Agent 的 mcpServers；使用期间保持 Device Console 运行"}
         </div>
         <div className="dc-config-foot">
