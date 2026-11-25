@@ -167,6 +167,56 @@ pub fn device_console_stop_avd(
     }
 }
 
+fn avdmanager_path() -> Result<PathBuf, String> {
+    let path = sdk_root()?
+        .join("cmdline-tools")
+        .join("latest")
+        .join("bin")
+        .join(if cfg!(windows) { "avdmanager.bat" } else { "avdmanager" });
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err("avdmanager not found in cmdline-tools/latest (install via SDK Manager)".to_string())
+    }
+}
+
+/// Create an AVD from an installed system image (`avdmanager create avd`).
+pub fn do_create_avd(name: &str, package: &str) -> Result<bool, String> {
+    validate_avd_name(name)?;
+    if package.trim().is_empty() {
+        return Err(
+            "package is required, e.g. system-images;android-35;google_apis;x86_64".to_string(),
+        );
+    }
+    let mut command = Command::new(avdmanager_path()?);
+    command.args(["create", "avd", "-n", name, "-k", package, "--force"]);
+    command_no_window(&mut command);
+    let output = command
+        .output()
+        .map_err(|e| format!("failed to create AVD: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("avdmanager create failed: {}", stderr.trim()));
+    }
+    Ok(true)
+}
+
+/// Delete an AVD definition (`avdmanager delete avd`).
+pub fn do_delete_avd(name: &str) -> Result<bool, String> {
+    validate_avd_name(name)?;
+    let mut command = Command::new(avdmanager_path()?);
+    command.args(["delete", "avd", "-n", name]);
+    command_no_window(&mut command);
+    let output = command
+        .output()
+        .map_err(|e| format!("failed to delete AVD: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("avdmanager delete failed: {}", stderr.trim()));
+    }
+    Ok(true)
+}
+
 /// Probe virtualization state. Read-only, uses `systeminfo` on Windows.
 #[tauri::command]
 pub fn device_console_virtualization_status() -> Result<String, String> {

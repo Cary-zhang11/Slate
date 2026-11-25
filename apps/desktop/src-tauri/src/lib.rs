@@ -11,6 +11,7 @@ mod avd_manager;
 mod device_discovery;
 mod device_logs;
 mod mcp_ipc;
+mod mcp_session;
 mod project_build;
 mod recording;
 mod screenshot;
@@ -152,6 +153,34 @@ fn device_console_tools() -> ToolManifestView {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgePathView {
+    path: String,
+    exists: bool,
+}
+
+/// Locate the MCP bridge binary shipped next to the desktop executable. The
+/// "connect agent" pane embeds this real path into per-agent config snippets
+/// instead of a hard-coded install location.
+#[tauri::command]
+fn device_console_mcp_bridge_path() -> Result<BridgePathView, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("current exe: {e}"))?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "executable has no parent directory".to_string())?;
+    let name = if cfg!(windows) {
+        "device-console-mcp-bridge.exe"
+    } else {
+        "device-console-mcp-bridge"
+    };
+    let path = dir.join(name);
+    Ok(BridgePathView {
+        exists: path.is_file(),
+        path: path.to_string_lossy().to_string(),
+    })
+}
+
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn device_console_minimize_window(window: tauri::Window) -> Result<(), String> {
@@ -191,6 +220,7 @@ pub fn run() {
             device_console_features,
             device_console_capabilities,
             device_console_tools,
+            device_console_mcp_bridge_path,
             #[cfg(target_os = "windows")]
             device_console_minimize_window,
             device_discovery::device_console_list_devices,

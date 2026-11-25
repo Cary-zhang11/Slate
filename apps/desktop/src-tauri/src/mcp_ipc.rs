@@ -17,10 +17,15 @@ use tauri::Manager;
 use crate::app_control::{
     do_install_app, do_launch_app, do_stop_app, do_uninstall_app,
 };
+use crate::avd_manager::{
+    device_console_list_avds, device_console_start_avd, device_console_stop_avd, do_create_avd,
+    do_delete_avd, AvdState,
+};
 use crate::device_discovery::{
     device_console_device_info, device_console_list_apps, device_console_list_devices,
 };
 use crate::device_logs::device_console_device_logs;
+use crate::mcp_session;
 use crate::screenshot::capture_screenshot_to;
 use crate::service::CommandServiceState;
 use crate::video_surface::{
@@ -53,14 +58,17 @@ fn execute_tool(
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .ok_or_else(|| "serial is required".to_string())
+            .or_else(mcp_session::selected_serial)
+            .ok_or_else(|| "serial is required (or call slate_select_device first)".to_string())
     };
     match tool {
         "get_capabilities" => Ok(json!({
             "platform": std::env::consts::OS,
             "transport": "current-user-ipc",
-            "ipcTools": ["device.list","device.info","device.screenshot","device.apps","get_device_logs","get_capabilities"],
-            "guiOnlyReason": "tools requiring Tauri State or a lease must run through the desktop UI"
+            "tools": device_console_mcp_bridge::manifest::ToolManifest::standard()
+                .map(|manifest| manifest.names().len())
+                .unwrap_or(0),
+            "note": "every manifest tool executes over this IPC channel"
         })),
         "device.list" => {
             let devices =
@@ -81,6 +89,11 @@ fn execute_tool(
                 .map_err(|e| format!("list_apps failed: {e}"))?;
             Ok(json!({ "packages": apps }))
         }
+        "resolve_app" => {
+            let package = arguments.get("package").and_then(|v| v.as_str()).ok_or("package is required")?;
+            serde_json::to_value(crate::app_control::do_resolve_app(&serial()?, package)?)
+                .map_err(|e| format!("serialize resolve: {e}"))
+        }
         "get_device_logs" => {
             let filter = arguments.get("filter").and_then(|v| v.as_str()).map(str::to_string);
             let limit = arguments.get("maxLines").and_then(|v| v.as_u64()).map(|n| n as usize);
@@ -89,14 +102,32 @@ fn execute_tool(
             serde_json::to_value(view).map_err(|e| format!("serialize logs: {e}"))
         }
         "device.screenshot" | "take_screenshot" => {
-            let view = capture_screenshot_to(data_dir, &serial()?)
-                .map_err(|e| format!("screenshot failed: {e}"))?;
-            Ok(json!({
-                "path": view.path,
-                "width": view.width,
-                "height": view.height,
-                "bytes": view.bytes,
-            }))
+            let chosen = serial()?;
+            // Prefer the mirror pipe; fall back to `exec-out screencap` so the
+            // tool also works while no mirror window is open.
+            match capture_screenshot_to(data_dir, &chosen) {
+                Ok(view) => Ok(json!({
+                    "path": view.path,
+                    "width": view.width,
+                    "height": view.height,
+                    "bytes": view.bytes,
+                    "channel": "mirror",
+                })),
+                Err(_) => {
+                    let path = data_dir
+                        .join(format!(
+                            "screenshot-{}.png",
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0)
+                        ))
+                        .to_string_lossy()
+                        .to_string();
+                    let bytes = crate::app_control::do_save_screenshot(&chosen, &path)?;
+                    Ok(json!({ "path": path, "bytes": bytes, "channel": "adb" }))
+                }
+            }
         }
         "get_mirror_stats" => Ok(json!({
             "source": "webcodecs",
@@ -105,19 +136,91 @@ fn execute_tool(
             "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "60".to_string()),
             "note": "live fps/frame-interval values are emitted via GUI diagnostics only"
         })),
-        // Read-only but require Tauri State (generation / task ledger) not
-        // available on the IPC thread.
-        "get_foreground_app" | "list_elements" | "get_element" | "wait_for_element"
-        | "get_device_issues" | "get_crash_reports" | "get_settings" | "get_location"
-        | "save_screenshot" => Err(
-            format!("{tool} requires GUI state or a dedicated command; use the desktop UI")
-        ),
-        "get_task" | "cancel_task" => Err(
-            "task tools require a GUI session ledger; not available over IPC".to_string(),
-        ),
-        "list_simulators" | "start_simulator" | "stop_simulator" | "create_simulator" | "delete_simulator" => Err(
-            "simulator tools require GUI-owned process tracking; use the desktop UI".to_string(),
-        ),
+        // Read-only probes: all backed by adb, no GUI state needed.
+        "get_foreground_app" => Ok(json!({
+            "foreground": crate::app_control::do_foreground_app(&serial()?)?
+        })),
+        "list_elements" => crate::app_control::do_list_elements(&serial()?),
+        "get_element" => {
+            let reference = arguments.get("ref").and_then(|v| v.as_str()).ok_or("ref is required")?;
+            crate::app_control::do_get_element(&serial()?, reference)
+        }
+        "wait_for_element" => {
+            let text = arguments.get("text").and_then(|v| v.as_str());
+            let resource_id = arguments.get("resourceId").and_then(|v| v.as_str());
+            let timeout_ms = arguments.get("timeoutMs").and_then(|v| v.as_u64()).unwrap_or(8000);
+            crate::app_control::do_wait_for_element(&serial()?, text, resource_id, timeout_ms)
+        }
+        "get_device_issues" => crate::app_control::do_device_issues(&serial()?),
+        "get_crash_reports" => Ok(json!({
+            "report": crate::app_control::do_crash_reports(&serial()?)?
+        })),
+        "get_settings" => {
+            let namespace = arguments.get("namespace").and_then(|v| v.as_str()).unwrap_or("system");
+            let key = arguments.get("key").and_then(|v| v.as_str()).ok_or("key is required")?;
+            Ok(json!({
+                "value": crate::app_control::do_get_setting(&serial()?, namespace, key)?
+            }))
+        }
+        "get_location" => crate::app_control::do_location(&serial()?),
+        "save_screenshot" => {
+            let fallback = data_dir
+                .join(format!(
+                    "screenshot-{}.png",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0)
+                ))
+                .to_string_lossy()
+                .to_string();
+            let path = arguments
+                .get("path")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or(fallback);
+            let bytes = crate::app_control::do_save_screenshot(&serial()?, &path)?;
+            Ok(json!({ "path": path, "bytes": bytes }))
+        }
+        // Task ledger lives in the IPC session registry (recordings).
+        "get_task" => {
+            let task_id = arguments.get("taskId").and_then(|v| v.as_str()).ok_or("taskId is required")?;
+            serde_json::to_value(mcp_session::get_task(task_id)?)
+                .map_err(|e| format!("serialize task: {e}"))
+        }
+        "cancel_task" => {
+            let task_id = arguments.get("taskId").and_then(|v| v.as_str()).ok_or("taskId is required")?;
+            serde_json::to_value(mcp_session::cancel_task(task_id)?)
+                .map_err(|e| format!("serialize task: {e}"))
+        }
+        // Simulators reuse the GUI's AVD manager (same ownership rules).
+        "list_simulators" => {
+            let avds = device_console_list_avds(app.state::<AvdState>())?;
+            serde_json::to_value(&avds).map_err(|e| format!("serialize avds: {e}"))
+        }
+        "start_simulator" => {
+            let name = arguments.get("name").and_then(|v| v.as_str()).ok_or("name is required")?;
+            serde_json::to_value(device_console_start_avd(
+                app.state::<AvdState>(),
+                name.to_string(),
+            )?)
+            .map_err(|e| format!("serialize avd start: {e}"))
+        }
+        "stop_simulator" => {
+            let name = arguments.get("name").and_then(|v| v.as_str()).ok_or("name is required")?;
+            Ok(json!({
+                "stopped": device_console_stop_avd(app.state::<AvdState>(), name.to_string())?
+            }))
+        }
+        "create_simulator" => {
+            let name = arguments.get("name").and_then(|v| v.as_str()).ok_or("name is required")?;
+            let package = arguments.get("package").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(json!({ "created": do_create_avd(name, package)? }))
+        }
+        "delete_simulator" => {
+            let name = arguments.get("name").and_then(|v| v.as_str()).ok_or("name is required")?;
+            Ok(json!({ "deleted": do_delete_avd(name)? }))
+        }
         // High-frequency gestures: auto-allowed. Risk-based approval treats
         // tapping/typing as normal (Device MCP / cove precedent) — prompting on
         // every tap trains the user to click through, which is the failure mode
@@ -153,13 +256,115 @@ fn execute_tool(
                 ApprovalDecision::Unsupported => Err("tool scope not supported".to_string()),
             }
         }
-        "start_recording" | "stop_recording" | "connect_device"
-        | "request_control" | "request_human_action" | "release_control" | "batch_commands"
-        | "tap_element" | "fill_element" | "scroll_to_element"
-        | "set_location" | "clear_location" | "select_device"
-        | "reconnect_device" | "unpair_device" => Err(
-            "tool requires GUI command service lease or a dedicated command; see desktop UI".to_string(),
-        ),
+        // Recording tasks: bounded device-side screenrecord + pull.
+        "start_recording" => {
+            let task_id = arguments.get("taskId").and_then(|v| v.as_str()).ok_or("taskId is required")?;
+            let seconds = arguments.get("seconds").and_then(|v| v.as_u64()).unwrap_or(30);
+            serde_json::to_value(mcp_session::start_recording(task_id, &serial()?, seconds)?)
+                .map_err(|e| format!("serialize task: {e}"))
+        }
+        "stop_recording" => {
+            let task_id = arguments.get("taskId").and_then(|v| v.as_str()).ok_or("taskId is required")?;
+            serde_json::to_value(mcp_session::stop_recording(task_id, data_dir)?)
+                .map_err(|e| format!("serialize task: {e}"))
+        }
+        // Device transport management.
+        "connect_device" => {
+            let address = arguments.get("address").and_then(|v| v.as_str()).ok_or("address is required")?;
+            Ok(json!({ "result": crate::app_control::do_connect(address)? }))
+        }
+        "reconnect_device" => Ok(json!({
+            "result": crate::app_control::do_reconnect(&serial()?)?
+        })),
+        "unpair_device" => {
+            let address = arguments.get("address").and_then(|v| v.as_str()).ok_or("address is required")?;
+            Ok(json!({ "result": crate::app_control::do_unpair(address)? }))
+        }
+        "select_device" => {
+            let chosen = serial()?;
+            mcp_session::set_selected(&chosen);
+            Ok(json!({ "selected": chosen }))
+        }
+        // Coordination signals for a single IPC agent session.
+        "request_control" => {
+            let reason = arguments.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(mcp_session::request_control(reason))
+        }
+        "release_control" => Ok(mcp_session::release_control()),
+        "request_human_action" => {
+            let reason = arguments.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+            Ok(mcp_session::request_human_action(reason))
+        }
+        // Location simulation is emulator-only (geo fix via the console).
+        "set_location" => {
+            let chosen = serial()?;
+            if !chosen.starts_with("emulator") {
+                return Err("location simulation requires an emulator serial".to_string());
+            }
+            let lat = arguments.get("latitude").and_then(|v| v.as_f64()).ok_or("latitude is required")?;
+            let lng = arguments.get("longitude").and_then(|v| v.as_f64()).ok_or("longitude is required")?;
+            let output = crate::app_control::adb_command()
+                .args(["-s", &chosen, "emu", "geo", "fix", &lng.to_string(), &lat.to_string()])
+                .output()
+                .map_err(|e| format!("geo fix failed: {e}"))?;
+            Ok(json!({ "ok": output.status.success(), "latitude": lat, "longitude": lng }))
+        }
+        "clear_location" => {
+            let chosen = serial()?;
+            if !chosen.starts_with("emulator") {
+                return Err("location simulation requires an emulator serial".to_string());
+            }
+            let output = crate::app_control::adb_command()
+                .args(["-s", &chosen, "emu", "geo", "fix", "0", "0"])
+                .output()
+                .map_err(|e| format!("geo fix failed: {e}"))?;
+            Ok(json!({
+                "ok": output.status.success(),
+                "note": "emulator location reset to 0,0"
+            }))
+        }
+        // Element actions on top of uiautomator snapshots.
+        "tap_element" => {
+            let reference = arguments.get("ref").and_then(|v| v.as_str()).ok_or("ref is required")?;
+            Ok(json!({ "ok": crate::app_control::do_tap_element(&serial()?, reference)? }))
+        }
+        "fill_element" => {
+            let reference = arguments.get("ref").and_then(|v| v.as_str()).ok_or("ref is required")?;
+            let text = arguments.get("text").and_then(|v| v.as_str()).ok_or("text is required")?;
+            Ok(json!({ "ok": crate::app_control::do_fill_element(&serial()?, reference, text)? }))
+        }
+        "scroll_to_element" => {
+            let text = arguments.get("text").and_then(|v| v.as_str());
+            let resource_id = arguments.get("resourceId").and_then(|v| v.as_str());
+            let max_swipes = arguments.get("maxSwipes").and_then(|v| v.as_u64()).unwrap_or(5);
+            crate::app_control::do_scroll_to_element(&serial()?, text, resource_id, max_swipes)
+        }
+        // Batch: sequential sub-calls, one level deep.
+        "batch_commands" => {
+            let commands = arguments
+                .get("commands")
+                .and_then(|v| v.as_array())
+                .ok_or("commands array is required")?;
+            if commands.len() > 20 {
+                return Err("batch is limited to 20 commands".to_string());
+            }
+            let mut results = Vec::new();
+            for entry in commands {
+                let name = entry.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+                let sub_args = entry.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                if internal_name(name) == "batch_commands" {
+                    results.push(json!({
+                        "tool": name, "ok": false, "error": "nested batch is not allowed"
+                    }));
+                    continue;
+                }
+                match execute_tool(app, name, &sub_args, data_dir) {
+                    Ok(payload) => results.push(json!({ "tool": name, "ok": true, "result": payload })),
+                    Err(message) => results.push(json!({ "tool": name, "ok": false, "error": message })),
+                }
+            }
+            Ok(json!({ "results": results }))
+        }
         other => Err(format!("tool not available over IPC: {other}")),
     }
 }
@@ -205,7 +410,7 @@ fn execute_input_tool(
     app: &tauri::AppHandle,
     tool: &str,
     arguments: &serde_json::Value,
-    _serial: &str,
+    serial: &str,
 ) -> Result<serde_json::Value, String> {
     let state = app.state::<NativeSurfaceState>();
     let int = |key: &str| -> Result<i32, String> {
@@ -215,7 +420,7 @@ fn execute_input_tool(
             .map(|v| v as i32)
             .ok_or_else(|| format!("{key} is required"))
     };
-    let ok = match tool {
+    let native_ok = match tool {
         "device.tap" | "double_tap" | "long_press" => {
             let x = int("x")?;
             let y = int("y")?;
@@ -296,7 +501,82 @@ fn execute_input_tool(
         "rotate_device" => device_console_rotate_device(state).unwrap_or(false),
         other => return Err(format!("unsupported input tool: {other}")),
     };
-    Ok(json!({ "tool": external_name(tool), "ok": ok }))
+    if native_ok {
+        return Ok(json!({ "tool": external_name(tool), "ok": true, "channel": "native" }));
+    }
+    // The native control socket only lives while the GUI embeds the mirror;
+    // fall back to `adb shell input` so gestures stay usable headless.
+    let ok = adb_input_fallback(tool, arguments, serial)?;
+    Ok(json!({ "tool": external_name(tool), "ok": ok, "channel": "adb" }))
+}
+
+/// adb-based gesture fallback used when the mirror control socket is down.
+fn adb_input_fallback(
+    tool: &str,
+    arguments: &serde_json::Value,
+    serial: &str,
+) -> Result<bool, String> {
+    use crate::app_control::{adb_shell, escape_input_text};
+    let int = |key: &str| -> Result<i32, String> {
+        arguments
+            .get(key)
+            .and_then(|v| v.as_i64())
+            .map(|v| v as i32)
+            .ok_or_else(|| format!("{key} is required"))
+    };
+    let script = match tool {
+        "device.tap" => format!("input tap {} {}", int("x")?, int("y")?),
+        "double_tap" => {
+            let (x, y) = (int("x")?, int("y")?);
+            format!("input tap {x} {y} && input tap {x} {y}")
+        }
+        "long_press" => {
+            let (x, y) = (int("x")?, int("y")?);
+            format!("input swipe {x} {y} {x} {y} 500")
+        }
+        "swipe" | "drag" => format!(
+            "input swipe {} {} {} {} 300",
+            int("fromX")?,
+            int("fromY")?,
+            int("toX")?,
+            int("toY")?
+        ),
+        "scroll" => {
+            let (x, y) = (int("x")?, int("y")?);
+            let vscroll = arguments.get("vscroll").and_then(|v| v.as_i64()).unwrap_or(0);
+            let hscroll = arguments.get("hscroll").and_then(|v| v.as_i64()).unwrap_or(0);
+            let (dx, dy) = if vscroll != 0 {
+                (0, if vscroll < 0 { -500 } else { 500 })
+            } else if hscroll != 0 {
+                (if hscroll < 0 { -400 } else { 400 }, 0)
+            } else {
+                return Err("scroll needs hscroll or vscroll".to_string());
+            };
+            format!("input swipe {x} {y} {} {} 250", x + dx, y + dy)
+        }
+        "go_back" => "input keyevent 4".to_string(),
+        "press_key" => format!("input keyevent {}", int("keycode")?),
+        "hide_keyboard" => "input keyevent 111".to_string(),
+        "screen_power" => {
+            let on = arguments.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+            format!("input keyevent {}", if on { 224 } else { 26 })
+        }
+        "input_text" => {
+            let text = arguments
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or("text is required")?;
+            format!("input text {}", escape_input_text(text)?)
+        }
+        "rotate_device" => "settings put system accelerometer_rotation 0; current=$(settings get system user_rotation); if [ \"$current\" = \"1\" ]; then settings put system user_rotation 0; else settings put system user_rotation 1; fi".to_string(),
+        other => {
+            return Err(format!(
+                "no adb fallback for {other}; open the device mirror for native control"
+            ))
+        }
+    };
+    adb_shell(serial, &script)?;
+    Ok(true)
 }
 
 fn handle_client<S: std::io::Read + std::io::Write>(
