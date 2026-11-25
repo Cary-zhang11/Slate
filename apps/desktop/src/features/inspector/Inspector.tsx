@@ -15,7 +15,7 @@ import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, cancelBuild, inspectProject, installBuild, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
-import { readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
+import { exportDiagnostics, readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
 import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
@@ -796,6 +796,23 @@ export function Inspector({ state, dispatch }: Props) {
             <small className="dc-runtime">Manifest v{tools?.version ?? "—"} · slate_ 前缀</small>
           </span>
           <button type="button" className="dc-small-button" onClick={() => setToolsOpen(true)}>查看全部</button>
+        </div>
+        <div className="dc-row">
+          <span>
+            <strong>导出诊断</strong>
+            <small className="dc-runtime">脱敏快照 · 仅在你点击时生成 · 无遥测</small>
+          </span>
+          <button
+            type="button"
+            className="dc-small-button"
+            onClick={() => {
+              void exportDiagnostics()
+                .then(view => feedback(`诊断已导出 · ${view.bytes}B · 脱敏 ${view.redactions} 处 · ${view.path}`))
+                .catch(error => feedback(`导出失败 · ${String(error)}`));
+            }}
+          >
+            导出
+          </button>
         </div>
         {approvals.length > 0 && (
           <div>

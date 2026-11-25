@@ -10,6 +10,7 @@ mod app_control;
 mod avd_manager;
 mod device_discovery;
 mod device_logs;
+mod diagnostics;
 mod mcp_ipc;
 mod mcp_session;
 mod project_build;
@@ -242,6 +243,7 @@ pub fn run() {
             device_discovery::device_console_list_devices,
             device_discovery::device_console_device_info,
             device_discovery::device_console_list_apps,
+            diagnostics::device_console_export_diagnostics,
             app_control::device_console_resolve_app,
             app_control::device_console_launch_app,
             app_control::device_console_stop_app,

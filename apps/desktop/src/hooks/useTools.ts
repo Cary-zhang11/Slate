@@ -62,3 +62,15 @@ export async function writeMcpEnabled(enabled: boolean): Promise<boolean | null>
     return null;
   }
 }
+
+export interface DiagnosticsView {
+  path: string;
+  bytes: number;
+  redactions: number;
+  json: string;
+}
+
+/** Export a sanitized diagnostics bundle; opt-in, user-initiated, no telemetry. */
+export async function exportDiagnostics(): Promise<DiagnosticsView> {
+  return invoke<DiagnosticsView>("device_console_export_diagnostics");
+}
