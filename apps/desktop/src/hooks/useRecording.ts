@@ -4,6 +4,8 @@ export interface RecordingView {
   path: string;
   bytes: number;
   seconds: number;
+  /** `screenrecord` (device-side) or `scrcpy` (host-side fallback). */
+  channel: string;
 }
 
 export async function recordScreen(serial: string, seconds: number): Promise<RecordingView> {

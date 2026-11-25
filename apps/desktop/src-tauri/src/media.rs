@@ -53,7 +53,7 @@ fn trace(message: &str) {
     }
 }
 
-fn scrcpy_exe() -> Result<PathBuf, String> {
+pub(crate) fn scrcpy_exe() -> Result<PathBuf, String> {
     if let Ok(path) = env::var("DEVICE_CONSOLE_SCRCPY") {
         let path = PathBuf::from(path);
         if path.is_file() {

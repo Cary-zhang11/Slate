@@ -233,14 +233,14 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
     if (!supported) {
-      feedback("当前设备不支持 screenrecord（系统未提供或 shell 无权限）· 录制不可用");
+      feedback("当前设备既无 screenrecord 也无内置 scrcpy · 录制不可用");
       return;
     }
     try {
       setRecordingBusy(true);
       feedback("正在录制 10 秒…（录制期间请勿断开设备）");
       const result = await recordScreen(serialRef.current, 10);
-      feedback(`录制已保存 · ${result.seconds}s · ${Math.round(result.bytes / 1024)}KB · ${result.path}`);
+      feedback(`录制已保存[${result.channel}] · ${result.seconds}s · ${Math.round(result.bytes / 1024)}KB · ${result.path}`);
     } catch (error) {
       feedback(`录制失败 · ${String(error)}`);
     } finally {

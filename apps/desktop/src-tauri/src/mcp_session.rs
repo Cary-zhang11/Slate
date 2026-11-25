@@ -7,7 +7,9 @@
 //! time limit and the lease is a single slot an agent must release.
 
 use std::collections::HashMap;
-use std::process::Command;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 #[cfg(windows)]
@@ -45,7 +47,9 @@ pub fn set_selected(serial: &str) {
 
 // ---------------------------------------------------------------------------
 // Recording tasks: `start_recording` spawns a bounded `screenrecord` on the
-// device; `stop_recording` finalizes it with SIGINT and pulls the MP4.
+// device, or the bundled scrcpy when the device lacks that binary. The scrcpy
+// channel records host-side and finalizes at the time limit (an early stop
+// would corrupt the MP4, so it is reported instead of simulated).
 // ---------------------------------------------------------------------------
 
 const MAX_SECONDS: u64 = 180;
@@ -63,7 +67,14 @@ pub struct TaskView {
 
 struct RecordingTask {
     serial: String,
+    /// `screenrecord` (device-side) or `scrcpy` (host-side fallback).
+    channel: String,
+    /// Device-side artifact path (screenrecord channel only).
     remote: String,
+    /// Host-side recording file (scrcpy channel only).
+    host_file: Option<PathBuf>,
+    /// scrcpy client pid so `cancel_task` can kill it headlessly.
+    pid: Option<u32>,
     worker: Option<std::thread::JoinHandle<()>>,
     view: TaskView,
 }
@@ -91,14 +102,120 @@ pub fn start_recording(task_id: &str, serial: &str, seconds: u64) -> Result<Task
         return Err("serial is required".to_string());
     }
     let seconds = seconds.clamp(1, MAX_SECONDS);
-    let remote = format!("/sdcard/slate-{task_id}.mp4");
-    let mut map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
-    if map
-        .get(task_id)
-        .map_or(false, |task| task.view.status == "running")
     {
-        return Err(format!("task {task_id} is already running"));
+        let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        if map
+            .get(task_id)
+            .map_or(false, |task| task.view.status == "running")
+        {
+            return Err(format!("task {task_id} is already running"));
+        }
     }
+
+    // A transport error in the probe surfaces as an error; a false answer
+    // (device has no screenrecord) selects the scrcpy fallback.
+    let use_scrcpy = !crate::recording::screenrecord_on_path(serial)?;
+    let channel = if use_scrcpy { "scrcpy" } else { "screenrecord" };
+
+    let mut entry = RecordingTask {
+        serial: serial.to_string(),
+        channel: channel.to_string(),
+        remote: String::new(),
+        host_file: None,
+        pid: None,
+        worker: None,
+        view: TaskView {
+            task_id: task_id.to_string(),
+            kind: "recording".to_string(),
+            status: "running".to_string(),
+            detail: Some(format!("{channel} channel · up to {seconds}s on {serial}")),
+            path: None,
+            bytes: None,
+        },
+    };
+
+    if use_scrcpy {
+        let exe = crate::media::scrcpy_exe().map_err(|e| {
+            format!("device lacks screenrecord and the bundled scrcpy is unavailable: {e}")
+        })?;
+        let seconds = seconds.max(5);
+        let host_file = std::env::temp_dir().join(format!("slate-{task_id}.mp4"));
+        let _ = fs::remove_file(&host_file);
+        let record_arg = format!("--record={}", host_file.to_string_lossy());
+        let limit_arg = format!("--time-limit={seconds}");
+        let serial_owned = serial.to_string();
+        let mut command = Command::new(exe);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
+        // Log stderr to a temp file so a hung/failed scrcpy is diagnosable
+        // (the MCP channel has no UI surface for console output).
+        let log_file = std::env::temp_dir().join(format!("slate-{task_id}.scrcpy.log"));
+        let _ = fs::remove_file(&log_file);
+        let mut child = command
+            .args([
+                "-s", &serial_owned, "--no-window", "--no-control", "--no-audio",
+                &record_arg, &limit_arg,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(match fs::File::create(&log_file) {
+                Ok(f) => Stdio::from(f),
+                Err(_) => Stdio::null(),
+            })
+            .spawn()
+            .map_err(|e| format!("failed to start scrcpy recorder: {e}"))?;
+        entry.pid = Some(child.id());
+        entry.host_file = Some(host_file.clone());
+        entry.view.detail = Some(format!("scrcpy channel · finalizes at {seconds}s on {serial}"));
+        let view = entry.view.clone();
+        map_insert(task_id, entry);
+
+        // A worker waits for the bounded process and marks the task done with
+        // the host-side artifact path. The wait is bounded (time-limit plus
+        // startup margin) so a wedged scrcpy becomes a failure instead of a
+        // task stuck "running" forever.
+        let task_id_owned = task_id.to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds + 20);
+        let worker = std::thread::spawn(move || {
+            let mut timed_out = false;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            timed_out = true;
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                    Err(_) => break,
+                }
+            }
+            if let Ok(mut map) = tasks().lock() {
+                if let Some(task) = map.get_mut(&task_id_owned) {
+                    if task.view.status == "running" {
+                        if timed_out {
+                            let _ = fs::remove_file(&host_file);
+                            task.view.status = "failed".to_string();
+                            task.view.detail = Some("scrcpy did not finish within the time limit".to_string());
+                        } else {
+                            task.view.status = "done".to_string();
+                            task.view.path = Some(host_file.to_string_lossy().to_string());
+                            task.view.bytes = fs::metadata(&host_file).ok().map(|m| m.len());
+                            task.view.detail = None;
+                        }
+                    }
+                }
+            }
+        });
+        set_worker(task_id, worker);
+        return Ok(view);
+    }
+
+    // screenrecord channel: a bounded process on the device, finalized by SIGINT.
+    let remote = format!("/sdcard/slate-{task_id}.mp4");
     let serial_owned = serial.to_string();
     let remote_owned = remote.clone();
     let worker = std::thread::spawn(move || {
@@ -114,29 +231,44 @@ pub fn start_recording(task_id: &str, serial: &str, seconds: u64) -> Result<Task
             ])
             .status();
     });
-    let view = TaskView {
-        task_id: task_id.to_string(),
-        kind: "recording".to_string(),
-        status: "running".to_string(),
-        detail: Some(format!("up to {seconds}s on {serial}")),
-        path: None,
-        bytes: None,
-    };
-    map.insert(
-        task_id.to_string(),
-        RecordingTask {
-            serial: serial.to_string(),
-            remote,
-            worker: Some(worker),
-            view: view.clone(),
-        },
-    );
+    entry.remote = remote;
+    entry.worker = Some(worker);
+    let view = entry.view.clone();
+    map_insert(task_id, entry);
     Ok(view)
 }
 
-/// Finalize a running recording and pull the artifact into `data_dir`.
+fn map_insert(task_id: &str, task: RecordingTask) {
+    if let Ok(mut map) = tasks().lock() {
+        map.insert(task_id.to_string(), task);
+    }
+}
+
+fn set_worker(task_id: &str, worker: std::thread::JoinHandle<()>) {
+    if let Ok(mut map) = tasks().lock() {
+        if let Some(task) = map.get_mut(task_id) {
+            task.worker = Some(worker);
+        }
+    }
+}
+
+/// Finalize a recording and pull the artifact into `data_dir`. The scrcpy
+/// channel finalizes itself at the time limit; stopping before then reports the
+/// pending completion instead of truncating the MP4.
 pub fn stop_recording(task_id: &str, data_dir: &std::path::Path) -> Result<TaskView, String> {
     validate_task_id(task_id)?;
+    let (channel, status) = {
+        let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        let task = map
+            .get(task_id)
+            .ok_or_else(|| format!("unknown task {task_id}"))?;
+        (task.channel.clone(), task.view.status.clone())
+    };
+
+    if channel == "scrcpy" {
+        return stop_scrcpy_recording(task_id, data_dir, &status);
+    }
+
     let (serial, remote, worker) = {
         let mut map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
         let task = map
@@ -184,6 +316,74 @@ pub fn stop_recording(task_id: &str, data_dir: &std::path::Path) -> Result<TaskV
     Ok(task.view.clone())
 }
 
+/// scrcpy channel: the worker finalizes to a temp file at the time limit;
+/// `stop` moves it into `data_dir` once done, or reports pending completion.
+fn stop_scrcpy_recording(
+    task_id: &str,
+    data_dir: &std::path::Path,
+    status: &str,
+) -> Result<TaskView, String> {
+    let snapshot = |task_id: &str| -> Result<TaskView, String> {
+        let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        map.get(task_id)
+            .map(|task| task.view.clone())
+            .ok_or_else(|| format!("unknown task {task_id}"))
+    };
+    match status {
+        "done" => {
+            let host_file = {
+                let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+                map.get(task_id).and_then(|t| t.host_file.clone())
+            };
+            let Some(src) = host_file else {
+                let mut view = snapshot(task_id)?;
+                view.status = "failed".to_string();
+                view.detail = Some("recording artifact is missing".to_string());
+                return Ok(view);
+            };
+            let dst = data_dir.join(format!("recording-{task_id}.mp4"));
+            if fs::rename(&src, &dst).is_err() && fs::copy(&src, &dst).is_err() {
+                let mut view = snapshot(task_id)?;
+                view.status = "failed".to_string();
+                view.detail = Some("failed to move recording into data dir".to_string());
+                return Ok(view);
+            }
+            let _ = fs::remove_file(&src);
+            let mut view = snapshot(task_id)?;
+            view.path = Some(dst.to_string_lossy().to_string());
+            view.bytes = fs::metadata(&dst).ok().map(|m| m.len());
+            if let Ok(mut map) = tasks().lock() {
+                if let Some(task) = map.get_mut(task_id) {
+                    task.view = view.clone();
+                }
+            }
+            Ok(view)
+        }
+        "running" => {
+            let mut view = snapshot(task_id)?;
+            view.detail = Some(
+                "scrcpy channel finalizes at the time limit; use cancel_task to abort early"
+                    .to_string(),
+            );
+            Ok(view)
+        }
+        _ => snapshot(task_id),
+    }
+}
+
+fn kill_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    }
+}
+
 pub fn get_task(task_id: &str) -> Result<TaskView, String> {
     let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
     map.get(task_id)
@@ -191,9 +391,52 @@ pub fn get_task(task_id: &str) -> Result<TaskView, String> {
         .ok_or_else(|| format!("unknown task {task_id}"))
 }
 
-/// Stop a recording and drop the device-side artifact.
+/// Stop a recording and drop the artifact (device-side for screenrecord,
+/// host-side for scrcpy).
 pub fn cancel_task(task_id: &str) -> Result<TaskView, String> {
     validate_task_id(task_id)?;
+    let (channel, pid) = {
+        let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        let task = map
+            .get(task_id)
+            .ok_or_else(|| format!("unknown task {task_id}"))?;
+        (task.channel.clone(), task.pid)
+    };
+
+    if channel == "scrcpy" {
+        if let Some(pid) = pid {
+            kill_pid(pid);
+        }
+        let worker = {
+            let mut map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+            let task = map
+                .get_mut(task_id)
+                .ok_or_else(|| format!("unknown task {task_id}"))?;
+            if task.view.status == "running" {
+                task.worker.take()
+            } else {
+                None
+            }
+        };
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+        let host_file = {
+            let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+            map.get(task_id).and_then(|t| t.host_file.clone())
+        };
+        if let Some(host) = host_file {
+            let _ = fs::remove_file(&host);
+        }
+        let mut map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        let task = map
+            .get_mut(task_id)
+            .ok_or_else(|| format!("unknown task {task_id}"))?;
+        task.view.status = "cancelled".to_string();
+        task.view.detail = Some("cancelled by agent".to_string());
+        return Ok(task.view.clone());
+    }
+
     let (serial, remote) = {
         let mut map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
         let task = map
