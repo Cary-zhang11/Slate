@@ -181,6 +181,20 @@ fn device_console_mcp_bridge_path() -> Result<BridgePathView, String> {
     })
 }
 
+/// Read the MCP master switch so the GUI reflects the real server state.
+#[tauri::command]
+fn device_console_mcp_enabled() -> bool {
+    mcp_ipc::mcp_enabled()
+}
+
+/// Toggle the MCP master switch; while off every IPC tool call is rejected
+/// with a readable reason instead of being executed.
+#[tauri::command]
+fn device_console_mcp_set_enabled(enabled: bool) -> bool {
+    mcp_ipc::set_mcp_enabled(enabled);
+    mcp_ipc::mcp_enabled()
+}
+
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn device_console_minimize_window(window: tauri::Window) -> Result<(), String> {
@@ -221,6 +235,8 @@ pub fn run() {
             device_console_capabilities,
             device_console_tools,
             device_console_mcp_bridge_path,
+            device_console_mcp_enabled,
+            device_console_mcp_set_enabled,
             #[cfg(target_os = "windows")]
             device_console_minimize_window,
             device_discovery::device_console_list_devices,

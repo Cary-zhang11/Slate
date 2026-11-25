@@ -44,3 +44,21 @@ export async function readBridgePath(): Promise<BridgePathView | null> {
     return null;
   }
 }
+
+export async function readMcpEnabled(): Promise<boolean | null> {
+  try {
+    const value = await invoke<boolean>("device_console_mcp_enabled");
+    return typeof value === "boolean" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeMcpEnabled(enabled: boolean): Promise<boolean | null> {
+  try {
+    const value = await invoke<boolean>("device_console_mcp_set_enabled", { enabled });
+    return typeof value === "boolean" ? value : null;
+  } catch {
+    return null;
+  }
+}

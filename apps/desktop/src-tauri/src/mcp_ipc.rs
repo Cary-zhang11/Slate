@@ -6,6 +6,7 @@
 //! mutating tools require a GUI-granted lease and are explicitly rejected.
 
 use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
 use device_console_mcp_bridge::ipc::{
@@ -42,6 +43,19 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| format!("app data dir: {e}"))
 }
 
+/// MCP master switch, toggled by the GUI. When off, every tool call over IPC
+/// is rejected with a readable reason — the bridge stays spawnable so hosts
+/// get a proper error instead of a connection timeout.
+static MCP_ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub fn mcp_enabled() -> bool {
+    MCP_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn set_mcp_enabled(value: bool) {
+    MCP_ENABLED.store(value, Ordering::Relaxed);
+}
+
 /// Execute a tool by name. Read-only tools run directly; mutating tools go
 /// through the approval policy and, once approved, call the real device command.
 fn execute_tool(
@@ -50,6 +64,11 @@ fn execute_tool(
     arguments: &serde_json::Value,
     data_dir: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
+    if !mcp_enabled() {
+        return Err(
+            "MCP is disabled in Device Console (toggle it in the MCP pane)".to_string(),
+        );
+    }
     // The MCP host sends the external `slate_` name; dispatch on the internal name.
     let tool = internal_name(tool);
     let serial = || -> Result<String, String> {

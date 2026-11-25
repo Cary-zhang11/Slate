@@ -285,7 +285,7 @@ export function consoleReducer(state: ConsoleState, action: ConsoleAction): Cons
       return {
         ...state,
         mcpEnabled: action.value,
-        feedback: action.value ? "已启用 MCP 演示状态 · 未启动真实服务" : "已关闭 MCP 演示状态"
+        feedback: action.value ? "已启用 MCP · Agent 可经 bridge 调用工具" : "已关闭 MCP · 所有 IPC 工具调用被拒绝"
       };
     case "agent":
       return { ...state, agent: action.value };

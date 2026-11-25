@@ -15,7 +15,7 @@ import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
-import { readBridgePath, readTools, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
+import { readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
 import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
@@ -105,6 +105,9 @@ export function Inspector({ state, dispatch }: Props) {
     let cancelled = false;
     readBridgePath().then(value => {
       if (!cancelled) setBridge(value);
+    });
+    readMcpEnabled().then(value => {
+      if (!cancelled && typeof value === "boolean") dispatch({ type: "mcp", value });
     });
     return () => { cancelled = true; };
   }, []);
@@ -698,14 +701,18 @@ export function Inspector({ state, dispatch }: Props) {
         <div className="dc-row">
           <span>
             <strong className="dc-icon-label"><Icon name="mcp" size={13} />MCP Server</strong>
-            <small className="dc-runtime">{state.mcpEnabled ? "本地 MCP 已启用 · 演示状态" : "已关闭 · Agent 无法操作设备"}</small>
+            <small className="dc-runtime">{state.mcpEnabled ? "本地 MCP 已启用 · Agent 可经 bridge 调用工具" : "已关闭 · 所有 IPC 工具调用被拒绝"}</small>
           </span>
           <button
             type="button"
             role="switch"
             aria-checked={state.mcpEnabled}
             className={`dc-switch${state.mcpEnabled ? " on" : ""}`}
-            onClick={() => dispatch({ type: "mcp", value: !state.mcpEnabled })}
+            onClick={() => {
+              const next = !state.mcpEnabled;
+              dispatch({ type: "mcp", value: next });
+              void writeMcpEnabled(next);
+            }}
           >
             <span className="dc-switch-knob" />
             <span className="dc-switch-label">{state.mcpEnabled ? "开" : "关"}</span>
