@@ -12,6 +12,7 @@ mod device_discovery;
 mod device_logs;
 mod mcp_ipc;
 mod project_build;
+mod recording;
 mod screenshot;
 mod service;
 #[cfg(target_os = "windows")]
@@ -199,6 +200,8 @@ pub fn run() {
             app_control::device_console_install_app,
             app_control::device_console_uninstall_app,
             screenshot::device_console_capture_screenshot,
+            recording::device_console_record_screen,
+            recording::device_console_recording_support,
             accessibility::device_console_accessibility_snapshot,
             avd_manager::device_console_list_avds,
             avd_manager::device_console_start_avd,

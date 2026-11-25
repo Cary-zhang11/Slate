@@ -29,6 +29,7 @@ import {
 import { listDevices } from "../../hooks/useDevices";
 import { Icon, type IconName } from "../../components/Icon";
 import { captureScreenshot } from "../../hooks/useScreenshot";
+import { recordScreen, recordingSupport } from "../../hooks/useRecording";
 import {
   attachNativeVideo,
   type NativeVideoSession,
@@ -82,6 +83,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const detachVideoRef = useRef<(() => void) | null>(null);
   const serialRef = useRef<string | null>(null);
   const [embedded, setEmbedded] = useState(false);
+  const [recordingBusy, setRecordingBusy] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
   const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
   const [diag, setDiag] = useState<WebCodecsDiagnostics | null>(null);
@@ -214,6 +216,29 @@ export function MirrorPanel({ state, dispatch }: Props) {
       feedback(`截图已保存 · ${shot.width}×${shot.height} · ${shot.path}`);
     } catch (error) {
       feedback(`截图失败 · ${String(error)}`);
+    }
+  };
+
+  const handleRecord = async () => {
+    if (!serialRef.current) {
+      feedback("录制需要已连接真实设备 · 请先投屏");
+      return;
+    }
+    if (recordingBusy) return;
+    try {
+      const supported = await recordingSupport(serialRef.current);
+      if (!supported) {
+        feedback("当前设备不支持 screenrecord（系统未提供或 shell 无权限）· 录制不可用");
+        return;
+      }
+      setRecordingBusy(true);
+      feedback("正在录制 10 秒…（录制期间请勿断开设备）");
+      const result = await recordScreen(serialRef.current, 10);
+      feedback(`录制已保存 · ${result.seconds}s · ${Math.round(result.bytes / 1024)}KB · ${result.path}`);
+    } catch (error) {
+      feedback(`录制失败 · ${String(error)}`);
+    } finally {
+      setRecordingBusy(false);
     }
   };
 
@@ -601,7 +626,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
         </div>
         <div className="dc-pill">
           {pill("camera", "截图", () => void handleCapture())}
-          {pill("record", state.recording ? "停止录制" : "录制", () => dispatch({ type: "record" }), state.recording ? "recording" : "")}
+          {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
         </div>
         <div className="dc-pill">
           {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
