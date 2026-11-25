@@ -7,6 +7,7 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
+import { mapViewportPoint } from "./viewport";
 import {
   createNativeSurface,
   destroyNativeSurface,
@@ -76,6 +77,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const screenRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
+  const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
   const serialRef = useRef<string | null>(null);
   const [embedded, setEmbedded] = useState(false);
@@ -139,7 +142,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
       await destroyNativeSurface();
       try {
         detachVideoRef.current = await attachNativeVideo(canvas, {
-          onSession: (session) => setVideoSession(session),
+          onSession: (session) => {
+            layoutGeneration.current += 1;
+            setVideoSession(session);
+          },
           onStats: (stats) => setVideoStats(stats),
           onDiagnostics: (value) => setDiag(value)
         });
@@ -181,9 +187,20 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const width = videoSession?.width ?? videoStats?.width ?? 1080;
     const height = videoSession?.height ?? videoStats?.height ?? 2340;
     const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, Math.min(width, ((event.clientX - rect.left) / rect.width) * width));
-    const y = Math.max(0, Math.min(height, ((event.clientY - rect.top) / rect.height) * height));
-    return { x: Math.round(x), y: Math.round(y) };
+    try {
+      const mapped = mapViewportPoint(
+        { x: event.clientX, y: event.clientY },
+        { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+        { width, height },
+        layoutGeneration.current,
+        layoutGeneration.current
+      );
+      // Points in letterbox bars are ignored instead of being clamped to an edge.
+      if (!mapped) return null;
+      return mapped;
+    } catch {
+      return null;
+    }
   };
 
   const handleCapture = async () => {
@@ -204,6 +221,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     if (!embedded) return;
     event.preventDefault();
     const point = nativePoint(event);
+    if (!point) return;
     const ok = await nativeTouch(action, point.x, point.y, 0);
     if (!ok) {
       // 控制通道已断/未连接时继续点击毫无意义：复位到未投屏态，提示重新投屏。
@@ -437,6 +455,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 if (!embedded) return;
                 event.preventDefault();
                 const point = nativePoint(event);
+                if (!point) return;
                 // 滚轮位移转 16.16 定点数；向下滚 deltaY>0 → 内容下移取负。
                 const vscroll = Math.max(-1, Math.min(1, -event.deltaY / 100)) * 65536;
                 const hscroll = Math.max(-1, Math.min(1, -event.deltaX / 100)) * 65536;
