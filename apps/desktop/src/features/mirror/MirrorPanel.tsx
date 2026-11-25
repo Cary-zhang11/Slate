@@ -240,7 +240,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
       setRecordingBusy(true);
       feedback("正在录制 10 秒…（录制期间请勿断开设备）");
       const result = await recordScreen(serialRef.current, 10);
-      feedback(`录制已保存[${result.channel}] · ${result.seconds}s · ${Math.round(result.bytes / 1024)}KB · ${result.path}`);
+      const segmentNote = result.segments.length > 1 ? ` · ${result.segments.length} 段（方向变化分段）` : "";
+      feedback(`录制已保存[${result.channel}] · ${result.seconds}s · ${Math.round(result.bytes / 1024)}KB${segmentNote} · ${result.path}`);
     } catch (error) {
       feedback(`录制失败 · ${String(error)}`);
     } finally {

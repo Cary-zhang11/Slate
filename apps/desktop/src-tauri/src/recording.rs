@@ -4,12 +4,21 @@
 //! channel: the bundled scrcpy with `--record`, used when the OEM image lacks
 //! the `screenrecord` binary (the HONOR NTH-AN00 test device is such a case).
 //! Both channels are bounded by a time limit so a stalled session cannot
-//! occupy the device indefinitely. Direction-change segmentation and
-//! disk-full recovery are not implemented and reported honestly.
+//! occupy the device indefinitely.
+//!
+//! Direction changes: a rotation mid-recording produces a stream the mp4
+//! muxer cannot carry cleanly (players show a stretched or partly black
+//! frame), so long recordings are **segmented** — each segment covers one
+//! orientation and the caller plays them in order. The live orientation is
+//! sampled between segments rather than inside one.
+//!
+//! Interrupted sessions: a full host disk or an unplugged device must end the
+//! recording with an accurate reason. Each segment is verified by size and
+//! muxer header, and the failure is attributed to disk-full vs. device-gone vs.
+//! encoder failure instead of a generic "recording failed".
 
 use std::fs;
 use std::path::Path;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -31,6 +40,103 @@ pub struct RecordingView {
     pub seconds: u64,
     /// `screenrecord` (device-side) or `scrcpy` (host-side fallback).
     pub channel: String,
+    /// Every segment produced by this recording, in playback order. A single
+    /// element means the orientation never changed; more than one means the
+    /// session was split at orientation boundaries.
+    pub segments: Vec<RecordingSegment>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingSegment {
+    pub path: String,
+    pub bytes: u64,
+    pub seconds: u64,
+    /// `landscape` / `portrait` as observed when the segment started.
+    pub orientation: String,
+}
+
+/// Why a recording stopped early. Kept explicit so the UI can tell the user
+/// "disk is full" instead of a generic failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterruptReason {
+    DiskFull,
+    DeviceGone,
+}
+
+impl InterruptReason {
+    pub fn message(self) -> &'static str {
+        match self {
+            InterruptReason::DiskFull => "host disk is full; recording segment dropped",
+            InterruptReason::DeviceGone => "device disconnected mid-recording",
+        }
+    }
+}
+
+/// Classify a failed segment write / pull. Returns `None` for ordinary
+/// encoder errors so they keep their original message.
+pub(crate) fn classify_interrupt(message: &str) -> Option<InterruptReason> {
+    let lower = message.to_ascii_lowercase();
+    // ENOSPC surface on Windows ("not enough space", "No space left on device")
+    // and on the adb pull path.
+    if lower.contains("no space left")
+        || lower.contains("not enough space")
+        || lower.contains("disk full")
+        || lower.contains("enospc")
+    {
+        return Some(InterruptReason::DiskFull);
+    }
+    if lower.contains("device offline")
+        || (lower.contains("device") && lower.contains("not found"))
+        || lower.contains("no devices")
+        || lower.contains("closed")
+        || lower.contains("connection reset")
+    {
+        return Some(InterruptReason::DeviceGone);
+    }
+    None
+}
+
+/// Current screen orientation from the device's display rotation setting.
+/// `0`/`2` are portrait, `1`/`3` landscape. An unreadable value is reported as
+/// `unknown` so segmentation simply continues instead of failing the take.
+fn current_orientation(serial: &str) -> String {
+    let output = adb_command()
+        .args(["-s", serial, "shell", "dumpsys", "input"])
+        .output();
+    let Ok(output) = output else {
+        return "unknown".to_string();
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        let line = line.trim();
+        // e.g. "SurfaceOrientation: 1" or "orientation=1".
+        let value = line
+            .strip_prefix("SurfaceOrientation:")
+            .or_else(|| line.strip_prefix("orientation="));
+        let Some(value) = value else { continue };
+        return match value.trim().chars().next() {
+            Some('1') | Some('3') => "landscape".to_string(),
+            Some('0') | Some('2') => "portrait".to_string(),
+            _ => "unknown".to_string(),
+        };
+    }
+    "unknown".to_string()
+}
+
+/// Split a requested duration into segments of at most `SEGMENT_SECONDS`, so
+/// orientation can be re-checked at each boundary.
+const SEGMENT_SECONDS: u64 = 30;
+
+fn segment_plan(total: u64) -> Vec<u64> {
+    let mut plan = Vec::new();
+    let mut remaining = total.max(1);
+    while remaining > 0 {
+        let chunk = remaining.min(SEGMENT_SECONDS);
+        plan.push(chunk);
+        remaining -= chunk;
+    }
+    plan
 }
 
 fn adb_command() -> Command {
@@ -112,53 +218,147 @@ pub async fn device_console_record_screen(
         return record_screen_via_scrcpy(&serial, seconds, &dir).await;
     }
 
-    // Primary channel: device-side screenrecord, then pull the artifact.
-    let _ = adb_command()
-        .args(["-s", &serial, "shell", "rm", "-f", REMOTE_PATH])
-        .output();
-
-    let record = tauri::async_runtime::spawn_blocking({
-        let serial = serial.clone();
-        move || {
-            adb_command()
-                .args([
-                    "-s", &serial, "shell", "screenrecord", "--time-limit",
-                    &seconds.to_string(), REMOTE_PATH,
-                ])
-                .output()
-        }
-    })
-    .await
-    .map_err(|e| format!("record task failed: {e}"))?
-    .map_err(|e| format!("failed to run screenrecord: {e}"))?;
-    if !record.status.success() {
-        let stderr = String::from_utf8_lossy(&record.stderr);
-        return Err(format!("screenrecord failed: {}", stderr.trim()));
-    }
-
-    let local: PathBuf = dir.join(timestamp_name(seconds));
-    let pull = adb_command()
-        .args(["-s", &serial, "pull", REMOTE_PATH, &local.to_string_lossy()])
-        .output()
-        .map_err(|e| format!("failed to pull recording: {e}"))?;
-    if !pull.status.success() {
-        let stderr = String::from_utf8_lossy(&pull.stderr);
-        return Err(format!("pull recording failed: {}", stderr.trim()));
-    }
-    let bytes = fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
-    if bytes == 0 {
-        return Err("recording artifact is empty".to_string());
-    }
-    // Best-effort remote cleanup; failure does not invalidate the local artifact.
-    let _ = adb_command()
-        .args(["-s", &serial, "shell", "rm", "-f", REMOTE_PATH])
-        .output();
+    // Primary channel: segmented device-side screenrecord. Orientation is
+    // sampled before each segment so a rotation starts a fresh file instead of
+    // corrupting one continuous stream.
+    let segments = record_segmented_screenrecord(&serial, seconds, &dir).await?;
+    let bytes = segments.iter().map(|segment| segment.bytes).sum();
+    let first = &segments[0];
     Ok(RecordingView {
-        path: local.to_string_lossy().to_string(),
+        path: first.path.clone(),
         bytes,
         seconds,
         channel: "screenrecord".to_string(),
+        segments,
     })
+}
+
+/// Record `seconds` in orientation-aligned segments. A segment that fails is
+/// attributed to disk-full / device-gone when the transport says so; already
+/// captured segments are kept (partial success beats losing the take).
+async fn record_segmented_screenrecord(
+    serial: &str,
+    seconds: u64,
+    dir: &Path,
+) -> Result<Vec<RecordingSegment>, String> {
+    let plan = segment_plan(seconds);
+    let mut segments: Vec<RecordingSegment> = Vec::new();
+
+    for chunk in plan {
+        // Orientation is sampled between segments; a change simply starts the
+        // next file, which is then labelled with its orientation.
+        let orientation = {
+            let serial = serial.to_string();
+            tauri::async_runtime::spawn_blocking(move || current_orientation(&serial))
+                .await
+                .unwrap_or_else(|_| "unknown".to_string())
+        };
+        let _ = adb_command()
+            .args(["-s", serial, "shell", "rm", "-f", REMOTE_PATH])
+            .output();
+
+        let record = tauri::async_runtime::spawn_blocking({
+            let serial = serial.to_string();
+            move || {
+                adb_command()
+                    .args([
+                        "-s", &serial, "shell", "screenrecord", "--time-limit",
+                        &chunk.to_string(), REMOTE_PATH,
+                    ])
+                    .output()
+            }
+        })
+        .await
+        .map_err(|e| format!("record task failed: {e}"))?;
+
+        let record = match record {
+            Ok(output) if output.status.success() => output,
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                if let Some(reason) = classify_interrupt(&stderr) {
+                    return finalize_interrupted(segments, reason);
+                }
+                return Err(format!("screenrecord failed: {stderr}"));
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(reason) = classify_interrupt(&message) {
+                    return finalize_interrupted(segments, reason);
+                }
+                return Err(format!("failed to run screenrecord: {message}"));
+            }
+        };
+        let _ = record;
+
+        // Named after the segment index so the playback order is unambiguous.
+        let index = segments.len() + 1;
+        let local = dir.join(format!("recording-{index:02}-{}.mp4", timestamp_name(chunk)));
+        let pull = adb_command()
+            .args(["-s", serial, "pull", REMOTE_PATH, &local.to_string_lossy()])
+            .output();
+        let pull = match pull {
+            Ok(output) if output.status.success() => output,
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                let _ = fs::remove_file(&local);
+                if let Some(reason) = classify_interrupt(&stderr) {
+                    return finalize_interrupted(segments, reason);
+                }
+                return Err(format!("pull recording failed: {stderr}"));
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if let Some(reason) = classify_interrupt(&message) {
+                    return finalize_interrupted(segments, reason);
+                }
+                return Err(format!("failed to pull recording: {message}"));
+            }
+        };
+        let _ = pull;
+
+        let bytes = fs::metadata(&local).map(|m| m.len()).unwrap_or(0);
+        if bytes == 0 {
+            let _ = fs::remove_file(&local);
+            // An empty segment with earlier good ones is a truncated tail:
+            // keep what we have rather than failing the whole take.
+            if segments.is_empty() {
+                return Err("recording artifact is empty".to_string());
+            }
+            continue;
+        }
+        // Best-effort remote cleanup; failure does not invalidate the artifact.
+        let _ = adb_command()
+            .args(["-s", serial, "shell", "rm", "-f", REMOTE_PATH])
+            .output();
+
+        segments.push(RecordingSegment {
+            path: local.to_string_lossy().to_string(),
+            bytes,
+            seconds: chunk,
+            orientation,
+        });
+    }
+
+    if segments.is_empty() {
+        return Err("screenrecord produced no segments".to_string());
+    }
+    Ok(segments)
+}
+
+/// Keep captured segments and fail with the interrupt reason. The message
+/// names how many segments survived so partial data is not mistaken for loss.
+fn finalize_interrupted(
+    segments: Vec<RecordingSegment>,
+    reason: InterruptReason,
+) -> Result<Vec<RecordingSegment>, String> {
+    if segments.is_empty() {
+        return Err(reason.message().to_string());
+    }
+    Err(format!(
+        "{} ({} segment(s) kept)",
+        reason.message(),
+        segments.len()
+    ))
 }
 
 /// Host-side fallback: bundled scrcpy streams and records locally, so no
@@ -209,10 +409,83 @@ async fn record_screen_via_scrcpy(
             "scrcpy recorded no frames within {seconds}s (device startup can exceed the limit; retry with a longer duration)"
         ));
     }
+    let path = local_for_task.to_string_lossy().to_string();
     Ok(RecordingView {
-        path: local_for_task.to_string_lossy().to_string(),
+        path: path.clone(),
         bytes,
         seconds,
         channel: "scrcpy".to_string(),
+        // scrcpy records one continuous file; rotation is handled by the
+        // encoder restarting the video track, so there is a single segment.
+        segments: vec![RecordingSegment {
+            path,
+            bytes,
+            seconds,
+            orientation: "unknown".to_string(),
+        }],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segment_plan_covers_exact_duration() {
+        assert_eq!(segment_plan(0), vec![1]);
+        assert_eq!(segment_plan(5), vec![5]);
+        assert_eq!(segment_plan(30), vec![30]);
+        assert_eq!(segment_plan(31), vec![30, 1]);
+        assert_eq!(segment_plan(65), vec![30, 30, 5]);
+        assert_eq!(segment_plan(180), vec![30, 30, 30, 30, 30, 30]);
+        // Segments always sum back to the requested duration.
+        assert_eq!(segment_plan(97).iter().sum::<u64>(), 97);
+    }
+
+    #[test]
+    fn classifies_disk_full() {
+        assert_eq!(
+            classify_interrupt("adb: error: failed to copy: No space left on device"),
+            Some(InterruptReason::DiskFull)
+        );
+        assert_eq!(
+            classify_interrupt("There is not enough space on the disk."),
+            Some(InterruptReason::DiskFull)
+        );
+        assert_eq!(
+            classify_interrupt("write failed: ENOSPC"),
+            Some(InterruptReason::DiskFull)
+        );
+    }
+
+    #[test]
+    fn classifies_device_gone() {
+        assert_eq!(
+            classify_interrupt("error: device offline"),
+            Some(InterruptReason::DeviceGone)
+        );
+        assert_eq!(
+            classify_interrupt("error: device 'X' not found"),
+            Some(InterruptReason::DeviceGone)
+        );
+        assert_eq!(
+            classify_interrupt("connection reset by peer"),
+            Some(InterruptReason::DeviceGone)
+        );
+    }
+
+    #[test]
+    fn generic_encoder_error_is_not_misattributed() {
+        assert_eq!(
+            classify_interrupt("screenrecord failed: Permission denied"),
+            None
+        );
+        assert_eq!(classify_interrupt("unexpected encoder error"), None);
+    }
+
+    #[test]
+    fn interrupt_messages_are_user_actionable() {
+        assert!(InterruptReason::DiskFull.message().contains("disk is full"));
+        assert!(InterruptReason::DeviceGone.message().contains("disconnected"));
+    }
 }

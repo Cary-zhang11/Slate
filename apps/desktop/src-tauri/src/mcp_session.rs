@@ -289,7 +289,15 @@ pub fn stop_recording(task_id: &str, data_dir: &std::path::Path) -> Result<TaskV
     let output = adb_command()
         .args(["-s", &serial, "exec-out", "cat", &remote])
         .output()
-        .map_err(|error| format!("pull failed: {error}"))?;
+        .map_err(|error| {
+            let message = error.to_string();
+            // Attribute a transport failure to disk-full vs. device-gone so a
+            // task detail says why the take was lost instead of "pull failed".
+            match crate::recording::classify_interrupt(&message) {
+                Some(reason) => reason.message().to_string(),
+                None => format!("pull failed: {message}"),
+            }
+        })?;
     let bytes = output.stdout.len() as u64;
     let mut map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
     let task = map
@@ -306,7 +314,12 @@ pub fn stop_recording(task_id: &str, data_dir: &std::path::Path) -> Result<TaskV
             }
             Err(error) => {
                 task.view.status = "failed".to_string();
-                task.view.detail = Some(format!("write failed: {error}"));
+                // A full host disk is the common cause; name it explicitly so
+                // the agent can free space and retry instead of seeing "write".
+                task.view.detail = Some(match crate::recording::classify_interrupt(&error.to_string()) {
+                    Some(reason) => reason.message().to_string(),
+                    None => format!("write failed: {error}"),
+                });
             }
         }
     } else {
