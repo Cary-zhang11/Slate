@@ -206,9 +206,11 @@ Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通
 - [ ] 当前用户 IPC + 可撤销 scope grant；不信任 clientInfo 认证。覆盖两 Host 竞争、错误目标、过期快照/lease、审批后改参、重复 operationId 和 unknown-result 不重放。
 - [ ] 构建/安装等耗时任务返回应用 taskId，用 get_task/cancel_task 管理并验证所有权；双方支持时才映射标准 Tasks 扩展。MCP 视频不逐帧传输，大产物走授权引用。
 - [ ] 批量逐步校验权限/lease，禁止嵌套，失败或人工步骤停止；RPC 取消不等于撤回已执行输入，也不等于关闭 GUI 镜像。
-- [ ] Codex、Claude Code 配置从真实安装路径生成，stdout 无诊断污染。
+- [x] Codex、Claude Code 配置从真实安装路径生成，stdout 无诊断污染。**完成（2026-11-25 第四轮，`d7f69f3`/`0a23ab2`）：** `device_console_mcp_bridge_path` 从运行中 exe 同目录解析真实 bridge 路径；GUI 按标签页生成 Claude Code 一行命令（`claude mcp add`）、Codex TOML、手动 JSON，附 bridge 存在性校验与平台化落盘路径提示。
 - [ ] 在至少一个真实 Host 上核对各 OS/device capability 的 `tools/list`、完整输入/输出 Schema、授权拒绝与工具变化；schema/能力 manifest 自动生成覆盖报告，未实现能力不可发布空壳工具。
 - [ ] HTTP 只作为单独扩展计划，不默认开放 LAN。
+
+**2026-11-25 第四轮更新（全量可执行 + 真实 Host 互操作打通）：** ① `018aa41` **62 工具全部经 IPC 真实执行**——消除 32 个"requires GUI/lease"拒绝：只读探针（foreground/crash/settings/location/issues/save_screenshot 走 adb）、元素工具（uiautomator dump+解析，list/get/wait/tap/fill/scroll_to）、录屏任务注册表（screenrecord+SIGINT 收尾+pull）、模拟器（复用 AvdState+avdmanager create/delete）、设备管理（connect/reconnect/unpair/select）、控制租约、batch（禁嵌套/限 20）；手势与截图加 **adb 回退**（镜像未运行时可用，返回 `channel:native|adb`），实测 62/62 执行、0 stub、真机手势 ok:true。② `4ffa670`/`3485177`/`4151ef8` 审批默认关闭（信任模式）、62 工具中文简介进 tools/list 与 GUI 弹窗、MCP Server 图标开关。③ **bridge 协议修复（真实 Host 暴露的关键 bug）**：JSON-RPC **数字 id** 解析（Claude Code 发 `"id":0`，旧实现只认字符串 id → initialize 被当通知 → 30s 超时）；initialize **回显客户端 protocolVersion**（不再返回 Host 不认识的 `2026-07-28`）；通知一律不回应；bridge 27 项测试通过。④ MCP 开关接线真实服务状态（`execute_tool` 入口 AtomicBool 门 + `device_console_mcp_enabled/set_enabled` 命令，GUI 挂载时同步），关闭时所有 IPC 调用返回可读拒绝原因。**真实 Host 互操作验证（第 210 行部分达成）：** Claude Code 2.1.220（Windows）注册 debug bridge → `claude mcp list` **✔ Connected**；端到端 tools/call 实测 `slate_list` 返回真机 `{serial:AN2FUT1B24002507, usable:true}`、`slate_get_capabilities` 返回 `{tools:62, transport:current-user-ipc}`。Codex CLI 本机未安装，未验证。**仍未完成：** 两代协议逐请求元数据、HTTP 扩展、按设备授权、Host 侧授权拒绝/工具变化核对、schema/能力覆盖报告。
 
 **独立产物：** 外部 Agent 可控制已授权设备，人工随时接管。
 
