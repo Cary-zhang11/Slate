@@ -80,9 +80,32 @@ struct RecordingTask {
 }
 
 static TASKS: OnceLock<Mutex<HashMap<String, RecordingTask>>> = OnceLock::new();
+/// Bounded task ledger. Finished tasks are kept so an agent can still query
+/// them, but a long-running session must not grow the map without limit; past
+/// this many terminal tasks the oldest are evicted.
+const MAX_TERMINAL_TASKS: usize = 64;
 
 fn tasks() -> &'static Mutex<HashMap<String, RecordingTask>> {
     TASKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Insert a task and evict the oldest terminal entries when the ledger exceeds
+/// `MAX_TERMINAL_TASKS`. Running tasks are never evicted.
+fn insert_bounded(map: &mut HashMap<String, RecordingTask>, task_id: &str, task: RecordingTask) {
+    map.insert(task_id.to_string(), task);
+    let terminal: Vec<String> = map
+        .iter()
+        .filter(|(_, task)| task.view.status != "running")
+        .map(|(id, _)| id.clone())
+        .collect();
+    if terminal.len() > MAX_TERMINAL_TASKS {
+        // Ids are caller-chosen; evict in id order as a stable, bounded policy.
+        let mut sorted = terminal;
+        sorted.sort();
+        for id in sorted.into_iter().take(map.len().saturating_sub(MAX_TERMINAL_TASKS)) {
+            map.remove(&id);
+        }
+    }
 }
 
 fn validate_task_id(task_id: &str) -> Result<(), String> {
@@ -240,7 +263,7 @@ pub fn start_recording(task_id: &str, serial: &str, seconds: u64) -> Result<Task
 
 fn map_insert(task_id: &str, task: RecordingTask) {
     if let Ok(mut map) = tasks().lock() {
-        map.insert(task_id.to_string(), task);
+        insert_bounded(&mut map, task_id, task);
     }
 }
 
@@ -520,4 +543,62 @@ pub fn request_human_action(reason: &str) -> serde_json::Value {
         "reason": reason,
         "note": "the desktop UI shows this request; the agent should wait for the human before continuing",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(task_id: &str, status: &str) -> RecordingTask {
+        RecordingTask {
+            serial: "S1".to_string(),
+            channel: "screenrecord".to_string(),
+            remote: String::new(),
+            host_file: None,
+            pid: None,
+            worker: None,
+            view: TaskView {
+                task_id: task_id.to_string(),
+                kind: "recording".to_string(),
+                status: status.to_string(),
+                detail: None,
+                path: None,
+                bytes: None,
+            },
+        }
+    }
+
+    #[test]
+    fn terminal_tasks_are_evicted_past_the_cap() {
+        let mut map: HashMap<String, RecordingTask> = HashMap::new();
+        for i in 0..(MAX_TERMINAL_TASKS + 10) {
+            insert_bounded(&mut map, &format!("task-{i:03}"), task(&format!("task-{i:03}"), "done"));
+        }
+        // The ledger never grows past the cap; oldest ids are dropped first.
+        assert_eq!(map.len(), MAX_TERMINAL_TASKS);
+        assert!(!map.contains_key("task-000"));
+        assert!(map.contains_key(&format!("task-{:03}", MAX_TERMINAL_TASKS + 9)));
+    }
+
+    #[test]
+    fn running_tasks_are_never_evicted() {
+        let mut map: HashMap<String, RecordingTask> = HashMap::new();
+        insert_bounded(&mut map, "live", task("live", "running"));
+        // Push many terminal tasks; the running one must survive.
+        for i in 0..(MAX_TERMINAL_TASKS + 5) {
+            insert_bounded(&mut map, &format!("t-{i:03}"), task(&format!("t-{i:03}"), "done"));
+        }
+        assert!(map.contains_key("live"));
+        assert_eq!(
+            map.values().filter(|t| t.view.status == "running").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn task_id_validation_rejects_unsafe_input() {
+        assert!(validate_task_id("ok-1").is_ok());
+        assert!(validate_task_id("").is_err());
+        assert!(validate_task_id("../escape").is_err());
+    }
 }
