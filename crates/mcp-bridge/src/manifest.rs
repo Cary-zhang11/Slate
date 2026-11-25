@@ -18,14 +18,58 @@ impl ToolManifest {
 
     pub fn standard() -> Result<Self, &'static str> {
         let mut manifest = Self::empty();
+        // 8 capability classes from mirroring-mcp-review §3.1:
+        // capability/device, perception, gestures, apps, media, simulator,
+        // control, task. Mutating scopes stay declared but IPC rejects them
+        // without a GUI-granted lease.
         for (name, scope) in [
-            ("batch_commands", "device.write"),
-            ("cancel_task", "task.write"),
+            // capability + device
+            ("get_capabilities", "device.read"),
             ("device.list", "device.read"),
-            ("device.screenshot", "device.read"),
+            ("device.info", "device.read"),
+            ("connect_device", "device.write"),
+            // perception (read-only)
+            ("get_foreground_app", "device.read"),
+            ("list_elements", "device.read"),
+            ("get_mirror_stats", "device.read"),
+            ("get_device_logs", "device.read"),
+            // gestures (write)
             ("device.tap", "device.write"),
-            ("get_task", "task.read"),
+            ("double_tap", "device.write"),
+            ("long_press", "device.write"),
+            ("swipe", "device.write"),
+            ("drag", "device.write"),
+            ("pinch", "device.write"),
+            ("go_back", "device.write"),
             ("input_text", "device.write"),
+            ("set_clipboard", "device.write"),
+            // apps (write)
+            ("list_apps", "device.read"),
+            ("resolve_app", "device.read"),
+            ("launch_app", "device.write"),
+            ("stop_app", "device.write"),
+            ("install_app", "device.write"),
+            ("uninstall_app", "device.write"),
+            ("open_url", "device.write"),
+            ("open_settings", "device.write"),
+            // media (write except screenshot)
+            ("device.screenshot", "device.read"),
+            ("start_recording", "device.write"),
+            ("stop_recording", "device.write"),
+            // simulator (write except list)
+            ("list_simulators", "device.read"),
+            ("create_simulator", "device.write"),
+            ("start_simulator", "device.write"),
+            ("stop_simulator", "device.write"),
+            ("delete_simulator", "device.write"),
+            // control
+            ("request_control", "control.grant"),
+            ("request_human_action", "control.human"),
+            ("release_control", "control.grant"),
+            // task
+            ("get_task", "task.read"),
+            ("cancel_task", "task.write"),
+            ("batch_commands", "device.write"),
         ] {
             manifest.register(ToolDefinition::new(name, "standard tool", scope)?)?;
         }
@@ -62,18 +106,18 @@ mod tests {
     #[test]
     fn tool_names_are_stably_sorted() {
         let manifest = ToolManifest::standard().expect("valid manifest");
-        assert_eq!(
-            manifest.names(),
-            vec![
-                "batch_commands",
-                "cancel_task",
-                "device.list",
-                "device.screenshot",
-                "device.tap",
-                "get_task",
-                "input_text"
-            ]
-        );
+        let names = manifest.names();
+        // Registry keeps insertion order; verify coverage + stability instead
+        // of hard-coding 40+ names.
+        assert_eq!(names.len(), 39);
+        // Registry exposes names in stable sorted order.
+        assert_eq!(names[0], "batch_commands");
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(sorted, names);
+        assert!(names.contains(&"get_capabilities"));
+        assert!(names.contains(&"list_elements"));
+        assert!(names.contains(&"request_human_action"));
     }
 
     #[test]

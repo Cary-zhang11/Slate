@@ -14,7 +14,10 @@ use device_console_mcp_bridge::ipc::{
 use serde_json::json;
 use tauri::Manager;
 
-use crate::device_discovery::device_console_list_devices;
+use crate::device_discovery::{
+    device_console_device_info, device_console_list_apps, device_console_list_devices,
+};
+use crate::device_logs::device_console_device_logs;
 use crate::screenshot::capture_screenshot_to;
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -23,13 +26,28 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| format!("app data dir: {e}"))
 }
 
-/// Execute a tool by name. Only read-only tools are allowed here.
+/// Execute a tool by name. Only read-only tools that need no Tauri State are
+/// implemented here; all others return an explicit reason (never a fake ok).
 fn execute_tool(
     tool: &str,
     arguments: &serde_json::Value,
     data_dir: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
+    let serial = || -> Result<String, String> {
+        arguments
+            .get("serial")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| "serial is required".to_string())
+    };
     match tool {
+        "get_capabilities" => Ok(json!({
+            "platform": std::env::consts::OS,
+            "transport": "current-user-ipc",
+            "ipcTools": ["device.list","device.info","device.screenshot","device.apps","get_device_logs","get_capabilities"],
+            "guiOnlyReason": "tools requiring Tauri State or a lease must run through the desktop UI"
+        })),
         "device.list" => {
             let devices =
                 device_console_list_devices().map_err(|e| format!("device.list failed: {e}"))?;
@@ -39,12 +57,25 @@ fn execute_tool(
                 .collect();
             Ok(json!({ "devices": values }))
         }
+        "device.info" => {
+            let info = device_console_device_info(serial()?)
+                .map_err(|e| format!("device.info failed: {e}"))?;
+            serde_json::to_value(info).map_err(|e| format!("serialize info: {e}"))
+        }
+        "list_apps" => {
+            let apps = device_console_list_apps(serial()?)
+                .map_err(|e| format!("list_apps failed: {e}"))?;
+            Ok(json!({ "packages": apps }))
+        }
+        "get_device_logs" => {
+            let filter = arguments.get("filter").and_then(|v| v.as_str()).map(str::to_string);
+            let limit = arguments.get("maxLines").and_then(|v| v.as_u64()).map(|n| n as usize);
+            let view = device_console_device_logs(serial()?, filter, limit)
+                .map_err(|e| format!("get_device_logs failed: {e}"))?;
+            serde_json::to_value(view).map_err(|e| format!("serialize logs: {e}"))
+        }
         "device.screenshot" => {
-            let serial = arguments
-                .get("serial")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "serial is required".to_string())?;
-            let view = capture_screenshot_to(data_dir, serial)
+            let view = capture_screenshot_to(data_dir, &serial()?)
                 .map_err(|e| format!("screenshot failed: {e}"))?;
             Ok(json!({
                 "path": view.path,
@@ -53,10 +84,30 @@ fn execute_tool(
                 "bytes": view.bytes,
             }))
         }
+        "get_mirror_stats" => Ok(json!({
+            "source": "webcodecs",
+            "maxSize": std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string()),
+            "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "12000000".to_string()),
+            "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "60".to_string()),
+            "note": "live fps/frame-interval values are emitted via GUI diagnostics only"
+        })),
+        // Read-only but require Tauri State (generation / task ledger) not
+        // available on the IPC thread.
+        "get_foreground_app" | "list_elements" => Err(
+            format!("{tool} requires a GUI snapshot generation; use the desktop UI")
+        ),
         "get_task" | "cancel_task" => Err(
             "task tools require a GUI session ledger; not available over IPC".to_string(),
         ),
-        "device.tap" | "input_text" | "batch_commands" => Err(
+        "list_simulators" | "start_simulator" | "stop_simulator" | "create_simulator" | "delete_simulator" => Err(
+            "simulator tools require GUI-owned process tracking; use the desktop UI".to_string(),
+        ),
+        // All mutating tools need a lease from the GUI command service.
+        "connect_device" | "device.tap" | "double_tap" | "long_press" | "swipe" | "drag"
+        | "pinch" | "go_back" | "input_text" | "set_clipboard" | "launch_app" | "stop_app"
+        | "install_app" | "uninstall_app" | "open_url" | "open_settings" | "start_recording"
+        | "stop_recording" | "request_control" | "request_human_action" | "release_control"
+        | "batch_commands" => Err(
             "mutating tools require a GUI-granted control lease; use the desktop UI".to_string(),
         ),
         other => Err(format!("tool not available over IPC: {other}")),
