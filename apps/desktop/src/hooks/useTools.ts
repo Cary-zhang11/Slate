@@ -27,3 +27,20 @@ export async function readTools(): Promise<ToolManifestView | null> {
     return null;
   }
 }
+
+export interface BridgePathView {
+  path: string;
+  exists: boolean;
+}
+
+export async function readBridgePath(): Promise<BridgePathView | null> {
+  try {
+    const value = await invoke<BridgePathView>("device_console_mcp_bridge_path");
+    if (typeof value?.path !== "string" || typeof value?.exists !== "boolean") {
+      return null;
+    }
+    return value;
+  } catch {
+    return null;
+  }
+}

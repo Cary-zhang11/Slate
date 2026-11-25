@@ -15,7 +15,7 @@ import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
-import { readTools, type ToolManifestView } from "../../hooks/useTools";
+import { readBridgePath, readTools, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
 import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
@@ -40,6 +40,7 @@ export function Inspector({ state, dispatch }: Props) {
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [approvalEnabled, setApprovalEnabledState] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [bridge, setBridge] = useState<BridgePathView | null>(null);
   const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [logView, setLogView] = useState<DeviceLogView | null>(null);
@@ -98,6 +99,14 @@ export function Inspector({ state, dispatch }: Props) {
       cancelled = true;
       window.clearInterval(timer);
     };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    readBridgePath().then(value => {
+      if (!cancelled) setBridge(value);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   const device = DEVICES[state.deviceKey];
@@ -225,12 +234,17 @@ export function Inspector({ state, dispatch }: Props) {
     }
   };
 
-  const command = state.platform === "mac"
-    ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp"
-    : "C:\\Apps\\DeviceConsole\\device-console-mcp.exe";
-  const config = state.agent === "Codex"
-    ? `[mcp_servers.device-console]\ncommand = ${JSON.stringify(command)}\nargs = []`
-    : JSON.stringify({ mcpServers: { "device-console": { command, args: [] } } }, null, 2);
+  // Real bridge binary next to the running executable; the placeholder only
+  // shows in preview environments without Tauri.
+  const bridgeCommand = bridge?.path
+    ?? (state.platform === "mac"
+      ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp-bridge"
+      : "C:\\Program Files\\DeviceConsole\\device-console-mcp-bridge.exe");
+  const config = state.agent === "Claude Code"
+    ? `claude mcp add device-console -- ${JSON.stringify(bridgeCommand)}`
+    : state.agent === "Codex"
+      ? `[mcp_servers.device-console]\ncommand = ${JSON.stringify(bridgeCommand)}\nargs = []`
+      : JSON.stringify({ mcpServers: { "device-console": { command: bridgeCommand, args: [] } } }, null, 2);
 
   const infoRow = (key: string, value: string) => (
     <div className="dc-row" key={key}>
@@ -670,11 +684,11 @@ export function Inspector({ state, dispatch }: Props) {
     const writer = navigator.clipboard?.writeText;
     if (writer) {
       writer(config).then(
-        () => feedback("已复制示例配置 · 路径仅为演示"),
-        () => feedback("请选中配置文本后复制 · 示例路径需替换")
+        () => feedback(bridge?.exists ? "已复制配置 · 含真实 bridge 路径" : "已复制配置 · 请确认 bridge 路径"),
+        () => feedback("请选中配置文本后复制")
       );
     } else {
-      feedback("请选中配置文本后复制 · 示例路径需替换");
+      feedback("请选中配置文本后复制");
     }
   };
 
@@ -776,6 +790,20 @@ export function Inspector({ state, dispatch }: Props) {
           ))}
         </div>
         <pre><code>{config}</code></pre>
+        <div className="dc-runtime dc-bridge-hint">
+          {bridge
+            ? bridge.exists
+              ? `bridge：${bridge.path}`
+              : `bridge 未找到：${bridge.path} · 需先构建 device-console-mcp-bridge`
+            : "bridge 路径读取中…（预览环境显示占位路径）"}
+        </div>
+        <div className="dc-runtime dc-bridge-hint">
+          {state.agent === "Claude Code"
+            ? "终端执行上面一行即可注册；项目级配置见「手动配置」标签页"
+            : state.agent === "Codex"
+              ? "合并到 ~/.codex/config.toml 后重启 Codex"
+              : "合并到 Agent 的 mcpServers；使用期间保持 Device Console 运行"}
+        </div>
         <div className="dc-config-foot">
           <span>添加到 {state.agent} 配置</span>
           <button type="button" className="dc-small-button" onClick={copyConfig}>复制</button>
