@@ -38,7 +38,7 @@ export function Inspector({ state, dispatch }: Props) {
   const [virtualization, setVirtualization] = useState<string | null>(null);
   const [avdBusy, setAvdBusy] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
-  const [approvalEnabled, setApprovalEnabledState] = useState(true);
+  const [approvalEnabled, setApprovalEnabledState] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
@@ -681,13 +681,21 @@ export function Inspector({ state, dispatch }: Props) {
   const mcpPane = () => (
     <>
       <div className="dc-group">
-        <div className="dc-compact-title">
-          <label htmlFor="dc-mcp-enabled">MCP Server</label>
-          <input id="dc-mcp-enabled" type="checkbox" checked={state.mcpEnabled} onChange={event => dispatch({ type: "mcp", value: event.target.checked })} />
-        </div>
-        <div className="dc-server-status">
-          <i className={state.mcpEnabled ? "dc-led" : "dc-led muted"} aria-hidden="true" />
-          <span>{state.mcpEnabled ? "本地 MCP 已启用 · 演示状态" : "已关闭 · Agent 无法操作设备"}</span>
+        <div className="dc-row">
+          <span>
+            <strong className="dc-icon-label"><Icon name="mcp" size={13} />MCP Server</strong>
+            <small className="dc-runtime">{state.mcpEnabled ? "本地 MCP 已启用 · 演示状态" : "已关闭 · Agent 无法操作设备"}</small>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={state.mcpEnabled}
+            className={`dc-switch${state.mcpEnabled ? " on" : ""}`}
+            onClick={() => dispatch({ type: "mcp", value: !state.mcpEnabled })}
+          >
+            <span className="dc-switch-knob" />
+            <span className="dc-switch-label">{state.mcpEnabled ? "开" : "关"}</span>
+          </button>
         </div>
       </div>
       <h3>MCP 功能</h3>
@@ -747,9 +755,12 @@ export function Inspector({ state, dispatch }: Props) {
             <div className="dc-modal-body">
               {tools
                 ? tools.tools.map(tool => (
-                    <div key={tool.name} className="dc-row">
-                      <span className="dc-value">{tool.name}</span>
-                      <span className="dc-runtime">{tool.scope}</span>
+                    <div key={tool.name} className="dc-tool-item">
+                      <div className="dc-tool-head">
+                        <span className="dc-tool-name">{tool.name}</span>
+                        <span className="dc-tool-scope">{tool.scope}</span>
+                      </div>
+                      <div className="dc-tool-desc">{tool.description}</div>
                     </div>
                   ))
                 : <div className="dc-runtime">未获取 · 预览环境未运行 Tauri 命令</div>}

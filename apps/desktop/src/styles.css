@@ -557,6 +557,7 @@ body {
   flex: 1;
   min-width: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .dc-pane h3 { margin: 0 0 8px; font-size: 12px; color: var(--dc-soft); font-weight: 500; }
@@ -580,6 +581,8 @@ body {
 }
 
 .dc-row:last-child { border-bottom: 0; }
+.dc-row > span:first-child { min-width: 0; }
+.dc-row > span:first-child small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-value { color: var(--dc-soft); text-align: right; min-width: 0; overflow-wrap: anywhere; font-size: 11px; }
 .dc-row select { max-width: 110px; border: 0; border-radius: 4px; padding: 3px; background: transparent; }
 .dc-row input[type="range"] { max-width: 110px; min-width: 50px; accent-color: var(--dc-blue); }
@@ -621,6 +624,7 @@ body {
 }
 .dc-switch.on .dc-switch-knob { transform: translateX(0); }
 .dc-switch-label { font-size: 11px; color: #fff; min-width: 12px; }
+.dc-icon-label { display: inline-flex; align-items: center; gap: 5px; }
 
 .dc-modal {
   position: fixed;
@@ -654,6 +658,12 @@ body {
   overflow-y: auto;
   padding: 2px 14px;
 }
+.dc-tool-item { padding: 7px 0; border-bottom: 1px solid var(--dc-line); }
+.dc-tool-item:last-child { border-bottom: 0; }
+.dc-tool-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.dc-tool-name { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--dc-ink); }
+.dc-tool-scope { font-size: 10px; color: var(--dc-soft); flex-shrink: 0; }
+.dc-tool-desc { font-size: 11px; color: var(--dc-soft); margin-top: 3px; line-height: 1.5; }
 
 .dc-link { display: inline-flex; align-items: center; padding: 7px 0; color: var(--dc-blue); font-size: 12px; }
 
