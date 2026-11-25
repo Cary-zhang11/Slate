@@ -1,0 +1,84 @@
+{
+  "schema": "slate.evidence.installer-lifecycle/1",
+  "date": "2026-11-25",
+  "platform": "windows-x64",
+  "user": "CORP\\zhangkai15199",
+  "elevated": true,
+  "package": {
+    "name": "Device Console",
+    "productName": "Device Console",
+    "manufacturer": "local",
+    "allUsers": 1,
+    "installMode": "perMachine",
+    "installLocation": "C:\\Program Files\\Device Console\\",
+    "payload": ["device-console-app.exe", "Uninstall Device Console.lnk"],
+    "upgradeTable": {
+      "upgradeCode": "{B633F20E-3BEF-54A1-BD99-B8D04DEE38CD}",
+      "versionMin": "0",
+      "versionMax": "",
+      "attributes": 257
+    }
+  },
+  "versions": {
+    "0.1.0": {
+      "msi": "target/release/bundle/msi/Device Console_0.1.0_x64_en-US.msi",
+      "productCode": "{0652FF79-DB33-4AE3-9865-F493EB4445F6}",
+      "bytes": 3182592
+    },
+    "0.1.1": {
+      "msi": "target/release/bundle/msi/Device Console_0.1.1_x64_en-US.msi",
+      "productCode": "{A4E3F5E8-62A1-4A1D-993C-7F93F2DD415F}",
+      "bytes": 3449856,
+      "note": "built for the upgrade test, then the config version was reverted to 0.1.0"
+    }
+  },
+  "results": [
+    {
+      "step": "fresh-install",
+      "command": "msiexec /i 0.1.0.msi /qn /norestart",
+      "exit": 0,
+      "observed": "installed to C:\\Program Files\\Device Console\\; exe 9556480 bytes; registry entry version 0.1.0",
+      "pass": true
+    },
+    {
+      "step": "uninstall",
+      "command": "msiexec /x {0652FF79-DB33-4AE3-9865-F493EB4445F6} /qn /norestart",
+      "exit": 0,
+      "observed": "registry entry removed; exe removed",
+      "pass": true
+    },
+    {
+      "step": "reinstall-repeatability",
+      "command": "msiexec /i 0.1.0.msi /qn /norestart",
+      "exit": 0,
+      "observed": "reinstalled; registry version 0.1.0",
+      "pass": true
+    },
+    {
+      "step": "major-upgrade",
+      "command": "msiexec /i 0.1.1.msi /qn /norestart (over 0.1.0)",
+      "exit": 0,
+      "observed": "single uninstall entry at 0.1.1 with new ProductCode {A4E3F5E8-...}; old 0.1.0 entry removed; exe updated to 10337280 bytes",
+      "pass": true
+    },
+    {
+      "step": "launch-smoke",
+      "command": "start installed device-console-app.exe",
+      "observed": "process alive after 6s; stopped cleanly",
+      "pass": true
+    },
+    {
+      "step": "uninstall-upgraded",
+      "command": "msiexec /x {A4E3F5E8-62A1-4A1D-993C-7F93F2DD415F} /qn /norestart",
+      "exit": 0,
+      "observed": "0 remaining uninstall entries; exe removed",
+      "pass": true
+    }
+  ],
+  "notes": [
+    "All runs used silent /qn with an elevated shell; a standard non-admin user cannot install this per-machine (ALLUSERS=1) package without elevation.",
+    "Upgrade relies on the UpgradeCode + Upgrade table (VersionMinInclusive + migrate features); a real cross-version major upgrade was exercised 0.1.0 -> 0.1.1.",
+    "The 0.1.1 MSI was a throwaway upgrade probe; tauri.conf.json version was restored to 0.1.0 after the test.",
+    "WebView2 runtime presence and offline recovery were not exercised here (separate acceptance item)."
+  ]
+}
