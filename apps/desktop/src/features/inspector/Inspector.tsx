@@ -801,7 +801,9 @@ export function Inspector({ state, dispatch }: Props) {
           {state.agent === "Claude Code"
             ? "终端执行上面一行即可注册；项目级配置见「手动配置」标签页"
             : state.agent === "Codex"
-              ? "合并到 ~/.codex/config.toml 后重启 Codex"
+              ? state.platform === "mac"
+                ? "合并到 ~/.codex/config.toml 后重启 Codex"
+                : "合并到 %USERPROFILE%\\.codex\\config.toml 后重启 Codex"
               : "合并到 Agent 的 mcpServers；使用期间保持 Device Console 运行"}
         </div>
         <div className="dc-config-foot">

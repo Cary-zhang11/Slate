@@ -47,31 +47,34 @@ fn timestamp_name(seconds: u64) -> String {
     format!("recording-{secs}-{seconds}s.mp4")
 }
 
-/// Record the device screen for up to `seconds` (bounded to 1..=180) and pull
-/// the MP4 into the app data directory. Synchronous: the Tauri command runs on
-/// a worker thread (async command) so the UI stays responsive.
-/// Probe whether the device exposes `screenrecord`. Read-only; returns an
-/// explicit reason when absent so the UI does not present a broken button.
+/// Probe whether `screenrecord` is on the device PATH. Read-only: a missing
+/// binary yields `false` so the UI does not present a broken button, while
+/// adb transport failures (offline/missing device) surface as errors instead
+/// of being misreported as a missing capability.
 #[tauri::command]
 pub fn device_console_recording_support(serial: String) -> Result<bool, String> {
     validate_serial(&serial)?;
     let output = adb_command()
-        .args(["-s", &serial, "shell", "screenrecord", "--help"])
+        .args(["-s", &serial, "shell", "command", "-v", "screenrecord"])
         .output()
         .map_err(|e| format!("probe failed: {e}"))?;
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if combined.contains("not found") || combined.contains("inaccessible") {
-        Ok(false)
-    } else {
-        // screenrecord --help exits nonzero but prints usage; presence of the
-        // binary is what matters.
-        Ok(!combined.trim().is_empty())
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !stdout.lines().next().unwrap_or_default().trim().is_empty() {
+        return Ok(true);
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        // The shell answered but `screenrecord` is absent (some OEM images
+        // ship without it): the capability is genuinely unavailable.
+        return Ok(false);
+    }
+    Err(format!("probe failed: {stderr}"))
 }
+
+/// Record the device screen for up to `seconds` (bounded to 1..=180) and pull
+/// the MP4 into the app data directory. Synchronous: the Tauri command runs on
+/// a worker thread (async command) so the UI stays responsive.
 
 #[tauri::command]
 pub async fn device_console_record_screen(

@@ -225,12 +225,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
     if (recordingBusy) return;
+    let supported = false;
     try {
-      const supported = await recordingSupport(serialRef.current);
-      if (!supported) {
-        feedback("当前设备不支持 screenrecord（系统未提供或 shell 无权限）· 录制不可用");
-        return;
-      }
+      supported = await recordingSupport(serialRef.current);
+    } catch (error) {
+      feedback(`录制能力探测失败 · ${String(error)} · 请检查设备连接后重试`);
+      return;
+    }
+    if (!supported) {
+      feedback("当前设备不支持 screenrecord（系统未提供或 shell 无权限）· 录制不可用");
+      return;
+    }
+    try {
       setRecordingBusy(true);
       feedback("正在录制 10 秒…（录制期间请勿断开设备）");
       const result = await recordScreen(serialRef.current, 10);
