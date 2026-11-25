@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use device_console_mcp_bridge::ipc::{call_tool, read_endpoint};
 use device_console_mcp_bridge::manifest::ToolManifest;
 use device_console_mcp_bridge::protocol::{
-    argument_digest, error_response, extract_approval, handle_line_with_backend, ERR_PROTOCOL,
+    argument_digest, error_response, extract_approval, BridgeSession, ERR_PROTOCOL,
 };
 use device_console_mcp_bridge::stdio::LineFrameReader;
 
@@ -50,6 +50,9 @@ fn main() {
     let mut out = stdout.lock();
     let mut reader = LineFrameReader::new(MAX_LINE_BYTES).expect("static limit");
     let mut buffer = [0u8; READ_CHUNK];
+    // Persist the negotiated protocol generation across the session so result
+    // shape matches the host's dialect (legacy vs current structuredContent).
+    let mut session = BridgeSession::new();
 
     loop {
         let count = match stdin.lock().read(&mut buffer) {
@@ -93,7 +96,7 @@ fn main() {
                     Err(response.payload)
                 }
             };
-            let response = handle_line_with_backend(&manifest, &text, &backend);
+            let response = session.handle(&manifest, &text, &backend);
             if response.is_empty() {
                 // Notification: JSON-RPC forbids responding.
                 continue;

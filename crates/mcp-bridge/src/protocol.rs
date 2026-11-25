@@ -351,6 +351,127 @@ pub const ERR_PROTOCOL: i64 = -32600;
 pub const ERR_METHOD: i64 = -32601;
 pub const ERR_TOOL_UNAVAILABLE: i64 = -32001;
 
+/// Protocol generation boundary. The roadmap targets 2025-11-25 (legacy) and
+/// 2026-07-28 (current). The current generation adds per-request `_meta`
+/// metadata and `structuredContent` tool results; the legacy surface needs
+/// only the initialize handshake. ISO-date version strings compare
+/// lexicographically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtocolGeneration {
+    Legacy,
+    Current,
+}
+
+impl ProtocolGeneration {
+    const CURRENT_BOUNDARY: &'static str = "2026-07-28";
+
+    /// Negotiate the generation from the client's requested protocol version.
+    pub fn for_protocol(protocol: Option<&str>) -> Self {
+        match protocol {
+            Some(version) if version >= Self::CURRENT_BOUNDARY => Self::Current,
+            _ => Self::Legacy,
+        }
+    }
+}
+
+/// Embed the backend payload as a `structuredContent` object. Tool payloads
+/// are JSON objects; anything else is wrapped so the field stays an object
+/// (matching the declared `{"type":"object"}` outputSchema).
+fn structured_content_json(payload: &str) -> String {
+    let trimmed = payload.trim();
+    if trimmed.starts_with('{') && trimmed.ends_with('}') {
+        trimmed.to_string()
+    } else {
+        format!("{{\"value\":{}}}", quote_json(payload))
+    }
+}
+
+/// Stateful bridge session. Tracks the negotiated protocol generation so
+/// per-request metadata and the result shape match the host's dialect.
+pub struct BridgeSession {
+    generation: ProtocolGeneration,
+}
+
+impl BridgeSession {
+    pub fn new() -> Self {
+        Self {
+            generation: ProtocolGeneration::Legacy,
+        }
+    }
+
+    pub fn generation(&self) -> ProtocolGeneration {
+        self.generation
+    }
+
+    /// Dispatch one JSON-RPC line to its response, updating generation state
+    /// on `initialize`. Unknown methods are answered with method-not-found;
+    /// notifications (no id) get no response per JSON-RPC.
+    pub fn handle(
+        &mut self,
+        manifest: &ToolManifest,
+        line: &str,
+        backend: &dyn Fn(&str, &str) -> Result<String, String>,
+    ) -> String {
+        match parse_request(line) {
+            RpcRequest::Initialize { id, protocol } => {
+                self.generation = ProtocolGeneration::for_protocol(protocol.as_deref());
+                initialize_response(&id, protocol.as_deref())
+            }
+            RpcRequest::ToolsList { id } => tools_list_response(&id, manifest),
+            RpcRequest::ToolsCall {
+                id,
+                name,
+                arguments,
+            } => match manifest.find(&name) {
+                None => error_response(
+                    Some(&id),
+                    ERR_METHOD,
+                    &format!("tool not found: {name}"),
+                ),
+                Some(_) => match backend(&name, &arguments) {
+                    Ok(payload) => {
+                        // The current generation additionally returns the payload
+                        // as `structuredContent`; legacy hosts only read
+                        // `content[].text`.
+                        let structured = if self.generation == ProtocolGeneration::Current {
+                            format!(
+                                ",\"structuredContent\":{}",
+                                structured_content_json(&payload)
+                            )
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]{}}}}}",
+                            id,
+                            quote_json(&payload),
+                            structured
+                        )
+                    }
+                    Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
+                },
+            },
+            // A request without an id is a notification (e.g.
+            // notifications/initialized): JSON-RPC forbids any response.
+            RpcRequest::Unknown { id: None, .. } => String::new(),
+            RpcRequest::Unknown { id, method } => error_response(
+                id.as_deref(),
+                ERR_METHOD,
+                &format!("method not available: {method}"),
+            ),
+            RpcRequest::Invalid => {
+                error_response(None, ERR_PROTOCOL, "invalid JSON-RPC request")
+            }
+        }
+    }
+}
+
+impl Default for BridgeSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Dispatch one JSON-RPC line to its response. Pure function so the entire
 /// bridge behavior is unit-testable without spawning a process.
 ///
@@ -362,47 +483,15 @@ pub fn handle_line(manifest: &ToolManifest, line: &str) -> String {
     })
 }
 
-/// Dispatch with an IPC backend. The backend receives (tool name, arguments
-/// JSON) and returns either a JSON result or an error message.
+/// Dispatch with an IPC backend on a fresh legacy-generation session. The
+/// long-running bridge uses a persistent [`BridgeSession`] so the negotiated
+/// generation carries across lines.
 pub fn handle_line_with_backend(
     manifest: &ToolManifest,
     line: &str,
     backend: &dyn Fn(&str, &str) -> Result<String, String>,
 ) -> String {
-    match parse_request(line) {
-        RpcRequest::Initialize { id, protocol } => initialize_response(&id, protocol.as_deref()),
-        RpcRequest::ToolsList { id } => tools_list_response(&id, manifest),
-        RpcRequest::ToolsCall {
-            id,
-            name,
-            arguments,
-        } => match manifest.find(&name) {
-            None => error_response(
-                Some(&id),
-                ERR_METHOD,
-                &format!("tool not found: {name}"),
-            ),
-            Some(_) => match backend(&name, &arguments) {
-                Ok(payload) => format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}",
-                    id,
-                    quote_json(&payload)
-                ),
-                Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
-            },
-        },
-        // A request without an id is a notification (e.g.
-        // notifications/initialized): JSON-RPC forbids any response.
-        RpcRequest::Unknown { id: None, .. } => String::new(),
-        RpcRequest::Unknown { id, method } => error_response(
-            id.as_deref(),
-            ERR_METHOD,
-            &format!("method not available: {method}"),
-        ),
-        RpcRequest::Invalid => {
-            error_response(None, ERR_PROTOCOL, "invalid JSON-RPC request")
-        }
-    }
+    BridgeSession::new().handle(manifest, line, backend)
 }
 
 /// `id` is the raw JSON token captured from the request (or None → null).
@@ -523,6 +612,81 @@ mod tests {
         assert!(!a.contains("secret"));
         let again = argument_digest(r#"{"text":"secret password","serial":"SERIAL"}"#);
         assert_eq!(a, again);
+    }
+
+    #[test]
+    fn generation_boundary_splits_at_2026_07_28() {
+        assert_eq!(
+            ProtocolGeneration::for_protocol(Some("2025-11-25")),
+            ProtocolGeneration::Legacy
+        );
+        assert_eq!(
+            ProtocolGeneration::for_protocol(Some("2026-07-28")),
+            ProtocolGeneration::Current
+        );
+        assert_eq!(
+            ProtocolGeneration::for_protocol(Some("2026-07-28-draft")),
+            ProtocolGeneration::Current
+        );
+        assert_eq!(ProtocolGeneration::for_protocol(None), ProtocolGeneration::Legacy);
+    }
+
+    #[test]
+    fn session_negotiates_generation_on_initialize() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let ok = |_: &str, _: &str| Ok(r#"{"ok":true}"#.to_string());
+
+        let mut legacy = BridgeSession::new();
+        legacy.handle(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#,
+            &ok,
+        );
+        assert_eq!(legacy.generation(), ProtocolGeneration::Legacy);
+        let resp = legacy.handle(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slate_list","arguments":{}}}"#,
+            &ok,
+        );
+        assert!(resp.contains("\"result\""));
+        assert!(!resp.contains("structuredContent"));
+
+        let mut current = BridgeSession::new();
+        current.handle(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2026-07-28"}}"#,
+            &ok,
+        );
+        assert_eq!(current.generation(), ProtocolGeneration::Current);
+        let resp = current.handle(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slate_list","arguments":{}}}"#,
+            &ok,
+        );
+        assert!(resp.contains("\"structuredContent\":{\"ok\":true}"));
+    }
+
+    #[test]
+    fn current_generation_wraps_non_object_payloads() {
+        assert_eq!(
+            structured_content_json("not json"),
+            "{\"value\":\"not json\"}"
+        );
+        assert_eq!(structured_content_json("{\"a\":1}"), "{\"a\":1}");
+    }
+
+    #[test]
+    fn request_meta_is_tolerated() {
+        // New-generation hosts attach `params._meta` (e.g. progressToken); it
+        // must not break tool dispatch.
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let resp = handle_line_with_backend(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"slate_list","arguments":{},"_meta":{"progressToken":"abc"}}}"#,
+            &|_, _| Ok(r#"{"serial":"S1","usable":true}"#.to_string()),
+        );
+        assert!(resp.contains("\"result\""));
+        assert!(resp.contains("slate_list") || resp.contains("usable"));
     }
 
     #[test]
