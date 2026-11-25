@@ -623,6 +623,18 @@ body {
 .dc-app-tile { display: grid; place-items: center; width: 31px; height: 33px; background: var(--dc-card); border-radius: 8px; color: var(--dc-soft); flex-shrink: 0; font-size: 11px; }
 .dc-app-row strong { display: block; font-size: 12px; }
 .dc-app-row small { display: block; color: var(--dc-soft); font-size: 11px; overflow-wrap: anywhere; }
+.dc-app-row-name { flex: 1; min-width: 0; }
+.dc-app-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.dc-app-actions .dc-small-button { padding: 4px 8px; font-size: 11px; }
+.dc-tree-preview { max-height: 220px; overflow-y: auto; border: 1px solid var(--dc-line); border-radius: 8px; margin-top: 6px; }
+.dc-tree-row { display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--dc-line); font-size: 11px; }
+.dc-tree-row:last-child { border-bottom: 0; }
+.dc-tree-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-tree-row small { color: var(--dc-soft); flex-shrink: 0; }
+.dc-log-preview { max-height: 280px; overflow-y: auto; border: 1px solid var(--dc-line); border-radius: 8px; margin-top: 6px; font-family: ui-monospace, Consolas, monospace; }
+.dc-log-row { padding: 3px 7px; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--dc-line); }
+.dc-log-row:last-child { border-bottom: 0; }
+.dc-log-row.crash { background: rgba(200, 40, 40, 0.1); color: #b32424; }
 
 .dc-empty {
   min-height: 410px;

@@ -18,6 +18,7 @@ device-console-domain = { path = "../../../crates/domain" }
 device-console-android = { path = "../../../crates/android" }
 device-console-mcp-bridge = { path = "../../../crates/mcp-bridge" }
 device-console-session = { path = "../../../crates/session" }
+device-console-projects = { path = "../../../crates/projects" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 device-console-host-windows = { path = "../../../crates/host-windows" }

@@ -49,6 +49,22 @@ impl CommandServiceState {
         .expect("static grant")
     }
 
+    /// Authorize a mutating device command through the shared lease and command
+    /// registry. Used by Stage 03 commands (app launch/stop, screenshot, etc.)
+    /// so every write path shares the same lease + scope policy as MCP.
+    pub fn require_write(&self, command: &str) -> Result<(), String> {
+        let lease = self.lease.lock().map_err(|_| "lease mutex poisoned")?;
+        let lease = lease.as_ref().ok_or_else(|| "control lease required".to_string())?;
+        if !lease.matches(&self.session, GUI_HOLDER, now_secs()) {
+            return Err("control lease expired or belongs to another session".to_string());
+        }
+        let service = self.service.lock().map_err(|_| "service mutex poisoned")?;
+        if !service.contains(command) {
+            return Err(format!("command {command} is not registered"));
+        }
+        Ok(())
+    }
+
     fn snapshot(&self) -> ControlStatus {
         let now = now_secs();
         let lease = self.lease.lock().expect("lease mutex");
@@ -78,6 +94,8 @@ impl Default for CommandServiceState {
             CommandDefinition::new("device.tap", "device.write", true),
             CommandDefinition::new("device.key", "device.write", true),
             CommandDefinition::new("device.text", "device.write", true),
+            CommandDefinition::new("device.app.launch", "device.write", true),
+            CommandDefinition::new("device.app.stop", "device.write", true),
             CommandDefinition::new("device.release", "device.write", true),
         ] {
             service

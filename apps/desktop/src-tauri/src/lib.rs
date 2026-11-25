@@ -5,7 +5,12 @@ use tauri::Manager;
 
 #[cfg(target_os = "windows")]
 mod media;
+mod accessibility;
+mod app_control;
 mod device_discovery;
+mod device_logs;
+mod project_build;
+mod screenshot;
 mod service;
 #[cfg(target_os = "windows")]
 mod video_surface;
@@ -174,6 +179,7 @@ pub fn run() {
         .manage(media::ScrcpyState::default())
         .manage(service::CommandServiceState::default())
         .manage(video_surface::NativeSurfaceState::default())
+        .manage(accessibility::AccessibilityState::default())
         .invoke_handler(tauri::generate_handler![
             device_console_status,
             device_console_features,
@@ -183,6 +189,15 @@ pub fn run() {
             device_console_minimize_window,
             device_discovery::device_console_list_devices,
             device_discovery::device_console_device_info,
+            device_discovery::device_console_list_apps,
+            app_control::device_console_resolve_app,
+            app_control::device_console_launch_app,
+            app_control::device_console_stop_app,
+            screenshot::device_console_capture_screenshot,
+            accessibility::device_console_accessibility_snapshot,
+            device_logs::device_console_device_logs,
+            project_build::device_console_inspect_project,
+            project_build::device_console_build_project,
             service::device_console_acquire_control,
             service::device_console_release_control,
             service::device_console_control_status,

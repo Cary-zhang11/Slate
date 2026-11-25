@@ -8,6 +8,17 @@ pub enum CrashSource {
     ImportedReport,
 }
 
+impl CrashSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            CrashSource::AppException => "应用异常",
+            CrashSource::NativeCrash => "原生崩溃",
+            CrashSource::SystemCrash => "系统崩溃",
+            CrashSource::ImportedReport => "导入报告",
+        }
+    }
+}
+
 pub fn classify_crash_line(line: &str) -> Option<CrashSource> {
     let lowered = line.to_ascii_lowercase();
     if lowered.contains("fatal exception") {

@@ -2,6 +2,7 @@ use std::process::Command;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+use device_console_android::apps::parse_package_list;
 use device_console_android::device_info::parse_wm_size;
 use device_console_android::discovery::parse_adb_devices;
 use serde::Serialize;
@@ -139,6 +140,32 @@ pub fn device_console_device_info(serial: String) -> Result<DeviceInfoView, Stri
         width,
         height,
     })
+}
+
+/// List third-party packages installed for the given serial using
+/// `pm list packages -3`. Read-only; system packages are intentionally excluded
+/// so the UI does not present hundreds of framework entries as user apps.
+#[tauri::command]
+pub fn device_console_list_apps(serial: String) -> Result<Vec<String>, String> {
+    if serial.trim().is_empty() {
+        return Err("serial must not be empty".to_string());
+    }
+    let output = adb_command()
+        .args(["-s", &serial, "shell", "pm", "list", "packages", "-3"])
+        .output()
+        .map_err(|error| format!("failed to run adb pm list packages: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "pm list packages exited with {}: {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let packages = parse_package_list(&stdout);
+    eprintln!("device apps: serial={serial} packages={}", packages.len());
+    Ok(packages)
 }
 
 #[cfg(test)]

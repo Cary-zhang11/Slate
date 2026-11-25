@@ -23,3 +23,7 @@ export async function listDevices(): Promise<DiscoveredDeviceView[]> {
 export async function readDeviceInfo(serial: string): Promise<DeviceInfoView> {
   return invoke<DeviceInfoView>("device_console_device_info", { serial });
 }
+
+export async function listDeviceApps(serial: string): Promise<string[]> {
+  return invoke<string[]>("device_console_list_apps", { serial });
+}

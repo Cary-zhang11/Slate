@@ -10,7 +10,11 @@ import {
   type InspectorTab
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
-import { listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
+import { listDeviceApps, listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
+import { launchApp, resolveApp, stopApp } from "../../hooks/useAppControl";
+import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
+import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
+import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { readTools, type ToolManifestView } from "../../hooks/useTools";
 import { Icon } from "../../components/Icon";
 
@@ -24,6 +28,20 @@ export function Inspector({ state, dispatch }: Props) {
   const [tools, setTools] = useState<ToolManifestView | null>(null);
   const [realSerial, setRealSerial] = useState<string | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
+  const [deviceApps, setDeviceApps] = useState<string[] | null>(null);
+  const [appsError, setAppsError] = useState<string | null>(null);
+  const [appBusy, setAppBusy] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const [logView, setLogView] = useState<DeviceLogView | null>(null);
+  const [logFilter, setLogFilter] = useState("");
+  const [logBusy, setLogBusy] = useState(false);
+  const [projectPath, setProjectPath] = useState("");
+  const [projectPlan, setProjectPlan] = useState<ProjectPlanView | null>(null);
+  const [projectTrusted, setProjectTrusted] = useState(false);
+  const [projectTask, setProjectTask] = useState("assembleDebug");
+  const [buildRun, setBuildRun] = useState<BuildRunView | null>(null);
+  const [buildBusy, setBuildBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,9 +56,17 @@ export function Inspector({ state, dispatch }: Props) {
       const usable = devices.find(device => device.usable);
       if (!usable) return;
       setRealSerial(usable.serial);
-      return readDeviceInfo(usable.serial).then(info => {
+      void readDeviceInfo(usable.serial).then(info => {
         if (!cancelled) setDeviceInfo(info);
       });
+      void listDeviceApps(usable.serial).then(
+        apps => {
+          if (!cancelled) setDeviceApps(apps);
+        },
+        error => {
+          if (!cancelled) setAppsError(String(error));
+        }
+      );
     });
     return () => {
       cancelled = true;
@@ -50,6 +76,55 @@ export function Inspector({ state, dispatch }: Props) {
   const device = DEVICES[state.deviceKey];
   const isIos = !["android", "avd"].includes(state.deviceKey);
   const feedback = (value: string) => dispatch({ type: "feedback", value });
+
+  const handleAccessibility = async () => {
+    if (!realSerial || snapshotBusy) {
+      if (!realSerial) feedback("可访问性快照需要真实设备");
+      return;
+    }
+    setSnapshotBusy(true);
+    try {
+      const value = await captureAccessibility(realSerial);
+      setSnapshot(value);
+      feedback(`可访问性快照 · ${value.nodes.length} 节点 · gen ${value.generation}`);
+    } catch (error) {
+      feedback(`快照失败 · ${String(error)}`);
+    } finally {
+      setSnapshotBusy(false);
+    }
+  };
+
+  const handleLaunch = async (packageName: string) => {
+    if (!realSerial || appBusy) return;
+    setAppBusy(packageName);
+    try {
+      const target = await resolveApp(realSerial, packageName);
+      if (!target.launchable || !target.component) {
+        feedback(`无法启动 ${packageName} · ${target.reason ?? "没有可启动的 Activity"}`);
+        return;
+      }
+      await launchApp(realSerial, packageName);
+      feedback(`已启动 ${target.component}`);
+    } catch (error) {
+      feedback(`启动失败 · ${String(error)}`);
+    } finally {
+      setAppBusy(null);
+    }
+  };
+
+  const handleStop = async (packageName: string) => {
+    if (!realSerial || appBusy) return;
+    setAppBusy(packageName);
+    try {
+      await stopApp(realSerial, packageName);
+      feedback(`已结束 ${packageName}`);
+    } catch (error) {
+      feedback(`结束失败 · ${String(error)}`);
+    } finally {
+      setAppBusy(null);
+    }
+  };
+
   const command = state.platform === "mac"
     ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp"
     : "C:\\Apps\\DeviceConsole\\device-console-mcp.exe";
@@ -136,6 +211,34 @@ export function Inspector({ state, dispatch }: Props) {
                 : "未读取"
             )}
           </div>
+          <div className="dc-group">
+            <div className="dc-row">
+              <span>可访问性快照</span>
+              <button
+                type="button"
+                className="dc-small-button"
+                disabled={snapshotBusy || !realSerial}
+                onClick={() => void handleAccessibility()}
+              >{snapshotBusy ? "读取中…" : "抓取 UI 树"}</button>
+            </div>
+            {snapshot && (
+              <>
+                {infoRow("来源", `${snapshot.source} · gen ${snapshot.generation}`)}
+                {infoRow("节点", `${snapshot.nodes.length} · 旋转 ${snapshot.rotation}`)}
+                <div className="dc-tree-preview">
+                  {snapshot.nodes.slice(0, 40).map((node, index) => (
+                    <div key={index} className="dc-tree-row" title={`${node.resourceId} ${node.bounds}`}>
+                      <span>{node.password ? "••••••" : (node.text || node.contentDesc || node.class.split(".").pop() || "节点")}</span>
+                      <small>{node.clickable ? "可点击" : node.scrollable ? "可滚动" : node.password ? "密码框" : node.enabled ? "普通" : "禁用"}</small>
+                    </div>
+                  ))}
+                  {snapshot.nodes.length > 40 && (
+                    <div className="dc-runtime">仅显示前 40 个节点 · 密码框内容已用占位标注</div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </>
       )}
       <h3>会话</h3>
@@ -166,49 +269,246 @@ export function Inspector({ state, dispatch }: Props) {
     </>
   );
 
-  const appsPane = () => (
-    <div className="dc-app-list">
-      {APP_ROWS.map(app => {
-        const bundleId = isIos ? app.ios : app.bundleId;
+  const appsPane = () => {
+    if (realSerial && isIos) {
+      return (
+        <div className="dc-empty">
+          <span aria-hidden="true">◌</span>
+          <span>当前设备为 iOS · 应用列表尚未接入</span>
+          <span className="dc-runtime">{realSerial}</span>
+        </div>
+      );
+    }
+    if (realSerial && appsError) {
+      return (
+        <div className="dc-empty">
+          <span aria-hidden="true">!</span>
+          <span>读取应用列表失败</span>
+          <span className="dc-runtime">{appsError}</span>
+        </div>
+      );
+    }
+    if (realSerial && deviceApps) {
+      if (deviceApps.length === 0) {
         return (
-          <button key={bundleId} type="button" className="dc-app-row" onClick={() => dispatch({ type: "launch-app", value: app.name })}>
-            <span className="dc-app-tile" aria-hidden="true">{app.icon}</span>
-            <span><strong>{app.name}</strong><small>{bundleId}</small></span>
-          </button>
+          <div className="dc-empty">
+            <span aria-hidden="true">◌</span>
+            <span>设备没有第三方应用</span>
+            <span className="dc-runtime">{realSerial} · 系统应用不计入</span>
+          </div>
         );
-      })}
-    </div>
-  );
+      }
+      return (
+        <>
+          <h3>真实设备 · 第三方应用</h3>
+          <div className="dc-app-list">
+            {deviceApps.map(packageName => (
+              <div key={packageName} className="dc-app-row">
+                <span className="dc-app-tile" aria-hidden="true">应</span>
+                <span className="dc-app-row-name"><strong>{packageName}</strong><small>{realSerial}</small></span>
+                <span className="dc-app-actions">
+                  <button
+                    type="button"
+                    className="dc-small-button"
+                    disabled={appBusy !== null}
+                    onClick={() => void handleLaunch(packageName)}
+                  >启动</button>
+                  <button
+                    type="button"
+                    className="dc-small-button"
+                    disabled={appBusy !== null}
+                    onClick={() => void handleStop(packageName)}
+                  >结束</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      );
+    }
+    return (
+      <>
+        <div className="dc-runtime">演示数据 · 未连接真实设备</div>
+        <div className="dc-app-list">
+          {APP_ROWS.map(app => {
+            const bundleId = isIos ? app.ios : app.bundleId;
+            return (
+              <button key={bundleId} type="button" className="dc-app-row" onClick={() => dispatch({ type: "launch-app", value: app.name })}>
+                <span className="dc-app-tile" aria-hidden="true">{app.icon}</span>
+                <span><strong>{app.name}</strong><small>{bundleId}</small></span>
+              </button>
+            );
+          })}
+        </div>
+      </>
+    );
+  };
+
+  const handleReadLogs = async () => {
+    if (!realSerial || logBusy) {
+      if (!realSerial) feedback("设备日志需要真实设备");
+      return;
+    }
+    setLogBusy(true);
+    try {
+      const view = await readDeviceLogs(realSerial, logFilter, 300);
+      setLogView(view);
+      feedback(view.crashCount > 0
+        ? `本窗口发现 ${view.crashCount} 条崩溃线索`
+        : "本窗口未采集到崩溃线索 · 不代表设备没有崩溃");
+    } catch (error) {
+      feedback(`读取日志失败 · ${String(error)}`);
+    } finally {
+      setLogBusy(false);
+    }
+  };
 
   const crashesPane = () => (
-    <div className="dc-empty">
-      <span aria-hidden="true">◌</span>
-      <span>暂无崩溃报告</span>
-      <button type="button" className="dc-link" onClick={() => feedback("设备日志入口 · 真实日志将按设备和应用过滤")}>查看设备日志</button>
-    </div>
+    <>
+      {!realSerial && (
+        <div className="dc-empty">
+          <span aria-hidden="true">◌</span>
+          <span>设备日志需要真实设备连接</span>
+        </div>
+      )}
+      {realSerial && (
+        <>
+          <h3>真实设备 · logcat</h3>
+          <div className="dc-group">
+            <div className="dc-row">
+              <label htmlFor="dc-log-filter">过滤标签</label>
+              <input
+                id="dc-log-filter"
+                value={logFilter}
+                placeholder="可留空"
+                onChange={event => setLogFilter(event.target.value)}
+              />
+            </div>
+            <div className="dc-row">
+              <span>{realSerial} · 最近 300 行</span>
+              <button type="button" className="dc-small-button" disabled={logBusy} onClick={() => void handleReadLogs()}>
+                {logBusy ? "读取中…" : "读取日志"}
+              </button>
+            </div>
+          </div>
+          {logView && (
+            <>
+              <div className="dc-runtime">
+                {logView.source} · {logView.lines.length} 行 · 崩溃线索 {logView.crashCount}
+                {logView.truncated ? " · 已截断" : ""}
+                {logView.crashCount === 0 ? " · 本窗口未采集到 ≠ 没有崩溃" : ""}
+              </div>
+              <div className="dc-log-preview">
+                {logView.lines.map((line, index) => (
+                  <div key={index} className={`dc-log-row${line.crashSource ? " crash" : ""}`} title={line.text}>
+                    {line.crashSource && <strong>{line.crashSource} </strong>}{line.text}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </>
   );
+
+  const handleInspectProject = async () => {
+    setBuildBusy(true);
+    try {
+      const plan = await inspectProject(projectPath);
+      setProjectPlan(plan);
+      setProjectTrusted(false);
+      setBuildRun(null);
+      feedback(`已静态检查 ${plan.kind} 项目 · 未执行任何脚本`);
+    } catch (error) {
+      feedback(`项目检查失败 · ${String(error)}`);
+    } finally {
+      setBuildBusy(false);
+    }
+  };
+
+  const handleBuildProject = async () => {
+    if (!projectPlan) return;
+    if (!projectTrusted) {
+      feedback("请先勾选信任此项目，再执行构建");
+      return;
+    }
+    setBuildBusy(true);
+    try {
+      const run = await buildProject(projectPlan.path, projectTask, true);
+      setBuildRun(run);
+      feedback(run.success ? "构建完成 · 产物路径需人工核对" : `构建失败 · 见日志（丢弃 ${run.dropped} 行）`);
+    } catch (error) {
+      feedback(`构建失败 · ${String(error)}`);
+    } finally {
+      setBuildBusy(false);
+    }
+  };
 
   const projectsPane = () => (
     <>
-      <h3>项目</h3>
+      <h3>项目 · 真实构建</h3>
       <div className="dc-group">
-        <div className="dc-row"><span className="dc-key">{device.app}</span><span className="dc-value">{isIos ? "Xcode" : "Gradle"}</span></div>
-        <div className="dc-project-path">{state.platform === "mac" ? "~/Projects/" : "D:\\Projects\\"}{isIos ? "Sample-iOS" : "Sample-Android"}</div>
-        <div className="dc-project-fields">
-          <label>{isIos ? "Scheme" : "模块"}<select defaultValue={isIos ? "Sample-iOS" : ":app"}><option>{isIos ? "Sample-iOS" : ":app"}</option>{isIos ? null : <option>:demo</option>}</select></label>
-          <label>配置<select defaultValue="Debug"><option>Debug</option><option>Release</option></select></label>
+        <div className="dc-row">
+          <label htmlFor="dc-project-path">项目目录</label>
+          <input
+            id="dc-project-path"
+            value={projectPath}
+            placeholder="D:\Projects\MyApp"
+            onChange={event => setProjectPath(event.target.value)}
+          />
+        </div>
+        <div className="dc-row">
+          <button type="button" className="dc-small-button" disabled={buildBusy || !projectPath.trim()} onClick={() => void handleInspectProject()}>
+            {buildBusy ? "检查中…" : "静态检查"}
+          </button>
+          <span className="dc-runtime">只读取标记文件 · 不执行脚本</span>
         </div>
       </div>
-      <p className="dc-build-note">运行目标：{device.name}。首次执行需要信任项目；此处仅演示构建流程。</p>
-      <button type="button" className="dc-small-button primary" disabled={state.building} onClick={() => dispatch({ type: "build-start" })}>
-        {state.building ? "正在演示…" : "Build & Run"}
-      </button>
+      {projectPlan && (
+        <>
+          <div className="dc-group">
+            {infoRow("类型", projectPlan.kind)}
+            {infoRow("路径", projectPlan.path)}
+            <div className="dc-row">
+              <label htmlFor="dc-project-task">构建任务</label>
+              <select id="dc-project-task" value={projectTask} onChange={event => setProjectTask(event.target.value)}>
+                {(projectPlan.tasks.length ? projectPlan.tasks : ["assembleDebug", "installDebug"]).map(task => (
+                  <option key={task} value={task}>{task}</option>
+                ))}
+              </select>
+            </div>
+            <div className="dc-row">
+              <label htmlFor="dc-project-trust">信任此项目并执行脚本</label>
+              <input id="dc-project-trust" type="checkbox" checked={projectTrusted} onChange={event => setProjectTrusted(event.target.checked)} />
+            </div>
+          </div>
+          <p className="dc-build-note">构建将在项目目录内运行 gradlew，参数固定。当前仅 Gradle；Xcode 与安装到设备尚未接入。</p>
+          <button type="button" className="dc-small-button primary" disabled={buildBusy || !projectTrusted} onClick={() => void handleBuildProject()}>
+            {buildBusy ? "构建中…" : "执行构建"}
+          </button>
+          {buildRun && (
+            <>
+              <div className="dc-runtime">
+                {buildRun.phase} · {buildRun.success ? "构建成功" : "构建失败"} · 有界日志 {buildRun.lines.length} 行{buildRun.dropped ? ` · 丢弃 ${buildRun.dropped} 行` : ""}
+              </div>
+              {buildRun.artifact && <div className="dc-runtime">候选产物：{buildRun.artifact}</div>}
+              <div className="dc-log-preview">
+                {buildRun.lines.map((line, index) => (
+                  <div key={index} className="dc-log-row" title={line}>{line}</div>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
       <ol className="dc-build-steps">
-        {["信任项目与检查工具链", "构建应用", "安装至当前设备", "启动并连接镜像"].map((label, index) => (
-          <li key={label} className={index < state.buildPhase ? "done" : ""}><span aria-hidden="true">{index < state.buildPhase ? "✓" : "○"}</span>{label}</li>
+        {["静态检查项目", "用户显式信任", "执行构建脚本", "核对产物并安装到设备"].map((label, index) => (
+          <li key={label} className={index < (projectPlan ? (buildRun ? 4 : (projectTrusted ? 2 : 1)) : 0) ? "done" : ""}>
+            <span aria-hidden="true">{index < (projectPlan ? (buildRun ? 4 : (projectTrusted ? 2 : 1)) : 0) ? "✓" : "○"}</span>{label}
+          </li>
         ))}
       </ol>
-      <button type="button" className="dc-link" onClick={() => feedback("添加本地项目文件夹入口 · 原型不会读取你的文件")}>添加项目文件夹</button>
     </>
   );
 

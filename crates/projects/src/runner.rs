@@ -105,6 +105,11 @@ impl BoundedBuildLog {
         self.lines.push_back(line.into());
     }
 
+    /// Read-only view of retained lines, oldest first.
+    pub fn entries(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().map(String::as_str)
+    }
+
     pub fn dropped(&self) -> u64 {
         self.dropped
     }

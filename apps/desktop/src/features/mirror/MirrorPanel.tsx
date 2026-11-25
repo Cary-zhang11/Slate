@@ -27,6 +27,7 @@ import {
 } from "../../hooks/useMedia";
 import { listDevices } from "../../hooks/useDevices";
 import { Icon, type IconName } from "../../components/Icon";
+import { captureScreenshot } from "../../hooks/useScreenshot";
 import {
   attachNativeVideo,
   type NativeVideoSession,
@@ -76,6 +77,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const screenRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const detachVideoRef = useRef<(() => void) | null>(null);
+  const serialRef = useRef<string | null>(null);
   const [embedded, setEmbedded] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
   const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
@@ -99,6 +101,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
     const serial = usable.serial;
+    serialRef.current = serial;
 
     detachVideoRef.current?.();
     detachVideoRef.current = null;
@@ -163,6 +166,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const streamStopped = await stopNativeScrcpy();
     const stopped = await destroyNativeSurface();
     setEmbedded(false);
+    serialRef.current = null;
     setVideoSession(null);
     setVideoStats(null);
     setDiag(null);
@@ -180,6 +184,20 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const x = Math.max(0, Math.min(width, ((event.clientX - rect.left) / rect.width) * width));
     const y = Math.max(0, Math.min(height, ((event.clientY - rect.top) / rect.height) * height));
     return { x: Math.round(x), y: Math.round(y) };
+  };
+
+  const handleCapture = async () => {
+    if (!serialRef.current) {
+      feedback("截图需要已连接真实设备 · 请先投屏");
+      return;
+    }
+    feedback("正在截取原分辨率画面…");
+    try {
+      const shot = await captureScreenshot(serialRef.current);
+      feedback(`截图已保存 · ${shot.width}×${shot.height} · ${shot.path}`);
+    } catch (error) {
+      feedback(`截图失败 · ${String(error)}`);
+    }
   };
 
   const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -563,7 +581,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
           {pill("recent", "最近任务", () => void tapKey(187, "最近任务键"))}
         </div>
         <div className="dc-pill">
-          {pill("camera", "截图", () => dispatch({ type: "capture" }))}
+          {pill("camera", "截图", () => void handleCapture())}
           {pill("record", state.recording ? "停止录制" : "录制", () => dispatch({ type: "record" }), state.recording ? "recording" : "")}
         </div>
         <div className="dc-pill">

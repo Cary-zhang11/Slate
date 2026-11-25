@@ -607,6 +607,7 @@ dependencies = [
  "device-console-host-macos",
  "device-console-host-windows",
  "device-console-mcp-bridge",
+ "device-console-projects",
  "device-console-session",
  "raw-window-handle",
  "serde",

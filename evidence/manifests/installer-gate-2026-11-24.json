@@ -1,0 +1,26 @@
+{
+  "gate": "windows-installer",
+  "date": "2026-11-24",
+  "status": "BLOCKED",
+  "build": {
+    "frontend": "PASS",
+    "releaseExe": "PASS",
+    "exePath": "D:\\Slate\\target\\release\\device-console-app.exe",
+    "note": "cargo/npm release build completed; app_bundle_type patched to msi"
+  },
+  "network": {
+    "githubRootHead": "HTTP 200",
+    "wixAssetHead": "HTTP 200, Content-Length=41297555",
+    "wixAssetFullDownload": "TIMEOUT after 90s via Invoke-WebRequest",
+    "tauriBundleAttempt": "hang at 'Downloading wix314-binaries.zip' until stopped",
+    "conclusion": "small requests succeed but the 41MB WiX asset cannot be transferred; installer toolchain unavailable"
+  },
+  "blockedBy": "WiX 3.14 binaries cannot be downloaded within timeout; no local toolchain mirror available",
+  "nextPermissibleAction": "provide wix314-binaries.zip via mirror/manual placement in Tauri's WiX cache, then rerun: npx tauri build --bundles msi",
+  "notClaimed": [
+    "MSI artifact created",
+    "standard-user install/uninstall verified",
+    "upgrade/rollback verified",
+    "signed installer"
+  ]
+}

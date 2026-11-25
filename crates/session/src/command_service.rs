@@ -60,6 +60,12 @@ impl CommandService {
         Ok(())
     }
 
+    /// Whether a command is registered, without executing it or mutating the
+    /// operation ledger. Used by product-side authorization checks.
+    pub fn contains(&self, command_name: &str) -> bool {
+        self.commands.contains_key(command_name)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn invoke(
         &mut self,
