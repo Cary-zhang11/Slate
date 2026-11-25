@@ -261,11 +261,12 @@ fn execute_tool(
         "install_app" | "uninstall_app" | "open_url" | "open_settings"
         | "set_setting" | "set_appearance" => {
             let scope = "device.write";
-            let digest = format!("{tool}:{}", arguments);
+            let device = serial()?;
+            let digest = format!("{tool}:{device}:{}", arguments);
             let service = app.state::<CommandServiceState>();
-            match service.decide_mcp(tool, scope, &digest)? {
+            match service.decide_mcp(tool, scope, &device, &digest)? {
                 ApprovalDecision::AutoAllowed | ApprovalDecision::Approved { .. } => {
-                    execute_risky_tool(tool, arguments, &serial()?)
+                    execute_risky_tool(tool, arguments, &device)
                 }
                 ApprovalDecision::Pending { request_id, expires_at } => Err(format!(
                     "APPROVAL_REQUIRED: request={request_id} expiresAt={expires_at} · approve in GUI then retry"

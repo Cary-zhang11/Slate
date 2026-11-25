@@ -76,10 +76,11 @@ impl CommandServiceState {
         &self,
         tool: &str,
         scope: &str,
+        device: &str,
         digest: &str,
     ) -> Result<ApprovalDecision, String> {
         let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        Ok(approval.decide(tool, scope, digest, 120, now_secs()))
+        Ok(approval.decide(tool, scope, device, digest, 120, now_secs()))
     }
 
     pub fn pending_approvals(&self) -> Result<Vec<ApprovalRequest>, String> {

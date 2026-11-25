@@ -755,7 +755,7 @@ export function Inspector({ state, dispatch }: Props) {
               <div key={request.requestId} className="dc-row">
                 <span>
                   <strong>{request.tool}</strong>
-                  <small className="dc-runtime"> · {request.scope} · {request.argumentDigest.slice(0, 12)} · 至 {new Date(request.expiresAt * 1000).toLocaleTimeString()}</small>
+                  <small className="dc-runtime"> · {request.scope} · {request.device || "未知设备"} · {request.argumentDigest.slice(0, 12)} · 至 {new Date(request.expiresAt * 1000).toLocaleTimeString()}</small>
                 </span>
                 <span className="dc-app-actions">
                   <button type="button" className="dc-small-button primary" onClick={() => void approveRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>批准</button>

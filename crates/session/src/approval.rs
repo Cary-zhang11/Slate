@@ -31,6 +31,10 @@ pub struct ApprovalRequest {
     pub request_id: String,
     pub tool: String,
     pub scope: String,
+    /// Target device serial the approval was requested for. An approval is
+    /// bound to this device: granting control on device A must never authorize
+    /// the same tool on device B.
+    pub device: String,
     /// Redacted argument digest; the approval is bound to exactly this call.
     pub argument_digest: String,
     pub expires_at: u64,
@@ -47,9 +51,18 @@ pub struct ApprovalPolicy {
     enabled: bool,
     always_allowed: Vec<String>,
     requests: BTreeMap<String, ApprovalRequest>,
-    /// Approved lease token -> (digest, expiry). Single-use: consumed on call.
-    grants: BTreeMap<String, (String, u64)>,
+    /// Approved lease token -> (device, digest, expiry). Single-use and bound
+    /// to the device the human approved.
+    grants: BTreeMap<String, Grant>,
     deny: Vec<String>,
+}
+
+/// A granted lease: `device` and `digest` must both match to consume it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Grant {
+    device: String,
+    digest: String,
+    expires_at: u64,
 }
 
 impl Default for ApprovalPolicy {
@@ -82,11 +95,14 @@ impl ApprovalPolicy {
         self.enabled = enabled;
     }
 
-    /// Decide whether a tool call may proceed.
+    /// Decide whether a tool call may proceed on `device`. An approval is
+    /// bound to both the device serial and the argument digest, so a grant for
+    /// device A never authorizes the same call against device B.
     pub fn decide(
         &mut self,
         tool: &str,
         scope: &str,
+        device: &str,
         digest: &str,
         timeout_secs: u64,
         now: u64,
@@ -102,9 +118,14 @@ impl ApprovalPolicy {
         if self.deny.iter().any(|d| d == tool) {
             return ApprovalDecision::Denied;
         }
-        // Reuse an existing approval for the exact same digest.
-        self.grants.retain(|_, (_, expiry)| *expiry > now);
-        if let Some((lease, _)) = self.grants.iter().find(|(_, (d, _))| d == digest) {
+        // Reuse an existing approval only when BOTH the device and the digest
+        // match; a lease is single-use.
+        self.grants.retain(|_, grant| grant.expires_at > now);
+        if let Some((lease, _)) = self
+            .grants
+            .iter()
+            .find(|(_, grant)| grant.device == device && grant.digest == digest)
+        {
             let lease = lease.clone();
             self.grants.remove(&lease);
             return ApprovalDecision::Approved {
@@ -112,12 +133,12 @@ impl ApprovalPolicy {
                 expires_at: now + 30,
             };
         }
-        // Expire and re-create pending requests.
+        // Expire and re-create pending requests, keyed by device + digest.
         self.requests.retain(|_, r| r.expires_at > now);
         if let Some(request) = self
             .requests
             .values()
-            .find(|r| r.tool == tool && r.argument_digest == digest)
+            .find(|r| r.tool == tool && r.device == device && r.argument_digest == digest)
         {
             return ApprovalDecision::Pending {
                 request_id: request.request_id.clone(),
@@ -134,6 +155,7 @@ impl ApprovalPolicy {
                 request_id: request_id.clone(),
                 tool: tool.to_string(),
                 scope: scope.to_string(),
+                device: device.to_string(),
                 argument_digest: digest.to_string(),
                 expires_at: now + timeout_secs,
             },
@@ -156,7 +178,8 @@ impl ApprovalPolicy {
     }
 
     /// Human approves a pending request: bind the lease to that request's exact
-    /// argument digest so a different call cannot replay it.
+    /// device and argument digest so neither a different call nor another
+    /// device can replay it.
     pub fn approve(&mut self, request_id: &str, now: u64) -> Result<String, &'static str> {
         let request = self
             .requests
@@ -166,8 +189,14 @@ impl ApprovalPolicy {
             return Err("approval request expired");
         }
         let lease = format!("mcp-{request_id}");
-        self.grants
-            .insert(lease.clone(), (request.argument_digest, now + 120));
+        self.grants.insert(
+            lease.clone(),
+            Grant {
+                device: request.device,
+                digest: request.argument_digest,
+                expires_at: now + 120,
+            },
+        );
         Ok(lease)
     }
 
@@ -193,7 +222,7 @@ mod tests {
     fn allowlist_skips_approval() {
         let mut policy = ApprovalPolicy::new(["device.list"]);
         assert_eq!(
-            policy.decide("device.list", "device.read", "d", 120, 0),
+            policy.decide("device.list", "device.read", "S1", "d", 120, 0),
             ApprovalDecision::AutoAllowed
         );
     }
@@ -204,7 +233,7 @@ mod tests {
         // Approval is off by default: risky tools run without prompting.
         assert_eq!(policy.enabled(), false);
         assert_eq!(
-            policy.decide("uninstall_app", "device.write", "d", 120, 0),
+            policy.decide("uninstall_app", "device.write", "S1", "d", 120, 0),
             ApprovalDecision::AutoAllowed
         );
         assert_eq!(policy.pending(0).len(), 0);
@@ -212,7 +241,7 @@ mod tests {
         policy.set_enabled(true);
         assert_eq!(policy.enabled(), true);
         assert!(matches!(
-            policy.decide("uninstall_app", "device.write", "d", 120, 1),
+            policy.decide("uninstall_app", "device.write", "S1", "d", 120, 1),
             ApprovalDecision::Pending { .. }
         ));
     }
@@ -221,7 +250,7 @@ mod tests {
     fn write_call_requires_pending_then_approval() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
         policy.set_enabled(true);
-        let first = policy.decide("device.tap", "device.write", "digest-1", 120, 100);
+        let first = policy.decide("device.tap", "device.write", "S1", "digest-1", 120, 100);
         let request_id = match &first {
             ApprovalDecision::Pending { request_id, expires_at } => {
                 assert_eq!(*expires_at, 220);
@@ -231,14 +260,14 @@ mod tests {
         };
         assert_eq!(policy.pending(100).len(), 1);
         let lease = policy.approve(&request_id, 110).expect("approve");
-        let decided = policy.decide("device.tap", "device.write", "digest-1", 120, 111);
+        let decided = policy.decide("device.tap", "device.write", "S1", "digest-1", 120, 111);
         assert_eq!(
             decided,
             ApprovalDecision::Approved { lease, expires_at: 141 }
         );
         // Lease is single-use.
         assert!(matches!(
-            policy.decide("device.tap", "device.write", "digest-1", 120, 112),
+            policy.decide("device.tap", "device.write", "S1", "digest-1", 120, 112),
             ApprovalDecision::Pending { .. }
         ));
     }
@@ -247,26 +276,54 @@ mod tests {
     fn approval_is_digest_bound() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
         policy.set_enabled(true);
-        let request_id = match policy.decide("device.tap", "device.write", "digest-A", 120, 0) {
-            ApprovalDecision::Pending { request_id, .. } => request_id,
-            other => panic!("expected pending, got {other:?}"),
-        };
+        let request_id =
+            match policy.decide("device.tap", "device.write", "S1", "digest-A", 120, 0) {
+                ApprovalDecision::Pending { request_id, .. } => request_id,
+                other => panic!("expected pending, got {other:?}"),
+            };
         policy.approve(&request_id, 0).expect("approve");
         // Same tool, different arguments digest must NOT reuse the lease.
         assert!(matches!(
-            policy.decide("device.tap", "device.write", "digest-B", 120, 1),
+            policy.decide("device.tap", "device.write", "S1", "digest-B", 120, 1),
             ApprovalDecision::Pending { .. }
         ));
+    }
+
+    #[test]
+    fn approval_is_device_bound() {
+        let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
+        policy.set_enabled(true);
+        // Approve a tap on device S1.
+        let request_id =
+            match policy.decide("device.tap", "device.write", "S1", "digest-A", 120, 0) {
+                ApprovalDecision::Pending { request_id, .. } => request_id,
+                other => panic!("expected pending, got {other:?}"),
+            };
+        let lease = policy.approve(&request_id, 0).expect("approve");
+        // Same digest/tool on S1 is authorized.
+        assert_eq!(
+            policy.decide("device.tap", "device.write", "S1", "digest-A", 120, 1),
+            ApprovalDecision::Approved { lease, expires_at: 31 }
+        );
+        // The identical call against device S2 must NOT reuse the S1 approval.
+        assert!(matches!(
+            policy.decide("device.tap", "device.write", "S2", "digest-A", 120, 1),
+            ApprovalDecision::Pending { .. }
+        ));
+        // And a pending request exists for S2 specifically.
+        let pending = policy.pending(1);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].device, "S2");
     }
 
     #[test]
     fn timeout_creates_fresh_request() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
         policy.set_enabled(true);
-        let first = policy.decide("device.tap", "device.write", "d", 5, 0);
+        let first = policy.decide("device.tap", "device.write", "S1", "d", 5, 0);
         let id1 = match first { ApprovalDecision::Pending { request_id, .. } => request_id, _ => panic!() };
         assert_eq!(policy.approve(&id1, 6), Err("approval request expired"));
-        let second = policy.decide("device.tap", "device.write", "d", 5, 6);
+        let second = policy.decide("device.tap", "device.write", "S1", "d", 5, 6);
         match second {
             ApprovalDecision::Pending { request_id, expires_at } => {
                 assert_ne!(request_id, id1);
@@ -280,13 +337,19 @@ mod tests {
     fn deny_blocks_until_expired_cleared() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
         policy.set_enabled(true);
-        let id = match policy.decide("uninstall_app", "device.write", "d", 120, 0) {
+        let id = match policy.decide("uninstall_app", "device.write", "S1", "d", 120, 0) {
             ApprovalDecision::Pending { request_id, .. } => request_id,
             _ => panic!(),
         };
         policy.deny(&id).expect("deny");
-        assert_eq!(policy.decide("uninstall_app", "device.write", "d", 120, 1), ApprovalDecision::Denied);
+        assert_eq!(
+            policy.decide("uninstall_app", "device.write", "S1", "d", 120, 1),
+            ApprovalDecision::Denied
+        );
         policy.expire_denied("uninstall_app");
-        assert!(matches!(policy.decide("uninstall_app", "device.write", "d", 120, 2), ApprovalDecision::Pending { .. }));
+        assert!(matches!(
+            policy.decide("uninstall_app", "device.write", "S1", "d", 120, 2),
+            ApprovalDecision::Pending { .. }
+        ));
     }
 }

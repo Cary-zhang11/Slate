@@ -4,6 +4,7 @@ export interface ApprovalRequest {
   requestId: string;
   tool: string;
   scope: string;
+  device: string;
   argumentDigest: string;
   expiresAt: number;
 }
