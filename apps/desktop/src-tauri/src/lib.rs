@@ -7,6 +7,7 @@ use tauri::Manager;
 mod media;
 mod accessibility;
 mod app_control;
+mod avd_manager;
 mod device_discovery;
 mod device_logs;
 mod mcp_ipc;
@@ -181,6 +182,7 @@ pub fn run() {
         .manage(service::CommandServiceState::default())
         .manage(video_surface::NativeSurfaceState::default())
         .manage(accessibility::AccessibilityState::default())
+        .manage(avd_manager::AvdState::default())
         .invoke_handler(tauri::generate_handler![
             device_console_status,
             device_console_features,
@@ -198,6 +200,10 @@ pub fn run() {
             app_control::device_console_uninstall_app,
             screenshot::device_console_capture_screenshot,
             accessibility::device_console_accessibility_snapshot,
+            avd_manager::device_console_list_avds,
+            avd_manager::device_console_start_avd,
+            avd_manager::device_console_stop_avd,
+            avd_manager::device_console_virtualization_status,
             device_logs::device_console_device_logs,
             project_build::device_console_inspect_project,
             project_build::device_console_build_project,

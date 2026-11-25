@@ -16,6 +16,7 @@ import { captureAccessibility, type AccessibilitySnapshotView } from "../../hook
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { readTools, type ToolManifestView } from "../../hooks/useTools";
+import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 
 interface Props {
@@ -32,6 +33,9 @@ export function Inspector({ state, dispatch }: Props) {
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState<string | null>(null);
   const [apkPath, setApkPath] = useState("");
+  const [avds, setAvds] = useState<AvdInfo[] | null>(null);
+  const [virtualization, setVirtualization] = useState<string | null>(null);
+  const [avdBusy, setAvdBusy] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [logView, setLogView] = useState<DeviceLogView | null>(null);
@@ -157,6 +161,48 @@ export function Inspector({ state, dispatch }: Props) {
     }
   };
 
+  const handleRefreshAvds = async () => {
+    setAvdBusy("refresh");
+    try {
+      const [items, virt] = await Promise.all([listAvds(), virtualizationStatus()]);
+      setAvds(items);
+      setVirtualization(virt);
+      feedback(`已读取 ${items.length} 个 AVD · 虚拟化 ${virt}`);
+    } catch (error) {
+      feedback(`读取 AVD 失败 · ${String(error)}`);
+    } finally {
+      setAvdBusy(null);
+    }
+  };
+
+  const handleStartAvd = async (name: string) => {
+    setAvdBusy(name);
+    try {
+      const result = await startAvd(name);
+      feedback(result.reason ?? `已启动模拟器 ${name}`);
+      const items = await listAvds();
+      setAvds(items);
+    } catch (error) {
+      feedback(`启动 AVD 失败 · ${String(error)}`);
+    } finally {
+      setAvdBusy(null);
+    }
+  };
+
+  const handleStopAvd = async (name: string) => {
+    setAvdBusy(name);
+    try {
+      await stopAvd(name);
+      feedback(`已停止本产品启动的模拟器 ${name}`);
+      const items = await listAvds();
+      setAvds(items);
+    } catch (error) {
+      feedback(`停止 AVD 失败 · ${String(error)}`);
+    } finally {
+      setAvdBusy(null);
+    }
+  };
+
   const command = state.platform === "mac"
     ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp"
     : "C:\\Apps\\DeviceConsole\\device-console-mcp.exe";
@@ -172,6 +218,7 @@ export function Inspector({ state, dispatch }: Props) {
   );
 
   const settingsPane = () => (
+    <>
     <div className="dc-group">
       <div className="dc-row">
         <label htmlFor="dc-appearance">外观</label>
@@ -213,6 +260,29 @@ export function Inspector({ state, dispatch }: Props) {
         />
       </div>
     </div>
+    <h3>Android 模拟器（AVD）</h3>
+    <div className="dc-group">
+      <div className="dc-row">
+        <span>虚拟化 {virtualization ?? "未检测"} · 官方 SDK CLI</span>
+        <button type="button" className="dc-small-button" disabled={avdBusy !== null} onClick={() => void handleRefreshAvds()}>
+          {avdBusy === "refresh" ? "读取中…" : "读取 AVD"}
+        </button>
+      </div>
+      {avds && (
+        avds.length === 0 ? <div className="dc-runtime">未找到已安装的 AVD</div> :
+        avds.map(avd => (
+          <div key={avd.name} className="dc-row">
+            <span className="dc-runtime">{avd.name}{avd.ownedByUs ? " · 本产品启动" : ""}</span>
+            <span className="dc-app-actions">
+              <button type="button" className="dc-small-button" disabled={avdBusy !== null} onClick={() => void handleStartAvd(avd.name)}>启动</button>
+              <button type="button" className="dc-small-button" disabled={avdBusy !== null || !avd.ownedByUs} onClick={() => void handleStopAvd(avd.name)}>停止</button>
+            </span>
+          </div>
+        ))
+      )}
+      <div className="dc-runtime">仅管理本产品启动的实例 · 不会终止其他工具启动的模拟器</div>
+    </div>
+    </>
   );
 
   const infoPane = () => (
