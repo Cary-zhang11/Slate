@@ -214,6 +214,9 @@ pub fn run() {
             service::device_console_release_control,
             service::device_console_control_status,
             service::device_console_invoke_command,
+            service::device_console_pending_approvals,
+            service::device_console_approve_request,
+            service::device_console_deny_request,
             #[cfg(target_os = "windows")]
             media::device_console_embed_scrcpy,
             #[cfg(target_os = "windows")]

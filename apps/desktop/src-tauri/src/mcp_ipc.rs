@@ -19,6 +19,12 @@ use crate::device_discovery::{
 };
 use crate::device_logs::device_console_device_logs;
 use crate::screenshot::capture_screenshot_to;
+use crate::service::CommandServiceState;
+use crate::video_surface::{
+    device_console_native_key, device_console_native_scroll, device_console_native_text,
+    device_console_native_touch, device_console_rotate_device, NativeSurfaceState,
+};
+use device_console_session::approval::ApprovalDecision;
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
@@ -26,9 +32,10 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| format!("app data dir: {e}"))
 }
 
-/// Execute a tool by name. Only read-only tools that need no Tauri State are
-/// implemented here; all others return an explicit reason (never a fake ok).
+/// Execute a tool by name. Read-only tools run directly; mutating tools go
+/// through the approval policy and, once approved, call the real device command.
 fn execute_tool(
+    app: &tauri::AppHandle,
     tool: &str,
     arguments: &serde_json::Value,
     data_dir: &std::path::Path,
@@ -102,19 +109,121 @@ fn execute_tool(
         "list_simulators" | "start_simulator" | "stop_simulator" | "create_simulator" | "delete_simulator" => Err(
             "simulator tools require GUI-owned process tracking; use the desktop UI".to_string(),
         ),
-        // All mutating tools need a lease from the GUI command service.
-        "connect_device" | "device.tap" | "double_tap" | "long_press" | "swipe" | "drag"
-        | "pinch" | "go_back" | "input_text" | "set_clipboard" | "launch_app" | "stop_app"
-        | "install_app" | "uninstall_app" | "open_url" | "open_settings" | "start_recording"
-        | "stop_recording" | "request_control" | "request_human_action" | "release_control"
-        | "batch_commands" => Err(
-            "mutating tools require a GUI-granted control lease; use the desktop UI".to_string(),
+        // Mutating tools: approve via policy, then execute real commands.
+        "device.tap" | "double_tap" | "long_press" | "swipe" | "drag" | "pinch" | "go_back"
+        | "input_text" | "set_clipboard" | "rotate_device" | "scroll" => {
+            let scope = "device.write";
+            let digest = format!("{tool}:{}", arguments);
+            let service = app.state::<CommandServiceState>();
+            match service.decide_mcp(tool, scope, &digest)? {
+                ApprovalDecision::AutoAllowed | ApprovalDecision::Approved { .. } => {
+                    execute_input_tool(app, tool, arguments, &serial()?)
+                }
+                ApprovalDecision::Pending { request_id, expires_at } => Err(format!(
+                    "APPROVAL_REQUIRED: request={request_id} expiresAt={expires_at} · approve in GUI then retry"
+                )),
+                ApprovalDecision::Denied => Err("tool denied by human; will not execute".to_string()),
+                ApprovalDecision::TimedOut => Err("approval timed out; no action taken".to_string()),
+                ApprovalDecision::Unsupported => Err("tool scope not supported".to_string()),
+            }
+        }
+        "launch_app" | "stop_app" | "install_app" | "uninstall_app" | "open_url"
+        | "open_settings" | "start_recording" | "stop_recording" | "connect_device"
+        | "request_control" | "request_human_action" | "release_control" | "batch_commands" => Err(
+            "mutating tool requires GUI command service lease; see approval queue in desktop UI".to_string(),
         ),
         other => Err(format!("tool not available over IPC: {other}")),
     }
 }
 
+/// Execute an approved input tool via the real native commands.
+fn execute_input_tool(
+    app: &tauri::AppHandle,
+    tool: &str,
+    arguments: &serde_json::Value,
+    _serial: &str,
+) -> Result<serde_json::Value, String> {
+    let state = app.state::<NativeSurfaceState>();
+    let int = |key: &str| -> Result<i32, String> {
+        arguments
+            .get(key)
+            .and_then(|v| v.as_i64())
+            .map(|v| v as i32)
+            .ok_or_else(|| format!("{key} is required"))
+    };
+    let ok = match tool {
+        "device.tap" | "double_tap" | "long_press" => {
+            let x = int("x")?;
+            let y = int("y")?;
+            let count = if tool == "double_tap" { 2 } else { 1 };
+            let hold = tool == "long_press";
+            let mut result = false;
+            for i in 0..count {
+                result = device_console_native_touch(state.clone(), "down".to_string(), x, y, 1)
+                    .unwrap_or(false);
+                if hold {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                result &= device_console_native_touch(state.clone(), "up".to_string(), x, y, 1)
+                    .unwrap_or(false);
+                if i + 1 < count {
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                }
+            }
+            result
+        }
+        "swipe" | "drag" => {
+            let (x1, y1, x2, y2) = (int("fromX")?, int("fromY")?, int("toX")?, int("toY")?);
+            let started = device_console_native_touch(state.clone(), "down".to_string(), x1, y1, 1)
+                .unwrap_or(false);
+            let steps = 10;
+            let mut moved = true;
+            for step in 1..=steps {
+                let x = x1 + (x2 - x1) * step / steps;
+                let y = y1 + (y2 - y1) * step / steps;
+                moved &= device_console_native_touch(state.clone(), "move".to_string(), x, y, 1)
+                    .unwrap_or(false);
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+            let ended = device_console_native_touch(state.clone(), "up".to_string(), x2, y2, 1)
+                .unwrap_or(false);
+            started && moved && ended
+        }
+        "scroll" => {
+            let x = int("x")?;
+            let y = int("y")?;
+            let hscroll = arguments.get("hscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let vscroll = arguments.get("vscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            device_console_native_scroll(state, x, y, hscroll, vscroll).unwrap_or(false)
+        }
+        "pinch" => {
+            let scale = arguments.get("scale").and_then(|v| v.as_f64()).ok_or("scale is required")?;
+            let cx = arguments.get("x").and_then(|v| v.as_i64()).unwrap_or(540) as i32;
+            let cy = arguments.get("y").and_then(|v| v.as_i64()).unwrap_or(1200) as i32;
+            let spread = (100.0 * scale) as i32;
+            let mut ok = device_console_native_touch(state.clone(), "down".to_string(), cx - spread, cy, 1).unwrap_or(false);
+            ok &= device_console_native_touch(state.clone(), "down".to_string(), cx + spread, cy, 2).unwrap_or(false);
+            ok &= device_console_native_touch(state.clone(), "move".to_string(), cx, cy, 1).unwrap_or(false);
+            ok &= device_console_native_touch(state.clone(), "move".to_string(), cx, cy, 2).unwrap_or(false);
+            ok &= device_console_native_touch(state.clone(), "up".to_string(), cx, cy, 1).unwrap_or(false);
+            ok &= device_console_native_touch(state.clone(), "up".to_string(), cx, cy, 2).unwrap_or(false);
+            ok
+        }
+        "go_back" => device_console_native_key(state.clone(), "down".to_string(), 4, 0)
+            .and_then(|_| device_console_native_key(state, "up".to_string(), 4, 0))
+            .unwrap_or(false),
+        "input_text" | "set_clipboard" => {
+            let text = arguments.get("text").and_then(|v| v.as_str()).ok_or("text is required")?;
+            device_console_native_text(state, text.to_string()).unwrap_or(false)
+        }
+        "rotate_device" => device_console_rotate_device(state).unwrap_or(false),
+        other => return Err(format!("unsupported input tool: {other}")),
+    };
+    Ok(json!({ "tool": tool, "ok": ok }))
+}
+
 fn handle_client<S: std::io::Read + std::io::Write>(
+    app: &tauri::AppHandle,
     stream: S,
     token: &str,
     data_dir: &std::path::Path,
@@ -128,7 +237,7 @@ fn handle_client<S: std::io::Read + std::io::Write>(
         Ok(request) if request.token == token => {
             let args: serde_json::Value = serde_json::from_str(&request.arguments)
                 .unwrap_or_else(|_| json!({}));
-            match execute_tool(&request.tool, &args, data_dir) {
+            match execute_tool(app, &request.tool, &args, data_dir) {
                 Ok(payload) => IpcResponse {
                     ok: true,
                     payload: payload.to_string(),
@@ -186,18 +295,19 @@ pub fn start_mcp_ipc(app: &tauri::AppHandle) -> Result<JoinHandle<()>, String> {
 
     let token_thread = token.clone();
     let data_dir_thread = dir.clone();
+    let app_thread = app.clone();
 
     let handle = thread::spawn(move || {
         #[cfg(windows)]
-        serve_named_pipe(&path, &token_thread, &data_dir_thread);
+        serve_named_pipe(&app_thread, &path, &token_thread, &data_dir_thread);
         #[cfg(not(windows))]
-        serve_unix_socket(&path, &token_thread, &data_dir_thread);
+        serve_unix_socket(&app_thread, &path, &token_thread, &data_dir_thread);
     });
     Ok(handle)
 }
 
 #[cfg(windows)]
-fn serve_named_pipe(path: &str, token: &str, data_dir: &std::path::Path) {
+fn serve_named_pipe(app: &tauri::AppHandle, path: &str, token: &str, data_dir: &std::path::Path) {
     use std::os::windows::io::FromRawHandle;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
@@ -232,7 +342,7 @@ fn serve_named_pipe(path: &str, token: &str, data_dir: &std::path::Path) {
             let mut file = unsafe {
                 std::fs::File::from_raw_handle(handle as isize as *mut std::ffi::c_void)
             };
-            handle_client(&mut file, token, data_dir);
+            handle_client(app, &mut file, token, data_dir);
             unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
             std::mem::forget(file);
         } else {
@@ -242,7 +352,7 @@ fn serve_named_pipe(path: &str, token: &str, data_dir: &std::path::Path) {
 }
 
 #[cfg(not(windows))]
-fn serve_unix_socket(path: &str, token: &str, data_dir: &std::path::Path) {
+fn serve_unix_socket(app: &tauri::AppHandle, path: &str, token: &str, data_dir: &std::path::Path) {
     use std::os::unix::net::UnixListener;
     let listener = match UnixListener::bind(path) {
         Ok(listener) => listener,
@@ -250,7 +360,7 @@ fn serve_unix_socket(path: &str, token: &str, data_dir: &std::path::Path) {
     };
     for stream in listener.incoming() {
         match stream {
-            Ok(mut stream) => handle_client(&mut stream, token, data_dir),
+            Ok(mut stream) => handle_client(app, &mut stream, token, data_dir),
             Err(_) => break,
         }
     }

@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use device_console_domain::identity::SessionId;
+use device_console_session::approval::{ApprovalDecision, ApprovalPolicy, ApprovalRequest};
 use device_console_session::command_service::{CommandDefinition, CommandService};
 use device_console_session::lease::ControlLease;
 use device_console_session::permission::CallerGrant;
@@ -37,6 +38,9 @@ pub struct CommandServiceState {
     service: Mutex<CommandService>,
     session: SessionId,
     lease: Mutex<Option<ControlLease>>,
+    /// MCP approval policy. Read tools are allowlisted; mutating tools require
+    /// a pending human decision bound to the exact argument digest.
+    approval: Mutex<ApprovalPolicy>,
 }
 
 impl CommandServiceState {
@@ -63,6 +67,34 @@ impl CommandServiceState {
             return Err(format!("command {command} is not registered"));
         }
         Ok(())
+    }
+
+    /// Decide whether an MCP tool call may proceed. Read-only tools in the
+    /// allowlist return AutoAllowed; mutating tools create/consume a pending
+    /// approval bound to `digest` (timeout = no execution).
+    pub fn decide_mcp(
+        &self,
+        tool: &str,
+        scope: &str,
+        digest: &str,
+    ) -> Result<ApprovalDecision, String> {
+        let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        Ok(approval.decide(tool, scope, digest, 120, now_secs()))
+    }
+
+    pub fn pending_approvals(&self) -> Result<Vec<ApprovalRequest>, String> {
+        let approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        Ok(approval.pending(now_secs()))
+    }
+
+    pub fn approve_request(&self, request_id: &str) -> Result<String, String> {
+        let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        approval.approve(request_id, now_secs()).map_err(|e| e.to_string())
+    }
+
+    pub fn deny_request(&self, request_id: &str) -> Result<(), String> {
+        let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        approval.deny(request_id).map_err(|e| e.to_string())
     }
 
     fn snapshot(&self) -> ControlStatus {
@@ -105,10 +137,20 @@ impl Default for CommandServiceState {
                 .expect("unique command");
         }
 
+        let approval = ApprovalPolicy::new([
+            "device.list",
+            "device.info",
+            "device.screenshot",
+            "list_apps",
+            "get_device_logs",
+            "get_capabilities",
+            "get_mirror_stats",
+        ]);
         Self {
             service: Mutex::new(service),
             session: SessionId::new("default").expect("static session id"),
             lease: Mutex::new(None),
+            approval: Mutex::new(approval),
         }
     }
 }
@@ -168,6 +210,30 @@ pub fn device_console_invoke_command(
             now_secs(),
         )
         .map_err(|error| error.public_reason().to_string())
+}
+
+/// GUI approval queue: list pending MCP requests.
+#[tauri::command]
+pub fn device_console_pending_approvals(
+    state: tauri::State<'_, CommandServiceState>,
+) -> Result<Vec<ApprovalRequest>, String> {
+    state.pending_approvals()
+}
+
+#[tauri::command]
+pub fn device_console_approve_request(
+    state: tauri::State<'_, CommandServiceState>,
+    request_id: String,
+) -> Result<String, String> {
+    state.approve_request(&request_id)
+}
+
+#[tauri::command]
+pub fn device_console_deny_request(
+    state: tauri::State<'_, CommandServiceState>,
+    request_id: String,
+) -> Result<(), String> {
+    state.deny_request(&request_id)
 }
 
 #[cfg(test)]
