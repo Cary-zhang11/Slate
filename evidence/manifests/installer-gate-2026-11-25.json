@@ -1,0 +1,28 @@
+{
+  "gate": "windows-installer",
+  "date": "2026-11-25",
+  "status": "BUNDLE_BUILT_INSTALL_NOT_YET_RUN",
+  "bundle": {
+    "artifact": "D:\\Slate\\target\\release\\bundle\\msi\\Device Console_0.1.0_x64_en-US.msi",
+    "sizeBytes": 3182592,
+    "sizeReadable": "3.04 MiB",
+    "toolchain": "WiX 3.14 (wix314-binaries.zip, SHA256 6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31)",
+    "wixAcquisition": "downloaded via ghproxy.net mirror from GitHub release, cached into local Tauri WiX dirs",
+    "configFix": "added bundle.icon=[\"icons/icon.ico\"] to tauri.conf.json; previous failure was 'Couldn't find a .ico icon'",
+    "buildCommand": "npx tauri build --bundles msi",
+    "result": "PASS: candle + light succeeded, MSI produced"
+  },
+  "network": {
+    "githubRootHead": "HTTP 200",
+    "wixAssetHead": "HTTP 200, Content-Length=41297555",
+    "wixAssetViaGhproxy": "HTTP 200, downloaded 41297555 bytes, SHA256 match",
+    "directDownload": "TIMEOUT (90s)"
+  },
+  "notYetVerified": [
+    "standard-user install / launch / uninstall",
+    "upgrade / rollback",
+    "code signing",
+    "NSIS bundle"
+  ],
+  "nextPermissibleAction": "run MSI as standard user, verify install/launch/uninstall and upgrade, then mark installer Gate fully PASS"
+}
