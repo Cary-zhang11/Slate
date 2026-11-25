@@ -1,9 +1,9 @@
-//! Loopback IPC shared by the desktop app (server) and MCP bridge (client).
+//! Current-user IPC shared by the desktop app (server) and MCP bridge (client).
 //!
-//! Security model: the server binds 127.0.0.1 on an OS-assigned port and writes
-//! a random token to a file under the app data directory. Only a process that
-//! can read that current-user file can call the service. The token is a
-//! capability, not client identity; `clientInfo` from MCP is never trusted.
+//! Transport: Windows named pipe (`\\.\pipe\...`) with default DACL restricted
+//! to the creating user / administrators / SYSTEM; macOS Unix domain socket in
+//! the current-user app data directory. A random token in the handshake file is
+//! an additional capability check. `clientInfo` from MCP is never trusted.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,11 +14,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IpcEndpoint {
     pub version: u32,
-    pub port: u16,
+    /// "named-pipe" on Windows, "unix" on macOS/Linux.
+    pub transport: String,
+    /// Named pipe path or Unix socket path.
+    pub path: String,
     pub token: String,
 }
 
-pub const IPC_VERSION: u32 = 1;
+pub const IPC_VERSION: u32 = 2;
 
 /// Persist the endpoint file. The caller must place it in a current-user-only
 /// directory (app data dir). We write with a fresh temp file + rename to avoid
@@ -86,26 +89,15 @@ pub fn generate_token() -> String {
     out
 }
 
-/// Call a tool over the loopback IPC. Reads the endpoint handshake from `dir`,
-/// connects, sends one request line, reads one response line.
-pub fn call_tool(dir: &Path, token: &str, tool: &str, arguments: &str) -> Result<IpcResponse, String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpStream;
-
-    let endpoint = read_endpoint(dir)?;
-    let mut stream = TcpStream::connect(("127.0.0.1", endpoint.port))
-        .map_err(|e| format!("connect ipc: {e}"))?;
-    // `arguments` is serialized as a JSON string so IpcRequest.arguments: String
-    // parses cleanly on the desktop side.
-    let json = serde_json::to_string(&IpcRequest {
-        token: token.to_string(),
-        tool: tool.to_string(),
-        arguments: arguments.to_string(),
-    })
-    .map_err(|e| format!("serialize ipc request: {e}"))?;
-    let json = format!("{json}\n");
+/// Send one line and read one response line over an already-connected stream.
+fn exchange<S: std::io::Read + std::io::Write>(
+    stream: &mut S,
+    request: &IpcRequest,
+) -> Result<IpcResponse, String> {
+    use std::io::{BufRead, BufReader};
+    let json = serde_json::to_string(request).map_err(|e| format!("serialize ipc request: {e}"))?;
     stream
-        .write_all(json.as_bytes())
+        .write_all(format!("{json}\n").as_bytes())
         .map_err(|e| format!("ipc write: {e}"))?;
     stream.flush().map_err(|e| format!("ipc flush: {e}"))?;
     let mut reader = BufReader::new(stream);
@@ -114,6 +106,60 @@ pub fn call_tool(dir: &Path, token: &str, tool: &str, arguments: &str) -> Result
         .read_line(&mut line)
         .map_err(|e| format!("ipc read: {e}"))?;
     serde_json::from_str(line.trim()).map_err(|e| format!("ipc parse response: {e}"))
+}
+
+/// Call a tool over current-user IPC. Reads the endpoint handshake from `dir`,
+/// connects using the platform transport, sends one request line, reads one
+/// response line.
+pub fn call_tool(dir: &Path, token: &str, tool: &str, arguments: &str) -> Result<IpcResponse, String> {
+    let endpoint = read_endpoint(dir)?;
+    if endpoint.token != token {
+        return Err("IPC token mismatch".to_string());
+    }
+    let request = IpcRequest {
+        token: token.to_string(),
+        tool: tool.to_string(),
+        arguments: arguments.to_string(),
+    };
+    #[cfg(windows)]
+    {
+        call_tool_windows(&endpoint.path, &request)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::net::UnixStream;
+        let mut stream = UnixStream::connect(&endpoint.path)
+            .map_err(|e| format!("connect unix socket: {e}"))?;
+        exchange(&mut stream, &request)
+    }
+}
+
+#[cfg(windows)]
+fn call_tool_windows(path: &str, request: &IpcRequest) -> Result<IpcResponse, String> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_NONE, OPEN_EXISTING};
+    use windows_sys::core::PCWSTR;
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let handle = unsafe {
+        CreateFileW(
+            wide.as_ptr() as PCWSTR,
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_NONE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err("connect named pipe failed".to_string());
+    }
+    let mut file = unsafe { std::fs::File::from_raw_handle(handle as isize as *mut std::ffi::c_void) };
+    let result = exchange(&mut file, request);
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+    std::mem::forget(file);
+    result
 }
 
 #[cfg(test)]
@@ -125,7 +171,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("slate-ipc-test-{}", std::process::id()));
         let endpoint = IpcEndpoint {
             version: IPC_VERSION,
-            port: 12345,
+            transport: "named-pipe".to_string(),
+            path: r"\\.\pipe\slate-mcp-test".to_string(),
             token: "abc".to_string(),
         };
         write_endpoint(&dir, &endpoint).expect("write");
@@ -140,7 +187,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("slate-ipc-ver-{}", std::process::id()));
         let endpoint = IpcEndpoint {
             version: 99,
-            port: 1,
+            transport: "unix".to_string(),
+            path: "/tmp/slate.sock".to_string(),
             token: "x".to_string(),
         };
         write_endpoint(&dir, &endpoint).expect("write");

@@ -1,14 +1,11 @@
-//! Loopback IPC server for the MCP bridge.
+//! Current-user IPC server for the MCP bridge.
 //!
-//! Bound to 127.0.0.1 on an OS-assigned port; a random token is written to the
-//! current-user app data directory. The bridge reads the handshake file and
-//! sends tool calls. Only read-only tools are implemented here; mutating tools
-//! require a GUI-granted lease and are explicitly rejected (no bypass path).
+//! Windows named pipe (default DACL = creator / Administrators / SYSTEM) or
+//! macOS Unix socket in the current-user app data directory, plus a random
+//! token in the handshake file. Only read-only tools are implemented here;
+//! mutating tools require a GUI-granted lease and are explicitly rejected.
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::io::{BufRead, BufReader};
 use std::thread::{self, JoinHandle};
 
 use device_console_mcp_bridge::ipc::{
@@ -66,14 +63,11 @@ fn execute_tool(
     }
 }
 
-fn handle_client(stream: std::net::TcpStream, token: &str, data_dir: &std::path::Path) {
-    let peer = match stream.peer_addr() {
-        Ok(addr) => addr,
-        Err(_) => return,
-    };
-    if !peer.ip().is_loopback() {
-        return;
-    }
+fn handle_client<S: std::io::Read + std::io::Write>(
+    stream: S,
+    token: &str,
+    data_dir: &std::path::Path,
+) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() {
@@ -112,38 +106,101 @@ fn handle_client(stream: std::net::TcpStream, token: &str, data_dir: &std::path:
     let _ = stream.flush();
 }
 
-/// Start the IPC server. The background loop exits when the process ends.
+/// Start the current-user IPC server. The background loop exits when the
+/// process ends. Windows uses a named pipe with default DACL (creator /
+/// administrators / SYSTEM only); Unix uses a socket in the user's app data.
 pub fn start_mcp_ipc(app: &tauri::AppHandle) -> Result<JoinHandle<()>, String> {
     let dir = app_data_dir(app)?;
-    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("bind ipc: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("local addr: {e}"))?
-        .port();
     let token = generate_token();
+
+    #[cfg(windows)]
+    let (transport, path) = {
+        let name = format!(r"\\.\pipe\slate-mcp-{}", &token[..16]);
+        (format!("named-pipe"), name)
+    };
+    #[cfg(not(windows))]
+    let (transport, path) = {
+        let socket = dir.join("mcp-ipc.sock");
+        let _ = std::fs::remove_file(&socket);
+        ("unix".to_string(), socket.to_string_lossy().to_string())
+    };
+
     let endpoint = IpcEndpoint {
         version: IPC_VERSION,
-        port,
+        transport: transport.clone(),
+        path: path.clone(),
         token: token.clone(),
     };
     write_endpoint(&dir, &endpoint)?;
 
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_thread = stop.clone();
     let token_thread = token.clone();
     let data_dir_thread = dir.clone();
 
     let handle = thread::spawn(move || {
-        let _ = listener.set_nonblocking(true);
-        while !stop_thread.load(Ordering::Relaxed) {
-            match listener.accept() {
-                Ok((stream, _)) => handle_client(stream, &token_thread, &data_dir_thread),
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(std::time::Duration::from_millis(50));
-                }
-                Err(_) => break,
-            }
-        }
+        #[cfg(windows)]
+        serve_named_pipe(&path, &token_thread, &data_dir_thread);
+        #[cfg(not(windows))]
+        serve_unix_socket(&path, &token_thread, &data_dir_thread);
     });
     Ok(handle)
+}
+
+#[cfg(windows)]
+fn serve_named_pipe(path: &str, token: &str, data_dir: &std::path::Path) {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+    use windows_sys::core::PCWSTR;
+
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    loop {
+        // Default security descriptor: null SECURITY_ATTRIBUTES gives the pipe
+        // a DACL allowing creator / Administrators / SYSTEM — current-user ACL.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr() as PCWSTR,
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_UNLIMITED_INSTANCES,
+                65536,
+                65536,
+                0,
+                std::ptr::null(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            continue;
+        }
+        let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
+        if connected != 0 {
+            let mut file = unsafe {
+                std::fs::File::from_raw_handle(handle as isize as *mut std::ffi::c_void)
+            };
+            handle_client(&mut file, token, data_dir);
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+            std::mem::forget(file);
+        } else {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn serve_unix_socket(path: &str, token: &str, data_dir: &std::path::Path) {
+    use std::os::unix::net::UnixListener;
+    let listener = match UnixListener::bind(path) {
+        Ok(listener) => listener,
+        Err(_) => return,
+    };
+    for stream in listener.incoming() {
+        match stream {
+            Ok(mut stream) => handle_client(&mut stream, token, data_dir),
+            Err(_) => break,
+        }
+    }
 }
