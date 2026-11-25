@@ -47,6 +47,7 @@ struct CapabilityView {
 struct ToolView {
     name: String,
     scope: String,
+    description: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,6 +142,7 @@ fn device_console_tools() -> ToolManifestView {
             manifest.find(name).map(|tool| ToolView {
                 name: name.to_string(),
                 scope: tool.required_scope().to_string(),
+                description: tool.description().to_string(),
             })
         })
         .collect();

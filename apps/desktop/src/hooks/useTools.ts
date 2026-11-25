@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export interface ToolView {
   name: string;
   scope: string;
+  description: string;
 }
 
 export interface ToolManifestView {
@@ -19,7 +20,7 @@ export async function readTools(): Promise<ToolManifestView | null> {
     return {
       version: value.version,
       tools: value.tools.filter(
-        item => typeof item?.name === "string" && typeof item?.scope === "string"
+        item => typeof item?.name === "string" && typeof item?.scope === "string" && typeof item?.description === "string"
       )
     };
   } catch {
