@@ -94,6 +94,10 @@ fn main() {
                 }
             };
             let response = handle_line_with_backend(&manifest, &text, &backend);
+            if response.is_empty() {
+                // Notification: JSON-RPC forbids responding.
+                continue;
+            }
             if writeln!(out, "{response}").is_err() || out.flush().is_err() {
                 eprintln!("mcp bridge: stdout write failed");
                 return;

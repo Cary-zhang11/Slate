@@ -5,7 +5,10 @@ use crate::manifest::{internal_name, ToolManifest};
 /// than being silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RpcRequest {
-    Initialize { id: String },
+    /// `id` fields carry the raw JSON token (quoted string or bare number) so
+    /// responses can echo them byte-for-byte, as JSON-RPC requires. Real hosts
+    /// (Claude Code, Codex) send numeric ids.
+    Initialize { id: String, protocol: Option<String> },
     ToolsList { id: String },
     ToolsCall { id: String, name: String, arguments: String },
     Unknown { id: Option<String>, method: String },
@@ -82,6 +85,45 @@ fn json_raw_field(line: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Extract the raw JSON token of the request `id` (quoted string with escapes
+/// preserved, or a number literal). Numeric ids are what real MCP hosts send;
+/// treating them as absent previously made `initialize` look like a
+/// notification and the host time out waiting for a response.
+fn json_id_field(line: &str) -> Option<String> {
+    let needle = "\"id\"";
+    let pos = line.find(needle)? + needle.len();
+    let rest = line[pos..].trim_start().strip_prefix(':')?.trim_start();
+    if let Some(after_quote) = rest.strip_prefix('"') {
+        let mut out = String::from("\"");
+        let mut escaped = false;
+        for ch in after_quote.chars() {
+            if escaped {
+                out.push('\\');
+                out.push(ch);
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' => escaped = true,
+                '"' => {
+                    out.push('"');
+                    return Some(out);
+                }
+                _ => out.push(ch),
+            }
+        }
+        return None;
+    }
+    let token: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    if token.is_empty() || token.ends_with('-') || token == "-" {
+        return None;
+    }
+    Some(token)
+}
+
 pub fn parse_request(line: &str) -> RpcRequest {
     let trimmed = line.trim();
     if !trimmed.starts_with('{') || !trimmed.contains("jsonrpc") {
@@ -91,9 +133,12 @@ pub fn parse_request(line: &str) -> RpcRequest {
         Some(value) => value,
         None => return RpcRequest::Invalid,
     };
-    let id = json_string_field(trimmed, "id");
+    let id = json_id_field(trimmed);
     match (method.as_str(), id) {
-        ("initialize", Some(id)) => RpcRequest::Initialize { id },
+        ("initialize", Some(id)) => RpcRequest::Initialize {
+            id,
+            protocol: json_string_field(trimmed, "protocolVersion"),
+        },
         ("tools/list", Some(id)) => RpcRequest::ToolsList { id },
         ("tools/call", Some(id)) => {
             let name = json_string_field(trimmed, "name").unwrap_or_default();
@@ -134,10 +179,17 @@ pub fn json_escape(value: &str) -> String {
     out
 }
 
-pub fn initialize_response(id: &str) -> String {
+/// Build the initialize result. Per the MCP spec the server echoes the
+/// client's requested protocol version when supported; our surface (tools
+/// only) is identical across known revisions, so echoing maximizes host
+/// interop. Answering an unknown future version instead makes conforming
+/// hosts (e.g. Claude Code) drop the connection and time out.
+pub fn initialize_response(id: &str, protocol: Option<&str>) -> String {
+    let version = protocol.unwrap_or("2025-06-18");
     format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":\"{}\",\"result\":{{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"device-console\",\"version\":\"0.1.0\"}}}}}}",
-        json_escape(id)
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"{}\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"device-console\",\"version\":\"0.1.0\"}}}}}}",
+        id,
+        json_escape(version)
     )
 }
 
@@ -217,9 +269,8 @@ pub fn tools_list_response(id: &str, manifest: &ToolManifest) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":\"{}\",\"result\":{{\"tools\":[{}]}}}}",
-        json_escape(id),
-        tools
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"tools\":[{}]}}}}",
+        id, tools
     )
 }
 
@@ -319,7 +370,7 @@ pub fn handle_line_with_backend(
     backend: &dyn Fn(&str, &str) -> Result<String, String>,
 ) -> String {
     match parse_request(line) {
-        RpcRequest::Initialize { id } => initialize_response(&id),
+        RpcRequest::Initialize { id, protocol } => initialize_response(&id, protocol.as_deref()),
         RpcRequest::ToolsList { id } => tools_list_response(&id, manifest),
         RpcRequest::ToolsCall {
             id,
@@ -333,13 +384,16 @@ pub fn handle_line_with_backend(
             ),
             Some(_) => match backend(&name, &arguments) {
                 Ok(payload) => format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":\"{}\",\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}",
-                    json_escape(&id),
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}",
+                    id,
                     quote_json(&payload)
                 ),
                 Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
             },
         },
+        // A request without an id is a notification (e.g.
+        // notifications/initialized): JSON-RPC forbids any response.
+        RpcRequest::Unknown { id: None, .. } => String::new(),
         RpcRequest::Unknown { id, method } => error_response(
             id.as_deref(),
             ERR_METHOD,
@@ -351,11 +405,9 @@ pub fn handle_line_with_backend(
     }
 }
 
+/// `id` is the raw JSON token captured from the request (or None → null).
 pub fn error_response(id: Option<&str>, code: i64, message: &str) -> String {
-    let id_field = match id {
-        Some(value) => format!("\"{}\"", json_escape(value)),
-        None => "null".to_string(),
-    };
+    let id_field = id.unwrap_or("null");
     format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":{id_field},\"error\":{{\"code\":{code},\"message\":\"{}\"}}}}",
         json_escape(message)
@@ -370,16 +422,59 @@ mod tests {
     fn parses_basic_requests() {
         assert_eq!(
             parse_request(r#"{"jsonrpc":"2.0","id":"1","method":"initialize"}"#),
-            RpcRequest::Initialize { id: "1".to_string() }
+            RpcRequest::Initialize { id: "\"1\"".to_string(), protocol: None }
         );
         assert_eq!(
             parse_request(r#"{"jsonrpc":"2.0","id":"2","method":"tools/call","params":{"name":"device.list"}}"#),
             RpcRequest::ToolsCall {
-                id: "2".to_string(),
+                id: "\"2\"".to_string(),
                 name: "device.list".to_string(),
                 arguments: "{}".to_string()
             }
         );
+    }
+
+    #[test]
+    fn parses_numeric_ids_like_real_hosts() {
+        // Claude Code / Codex send numeric ids; they must be captured raw so
+        // responses echo them with the same JSON type.
+        assert_eq!(
+            parse_request(
+                r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.220"}}}"#
+            ),
+            RpcRequest::Initialize {
+                id: "0".to_string(),
+                protocol: Some("2025-06-18".to_string())
+            }
+        );
+        assert_eq!(
+            parse_request(r#"{"jsonrpc":"2.0","id":12,"method":"tools/list"}"#),
+            RpcRequest::ToolsList { id: "12".to_string() }
+        );
+    }
+
+    #[test]
+    fn initialize_echoes_client_protocol_version() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let echoed = handle_line(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        );
+        assert!(echoed.contains("\"id\":0"));
+        assert!(echoed.contains("\"protocolVersion\":\"2025-06-18\""));
+        // Without a requested version, fall back to a widely supported one.
+        let fallback = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#);
+        assert!(fallback.contains("\"protocolVersion\":\"2025-06-18\""));
+    }
+
+    #[test]
+    fn notifications_get_no_response() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let resp = handle_line(
+            &manifest,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        );
+        assert!(resp.is_empty());
     }
 
     #[test]
@@ -388,7 +483,7 @@ mod tests {
         assert_eq!(
             parse_request(r#"{"jsonrpc":"2.0","id":"3","method":"unknown"}"#),
             RpcRequest::Unknown {
-                id: Some("3".to_string()),
+                id: Some("\"3\"".to_string()),
                 method: "unknown".to_string()
             }
         );
