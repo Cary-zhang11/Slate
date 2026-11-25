@@ -226,7 +226,7 @@ Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通
 - [ ] 录制中断/磁盘满、构建取消、日志洪峰、退出资源清理。
 - [ ] 更新验签、失败回滚、保留配置、活跃会话更新策略。
 - [ ] 自带二进制/模型/SDK 分发清单有版本、散列和许可依据。
-- [ ] 发布签名、SBOM/notices、隐私文档(Android/iOS)、可选脱敏诊断导出与遥测 opt-out 可核对。
+- [~] 发布签名、SBOM/notices、隐私文档、遥测核对（部分完成）：SBOM 已生成 `docs/compliance/sbom.cdx.json`（526 组件，`node tools/release/generate-sbom.mjs`，离线回退 Cargo.lock，442 个 cargo 许可证待联网回填）；隐私/数据说明 `docs/compliance/privacy.md`（确认无遥测/分析/外呼，adb 与 scrcpy 均不捆绑）；签名核对 `docs/compliance/signing.md`——**代码签名未配置，需真实证书（NEEDS REAL CERT）**；顶层 LICENSE/NOTICE 待所有者选型；iOS 隐私清单与诊断导出 opt-out 未做。
 
 **独立产物：** 满足完整设备范围的发布候选。Windows 阶段版本不等于整个产品已完成。
 
