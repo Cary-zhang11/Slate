@@ -594,6 +594,7 @@ body {
 }
 
 .dc-small-button.primary { background: var(--dc-blue); color: #fff; }
+.dc-small-button.danger { background: #b3261e; color: #fff; }
 .dc-small-button:disabled { opacity: .6; cursor: not-allowed; }
 
 .dc-link { display: inline-flex; align-items: center; padding: 7px 0; color: var(--dc-blue); font-size: 12px; }

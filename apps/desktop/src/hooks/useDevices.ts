@@ -14,6 +14,8 @@ export interface DeviceInfoView {
   density: string | null;
   width: number | null;
   height: number | null;
+  batteryLevel: number | null;
+  rotation: string | null;
 }
 
 export async function listDevices(): Promise<DiscoveredDeviceView[]> {

@@ -70,6 +70,28 @@ pub fn parse_wm_size(output: &str) -> Option<(u32, u32)> {
     })
 }
 
+/// Parse battery level from `dumpsys battery`. Only `level:` is read; a value
+/// outside 0..=100 is rejected rather than guessed.
+pub fn parse_battery_level(output: &str) -> Option<u8> {
+    output.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("level: ")?;
+        let level: u8 = value.trim().parse().ok()?;
+        if level <= 100 { Some(level) } else { None }
+    })
+}
+
+/// Map `settings get system user_rotation` (0..=3) to a human label. Unknown
+/// values are not guessed.
+pub fn parse_user_rotation(output: &str) -> Option<&'static str> {
+    match output.trim() {
+        "0" => Some("0° (竖屏)"),
+        "1" => Some("90°"),
+        "2" => Some("180°"),
+        "3" => Some("270°"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +118,19 @@ mod tests {
             Some((1080, 2400))
         );
         assert_eq!(parse_wm_size("Override size: 720x1600\n"), None);
+    }
+
+    #[test]
+    fn parses_battery_level() {
+        let dumpsys = "  level: 85\n  scale: 100\n  status: 2\n";
+        assert_eq!(parse_battery_level(dumpsys), Some(85));
+        assert_eq!(parse_battery_level("level: 150\n"), None);
+    }
+
+    #[test]
+    fn parses_user_rotation() {
+        assert_eq!(parse_user_rotation("1\n"), Some("90°"));
+        assert_eq!(parse_user_rotation("null\n"), None);
     }
 
     #[test]

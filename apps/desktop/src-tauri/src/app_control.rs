@@ -2,8 +2,11 @@ use std::process::Command;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+use device_console_android::apps::{parse_package_op_output, PackageOpResult};
 use device_console_android::launcher::parse_resolve_activity;
 use serde::Serialize;
+
+use crate::service::CommandServiceState;
 
 fn adb_command() -> Command {
     let mut command = Command::new("adb");
@@ -129,6 +132,81 @@ pub fn device_console_stop_app(
         return Err(format!("am force-stop failed: {}", stderr.trim()));
     }
     Ok(true)
+}
+
+/// Validate a host-side APK path for install. Only absolute paths ending in
+/// `.apk` that exist as a file are accepted; no shell is used so metacharacters
+/// cannot inject additional arguments.
+fn validate_apk_path(path: &str) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("apk path must not be empty".to_string());
+    }
+    let candidate = std::path::Path::new(trimmed);
+    if !candidate.is_absolute() {
+        return Err("apk path must be absolute".to_string());
+    }
+    if candidate.extension().and_then(|e| e.to_str()) != Some("apk") {
+        return Err("apk path must end in .apk".to_string());
+    }
+    if !candidate.is_file() {
+        return Err("apk file does not exist".to_string());
+    }
+    Ok(())
+}
+
+/// Install an APK from the host onto the device. Requires a live control lease
+/// (mutating, registered as device.app.install). Returns a structured result
+/// so failure reason codes reach the UI rather than being guessed.
+#[tauri::command]
+pub fn device_console_install_app(
+    serial: String,
+    apk_path: String,
+    lease: tauri::State<'_, CommandServiceState>,
+) -> Result<bool, String> {
+    validate_serial(&serial)?;
+    validate_apk_path(&apk_path)?;
+    lease.require_write("device.app.install")?;
+    let output = adb_command()
+        .args(["-s", &serial, "install", "-r", &apk_path])
+        .output()
+        .map_err(|error| format!("failed to run pm install: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("adb install exit: {}", stderr.trim()).chars().take(64).collect());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match parse_package_op_output(&stdout) {
+        PackageOpResult::Success => Ok(true),
+        PackageOpResult::Failure(reason) => Err(reason),
+    }
+}
+
+/// Uninstall a package. Destructive operation requiring a live control lease
+/// and an explicit registered command (device.app.uninstall), separate from
+/// launch/stop so it cannot be triggered by a broad write grant alone.
+#[tauri::command]
+pub fn device_console_uninstall_app(
+    serial: String,
+    package: String,
+    lease: tauri::State<'_, CommandServiceState>,
+) -> Result<bool, String> {
+    validate_serial(&serial)?;
+    validate_package(&package)?;
+    lease.require_write("device.app.uninstall")?;
+    let output = adb_command()
+        .args(["-s", &serial, "uninstall", &package])
+        .output()
+        .map_err(|error| format!("failed to run pm uninstall: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("adb uninstall exit: {}", stderr.trim()).chars().take(64).collect());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match parse_package_op_output(&stdout) {
+        PackageOpResult::Success => Ok(true),
+        PackageOpResult::Failure(reason) => Err(reason),
+    }
 }
 
 #[cfg(test)]

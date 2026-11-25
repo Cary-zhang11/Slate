@@ -38,3 +38,15 @@ export async function stopApp(serial: string, packageName: string): Promise<void
     invoke<boolean>("device_console_stop_app", { serial, package: packageName })
   );
 }
+
+export async function installApp(serial: string, apkPath: string): Promise<void> {
+  await withWriteLease(() =>
+    invoke<boolean>("device_console_install_app", { serial, apkPath })
+  );
+}
+
+export async function uninstallApp(serial: string, packageName: string): Promise<void> {
+  await withWriteLease(() =>
+    invoke<boolean>("device_console_uninstall_app", { serial, package: packageName })
+  );
+}

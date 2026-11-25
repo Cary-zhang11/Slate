@@ -3,7 +3,9 @@ use std::process::Command;
 use std::os::windows::process::CommandExt;
 
 use device_console_android::apps::parse_package_list;
-use device_console_android::device_info::parse_wm_size;
+use device_console_android::device_info::{
+    parse_battery_level, parse_user_rotation, parse_wm_size,
+};
 use device_console_android::discovery::parse_adb_devices;
 use serde::Serialize;
 
@@ -77,6 +79,8 @@ pub struct DeviceInfoView {
     density: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+    battery_level: Option<u8>,
+    rotation: Option<String>,
 }
 
 fn adb_getprop(serial: &str, field: &str) -> Option<String> {
@@ -126,9 +130,14 @@ pub fn device_console_device_info(serial: String) -> Result<DeviceInfoView, Stri
         (None, None)
     };
 
+    let battery_level = adb_shell(&serial, &["dumpsys", "battery"])
+        .and_then(|output| parse_battery_level(&output));
+    let rotation = adb_shell(&serial, &["settings", "get", "system", "user_rotation"])
+        .and_then(|output| parse_user_rotation(&output).map(str::to_string));
+
     eprintln!(
-        "device info: serial={} model={:?} api={:?} release={:?} density={:?} size={:?}x{:?}",
-        serial, model, api_level, release, density, width, height
+        "device info: serial={} model={:?} api={:?} release={:?} density={:?} size={:?}x{:?} battery={:?} rotation={:?}",
+        serial, model, api_level, release, density, width, height, battery_level, rotation
     );
 
     Ok(DeviceInfoView {
@@ -139,7 +148,23 @@ pub fn device_console_device_info(serial: String) -> Result<DeviceInfoView, Stri
         density,
         width,
         height,
+        battery_level,
+        rotation,
     })
+}
+
+/// Run a whitelisted read-only `adb shell` command and return stdout on success.
+fn adb_shell(serial: &str, args: &[&str]) -> Option<String> {
+    let output = adb_command()
+        .args(["-s", serial, "shell"])
+        .args(args)
+        .output()
+        .ok()?;
+    if output.status.success() {
+        Some(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        None
+    }
 }
 
 /// List third-party packages installed for the given serial using

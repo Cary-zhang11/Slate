@@ -19,6 +19,60 @@ pub fn parse_package_list(output: &str) -> Vec<String> {
     packages
 }
 
+/// Result of parsing `pm install` / `pm uninstall` stdout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageOpResult {
+    Success,
+    /// Failure reason code from `Failure [INSTALL_FAILED_...]` or similar.
+    Failure(String),
+}
+
+impl PackageOpResult {
+    pub fn is_success(&self) -> bool {
+        matches!(self, PackageOpResult::Success)
+    }
+
+    /// Failure reason, if any.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            PackageOpResult::Success => None,
+            PackageOpResult::Failure(reason) => Some(reason),
+        }
+    }
+}
+
+/// Parse the stdout of `pm install` / `pm uninstall`.
+///
+/// Success is reported only on an explicit `Success` line. Any `Failure [...]`
+/// line yields a bounded, sanitized reason code. Ambiguous or empty output is
+/// a Failure with a fixed message rather than being guessed as success.
+pub fn parse_package_op_output(output: &str) -> PackageOpResult {
+    for line in output.lines() {
+        let line = line.trim();
+        if line == "Success" {
+            return PackageOpResult::Success;
+        }
+        if let Some(rest) = line.strip_prefix("Failure") {
+            let reason = rest
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .trim();
+            let sanitized: String = reason
+                .chars()
+                .take(64)
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+                .collect();
+            return PackageOpResult::Failure(if sanitized.is_empty() {
+                "unknown failure".to_string()
+            } else {
+                sanitized
+            });
+        }
+    }
+    PackageOpResult::Failure("no explicit success in output".to_string())
+}
+
 fn is_valid_package_name(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -78,5 +132,30 @@ mod tests {
     fn rejects_non_png_and_short_header() {
         assert_eq!(parse_png_size(b"not a png at all!!!!!!!!"), None);
         assert_eq!(parse_png_size(&[0x89, b'P']), None);
+    }
+
+    #[test]
+    fn parses_install_success() {
+        assert_eq!(parse_package_op_output("Success\n"), PackageOpResult::Success);
+    }
+
+    #[test]
+    fn parses_failure_reason_and_rejects_ambiguity() {
+        assert_eq!(
+            parse_package_op_output("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"),
+            PackageOpResult::Failure("INSTALL_FAILED_INSUFFICIENT_STORAGE".to_string())
+        );
+        assert_eq!(
+            parse_package_op_output(""),
+            PackageOpResult::Failure("no explicit success in output".to_string())
+        );
+    }
+
+    #[test]
+    fn sanitizes_failure_reason() {
+        assert_eq!(
+            parse_package_op_output("Failure [BAD; echo hacked]"),
+            PackageOpResult::Failure("BADechohacked".to_string())
+        );
     }
 }

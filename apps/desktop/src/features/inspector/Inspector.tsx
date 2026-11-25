@@ -11,7 +11,7 @@ import {
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
 import { listDeviceApps, listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
-import { launchApp, resolveApp, stopApp } from "../../hooks/useAppControl";
+import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../hooks/useAppControl";
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
@@ -31,6 +31,7 @@ export function Inspector({ state, dispatch }: Props) {
   const [deviceApps, setDeviceApps] = useState<string[] | null>(null);
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState<string | null>(null);
+  const [apkPath, setApkPath] = useState("");
   const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [logView, setLogView] = useState<DeviceLogView | null>(null);
@@ -125,6 +126,37 @@ export function Inspector({ state, dispatch }: Props) {
     }
   };
 
+  const handleUninstall = async (packageName: string) => {
+    if (!realSerial || appBusy) return;
+    if (!window.confirm(`确认卸载 ${packageName}？此操作不可撤销。`)) return;
+    setAppBusy(packageName);
+    try {
+      await uninstallApp(realSerial, packageName);
+      feedback(`已卸载 ${packageName}`);
+    } catch (error) {
+      feedback(`卸载失败 · ${String(error)}`);
+    } finally {
+      setAppBusy(null);
+    }
+  };
+
+  const handleInstall = async () => {
+    if (!realSerial || appBusy) return;
+    if (!apkPath.trim()) {
+      feedback("请先输入本机 APK 绝对路径");
+      return;
+    }
+    setAppBusy("install");
+    try {
+      await installApp(realSerial, apkPath.trim());
+      feedback(`已安装 ${apkPath.trim()}`);
+    } catch (error) {
+      feedback(`安装失败 · ${String(error)}`);
+    } finally {
+      setAppBusy(null);
+    }
+  };
+
   const command = state.platform === "mac"
     ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp"
     : "C:\\Apps\\DeviceConsole\\device-console-mcp.exe";
@@ -210,6 +242,11 @@ export function Inspector({ state, dispatch }: Props) {
                 ? `${deviceInfo.width} × ${deviceInfo.height}`
                 : "未读取"
             )}
+            {infoRow(
+              "电量",
+              deviceInfo.batteryLevel !== null ? `${deviceInfo.batteryLevel}%` : "未读取"
+            )}
+            {infoRow("方向", deviceInfo.rotation ?? "未读取")}
           </div>
           <div className="dc-group">
             <div className="dc-row">
@@ -301,6 +338,25 @@ export function Inspector({ state, dispatch }: Props) {
       return (
         <>
           <h3>真实设备 · 第三方应用</h3>
+          <div className="dc-group">
+            <div className="dc-row">
+              <label htmlFor="dc-apk-path">安装 APK</label>
+              <input
+                id="dc-apk-path"
+                value={apkPath}
+                placeholder="本机 .apk 绝对路径"
+                onChange={event => setApkPath(event.target.value)}
+              />
+            </div>
+            <div className="dc-row">
+              <button
+                type="button"
+                className="dc-small-button"
+                disabled={appBusy !== null || !apkPath.trim()}
+                onClick={() => void handleInstall()}
+              >{appBusy === "install" ? "安装中…" : "安装"}</button>
+            </div>
+          </div>
           <div className="dc-app-list">
             {deviceApps.map(packageName => (
               <div key={packageName} className="dc-app-row">
@@ -319,6 +375,12 @@ export function Inspector({ state, dispatch }: Props) {
                     disabled={appBusy !== null}
                     onClick={() => void handleStop(packageName)}
                   >结束</button>
+                  <button
+                    type="button"
+                    className="dc-small-button danger"
+                    disabled={appBusy !== null}
+                    onClick={() => void handleUninstall(packageName)}
+                  >卸载</button>
                 </span>
               </div>
             ))}

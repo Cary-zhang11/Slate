@@ -96,6 +96,8 @@ impl Default for CommandServiceState {
             CommandDefinition::new("device.text", "device.write", true),
             CommandDefinition::new("device.app.launch", "device.write", true),
             CommandDefinition::new("device.app.stop", "device.write", true),
+            CommandDefinition::new("device.app.install", "device.write", true),
+            CommandDefinition::new("device.app.uninstall", "device.write", true),
             CommandDefinition::new("device.release", "device.write", true),
         ] {
             service

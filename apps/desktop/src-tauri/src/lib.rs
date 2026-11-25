@@ -194,6 +194,8 @@ pub fn run() {
             app_control::device_console_resolve_app,
             app_control::device_console_launch_app,
             app_control::device_console_stop_app,
+            app_control::device_console_install_app,
+            app_control::device_console_uninstall_app,
             screenshot::device_console_capture_screenshot,
             accessibility::device_console_accessibility_snapshot,
             device_logs::device_console_device_logs,
