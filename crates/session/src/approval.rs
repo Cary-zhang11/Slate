@@ -42,6 +42,8 @@ pub struct ApprovalRequest {
 pub struct ApprovalPolicy {
     /// Master switch: `true` = risk-based approval (only risky tools prompt,
     /// allowlisted tools auto-run); `false` = approve everything (no prompts).
+    /// Defaults to `false` so external MCP calls work out of the box; the GUI
+    /// flips it on when the user wants a prompt before risky actions.
     enabled: bool,
     always_allowed: Vec<String>,
     requests: BTreeMap<String, ApprovalRequest>,
@@ -53,7 +55,7 @@ pub struct ApprovalPolicy {
 impl Default for ApprovalPolicy {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             always_allowed: Vec::new(),
             requests: BTreeMap::new(),
             grants: BTreeMap::new(),
@@ -199,17 +201,16 @@ mod tests {
     #[test]
     fn disabled_switch_approves_everything() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
-        assert_eq!(policy.enabled(), true);
-        policy.set_enabled(false);
+        // Approval is off by default: risky tools run without prompting.
         assert_eq!(policy.enabled(), false);
-        // Even a risky, non-allowlisted tool runs without a prompt.
         assert_eq!(
             policy.decide("uninstall_app", "device.write", "d", 120, 0),
             ApprovalDecision::AutoAllowed
         );
         assert_eq!(policy.pending(0).len(), 0);
-        // Re-enabling restores the risk gate.
+        // Enabling the switch restores the risk gate.
         policy.set_enabled(true);
+        assert_eq!(policy.enabled(), true);
         assert!(matches!(
             policy.decide("uninstall_app", "device.write", "d", 120, 1),
             ApprovalDecision::Pending { .. }
@@ -219,6 +220,7 @@ mod tests {
     #[test]
     fn write_call_requires_pending_then_approval() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
+        policy.set_enabled(true);
         let first = policy.decide("device.tap", "device.write", "digest-1", 120, 100);
         let request_id = match &first {
             ApprovalDecision::Pending { request_id, expires_at } => {
@@ -244,6 +246,7 @@ mod tests {
     #[test]
     fn approval_is_digest_bound() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
+        policy.set_enabled(true);
         let request_id = match policy.decide("device.tap", "device.write", "digest-A", 120, 0) {
             ApprovalDecision::Pending { request_id, .. } => request_id,
             other => panic!("expected pending, got {other:?}"),
@@ -259,6 +262,7 @@ mod tests {
     #[test]
     fn timeout_creates_fresh_request() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
+        policy.set_enabled(true);
         let first = policy.decide("device.tap", "device.write", "d", 5, 0);
         let id1 = match first { ApprovalDecision::Pending { request_id, .. } => request_id, _ => panic!() };
         assert_eq!(policy.approve(&id1, 6), Err("approval request expired"));
@@ -275,6 +279,7 @@ mod tests {
     #[test]
     fn deny_blocks_until_expired_cleared() {
         let mut policy = ApprovalPolicy::new(std::iter::empty::<&str>());
+        policy.set_enabled(true);
         let id = match policy.decide("uninstall_app", "device.write", "d", 120, 0) {
             ApprovalDecision::Pending { request_id, .. } => request_id,
             _ => panic!(),
