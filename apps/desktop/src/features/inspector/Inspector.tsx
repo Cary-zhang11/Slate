@@ -16,6 +16,7 @@ import { captureAccessibility, type AccessibilitySnapshotView } from "../../hook
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { readTools, type ToolManifestView } from "../../hooks/useTools";
+import { approveRequest, denyRequest, pendingApprovals, type ApprovalRequest } from "../../hooks/useApprovals";
 import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 
@@ -36,6 +37,7 @@ export function Inspector({ state, dispatch }: Props) {
   const [avds, setAvds] = useState<AvdInfo[] | null>(null);
   const [virtualization, setVirtualization] = useState<string | null>(null);
   const [avdBusy, setAvdBusy] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [logView, setLogView] = useState<DeviceLogView | null>(null);
@@ -75,6 +77,21 @@ export function Inspector({ state, dispatch }: Props) {
     });
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      pendingApprovals().then(value => {
+        if (!cancelled) setApprovals(value);
+      }).catch(() => { /* preview without Tauri */ });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
     };
   }, []);
 
@@ -676,6 +693,23 @@ export function Inspector({ state, dispatch }: Props) {
               ...tools.tools.map(tool => infoRow(tool.name, tool.scope))
             ]
           : infoRow("工具清单", "未获取 · 预览环境未运行 Tauri 命令")}
+      </div>
+      <h3>MCP 审批队列</h3>
+      <div className="dc-group">
+        {approvals.length === 0 ? (
+          <div className="dc-runtime">无待审批请求 · Agent 调用写工具时会出现在这里（超时 2 分钟）</div>
+        ) : approvals.map(request => (
+          <div key={request.requestId} className="dc-row">
+            <span>
+              <strong>{request.tool}</strong>
+              <small className="dc-runtime"> · {request.scope} · {request.argumentDigest.slice(0, 12)} · 至 {new Date(request.expiresAt * 1000).toLocaleTimeString()}</small>
+            </span>
+            <span className="dc-app-actions">
+              <button type="button" className="dc-small-button primary" onClick={() => void approveRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>批准</button>
+              <button type="button" className="dc-small-button danger" onClick={() => void denyRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>拒绝</button>
+            </span>
+          </div>
+        ))}
       </div>
       <h3>连接 Agent</h3>
       <div className="dc-group">
