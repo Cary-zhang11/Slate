@@ -14,7 +14,7 @@ import { listDeviceApps, listDevices, readDeviceInfo, type DeviceInfoView } from
 import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../hooks/useAppControl";
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
-import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
+import { buildProject, cancelBuild, inspectProject, installBuild, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
 import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
@@ -608,9 +608,45 @@ export function Inspector({ state, dispatch }: Props) {
     try {
       const run = await buildProject(projectPlan.path, projectTask, true);
       setBuildRun(run);
-      feedback(run.success ? "构建完成 · 产物路径需人工核对" : `构建失败 · 见日志（丢弃 ${run.dropped} 行）`);
+      if (run.phase === "cancelled") {
+        feedback("构建已取消（仅结束本应用启动的进程树）");
+      } else if (run.success) {
+        feedback(run.artifact ? `构建完成 · 产物 ${run.artifact}` : "构建完成 · 但未找到 APK，无可安装产物");
+      } else {
+        feedback(`构建失败 · 见日志（丢弃 ${run.dropped} 行）`);
+      }
     } catch (error) {
       feedback(`构建失败 · ${String(error)}`);
+    } finally {
+      setBuildBusy(false);
+    }
+  };
+
+  const handleCancelBuild = async () => {
+    try {
+      const cancelled = await cancelBuild();
+      feedback(cancelled ? "已请求取消构建" : "当前没有进行中的构建");
+    } catch (error) {
+      feedback(`取消失败 · ${String(error)}`);
+    }
+  };
+
+  const handleInstallBuild = async () => {
+    if (!projectPlan) return;
+    if (!realSerial) {
+      feedback("请先选择目标设备，再安装构建产物");
+      return;
+    }
+    setBuildBusy(true);
+    try {
+      const result = await installBuild(projectPlan.path, realSerial, buildRun?.artifact ?? null);
+      feedback(
+        result.success
+          ? `已安装到 ${result.serial}${result.split ? `（split ${result.files.length} 个）` : ""}`
+          : `安装失败 · ${result.output || "adb 未返回 Success"}`
+      );
+    } catch (error) {
+      feedback(`安装失败 · ${String(error)}`);
     } finally {
       setBuildBusy(false);
     }
@@ -654,10 +690,23 @@ export function Inspector({ state, dispatch }: Props) {
               <input id="dc-project-trust" type="checkbox" checked={projectTrusted} onChange={event => setProjectTrusted(event.target.checked)} />
             </div>
           </div>
-          <p className="dc-build-note">构建将在项目目录内运行 gradlew，参数固定。当前仅 Gradle；Xcode 与安装到设备尚未接入。</p>
-          <button type="button" className="dc-small-button primary" disabled={buildBusy || !projectTrusted} onClick={() => void handleBuildProject()}>
-            {buildBusy ? "构建中…" : "执行构建"}
-          </button>
+          <p className="dc-build-note">构建将在项目目录内运行 gradlew，参数固定；取消仅结束本应用启动的进程树。当前仅 Gradle；Xcode 未接入。</p>
+          <div className="dc-row">
+            <button type="button" className="dc-small-button primary" disabled={buildBusy || !projectTrusted} onClick={() => void handleBuildProject()}>
+              {buildBusy ? "构建中…" : "执行构建"}
+            </button>
+            <button type="button" className="dc-small-button" disabled={!buildBusy} onClick={() => void handleCancelBuild()}>
+              取消构建
+            </button>
+            <button
+              type="button"
+              className="dc-small-button"
+              disabled={buildBusy || !realSerial || !(buildRun?.artifact || buildRun?.artifactFiles?.length)}
+              onClick={() => void handleInstallBuild()}
+            >
+              安装到设备
+            </button>
+          </div>
           {buildRun && (
             <>
               <div className="dc-runtime">

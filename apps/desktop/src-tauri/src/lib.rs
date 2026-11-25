@@ -258,6 +258,8 @@ pub fn run() {
             device_logs::device_console_device_logs,
             project_build::device_console_inspect_project,
             project_build::device_console_build_project,
+            project_build::device_console_cancel_build,
+            project_build::device_console_install_build,
             service::device_console_acquire_control,
             service::device_console_release_control,
             service::device_console_control_status,
