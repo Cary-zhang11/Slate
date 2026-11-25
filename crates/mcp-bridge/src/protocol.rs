@@ -1,4 +1,4 @@
-use crate::manifest::ToolManifest;
+use crate::manifest::{internal_name, ToolManifest};
 
 /// Minimal JSON-RPC 2.0 request fields needed by the stdio bridge.
 /// Unknown methods are answered with an explicit method-not-found error rather
@@ -194,7 +194,7 @@ pub fn tools_list_response(id: &str, manifest: &ToolManifest) -> String {
         .into_iter()
         .filter_map(|name| {
             manifest.find(name).map(|tool| {
-                let props = tool_properties(name);
+                let props = tool_properties(internal_name(name));
                 let extra = if props.is_empty() { String::new() } else { format!(",{props}") };
                 let input_schema = format!(
                     "{{\"type\":\"object\",\"properties\":{{\"sessionId\":{{\"type\":\"string\"}},\"controlLease\":{{\"type\":\"string\"}},\"snapshotGeneration\":{{\"type\":\"integer\"}}{extra}}}}}"
@@ -325,13 +325,20 @@ pub fn handle_line_with_backend(
             id,
             name,
             arguments,
-        } => match backend(&name, &arguments) {
-            Ok(payload) => format!(
-                "{{\"jsonrpc\":\"2.0\",\"id\":\"{}\",\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}",
-                json_escape(&id),
-                quote_json(&payload)
+        } => match manifest.find(&name) {
+            None => error_response(
+                Some(&id),
+                ERR_METHOD,
+                &format!("tool not found: {name}"),
             ),
-            Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
+            Some(_) => match backend(&name, &arguments) {
+                Ok(payload) => format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":\"{}\",\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}",
+                    json_escape(&id),
+                    quote_json(&payload)
+                ),
+                Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
+            },
         },
         RpcRequest::Unknown { id, method } => error_response(
             id.as_deref(),
@@ -391,8 +398,10 @@ mod tests {
     fn tools_list_contains_manifest_names() {
         let manifest = ToolManifest::standard().expect("valid manifest");
         let response = tools_list_response("9", &manifest);
-        assert!(response.contains("\"name\":\"device.list\""));
-        assert!(response.contains("\"name\":\"device.tap\""));
+        assert!(response.contains("\"name\":\"slate_list\""));
+        assert!(response.contains("\"name\":\"slate_tap\""));
+        // Schemas still resolve through the internal-name table.
+        assert!(response.contains("\"x\":{\"type\":\"integer\"}"));
     }
 
     #[test]
@@ -427,16 +436,23 @@ mod tests {
         let init = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"1","method":"initialize"}"#);
         assert!(init.contains("\"protocolVersion\""));
         let list = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"2","method":"tools/list"}"#);
-        assert!(list.contains("device.list"));
-        let call = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"device.list","arguments":{}}}"#);
+        assert!(list.contains("slate_list"));
+        let call = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"slate_list","arguments":{}}}"#);
         assert!(call.contains(&format!("\"code\":{ERR_TOOL_UNAVAILABLE}")));
         let ok = handle_line_with_backend(
             &manifest,
-            r#"{"jsonrpc":"2.0","id":"5","method":"tools/call","params":{"name":"device.list","arguments":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":"5","method":"tools/call","params":{"name":"slate_list","arguments":{}}}"#,
             &|name, _| Ok(format!("{{\"tool\":\"{name}\"}}")),
         );
         assert!(ok.contains("\"result\""));
-        assert!(ok.contains("device.list"));
+        assert!(ok.contains("slate_list"));
+        // Unknown / unprefixed tool names never reach the backend.
+        let unknown_tool = handle_line_with_backend(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":"6","method":"tools/call","params":{"name":"device.list","arguments":{}}}"#,
+            &|_, _| panic!("backend must not be called for unknown tools"),
+        );
+        assert!(unknown_tool.contains("tool not found: device.list"));
         let unknown = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"4","method":"nope"}"#);
         assert!(unknown.contains(&format!("\"code\":{ERR_METHOD}")));
         let invalid = handle_line(&manifest, "garbage");

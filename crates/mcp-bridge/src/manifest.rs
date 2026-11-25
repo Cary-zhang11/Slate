@@ -2,6 +2,30 @@ use crate::tools::{ToolDefinition, ToolRegistry};
 
 pub const MANIFEST_VERSION: u32 = 1;
 
+/// External MCP tool name: `slate_` prefix + snake_case, matching the MCP
+/// tool-name charset `[a-zA-Z0-9_-]` (dots are not spec-safe). The internal
+/// "device." namespace flattens: `device.tap` -> `slate_tap`.
+pub fn external_name(internal: &str) -> String {
+    let flattened = internal.strip_prefix("device.").unwrap_or(internal);
+    format!("slate_{flattened}")
+}
+
+/// Internal tool name for dispatch, from an external `slate_` name. Unknown
+/// names pass through unchanged so the caller can report them explicitly.
+pub fn internal_name(external: &str) -> &str {
+    match external.strip_prefix("slate_") {
+        Some(rest) => match rest {
+            "tap" => "device.tap",
+            "list" => "device.list",
+            "info" => "device.info",
+            "screenshot" => "device.screenshot",
+            other => other,
+        },
+        None => external,
+    }
+}
+
+
 #[derive(Debug, Default)]
 pub struct ToolManifest {
     version: u32,
@@ -99,7 +123,7 @@ impl ToolManifest {
             ("cancel_task", "task.write"),
             ("batch_commands", "device.write"),
         ] {
-            manifest.register(ToolDefinition::new(name, "standard tool", scope)?)?;
+            manifest.register(ToolDefinition::new(external_name(name), "standard tool", scope)?)?;
         }
         Ok(manifest)
     }
@@ -139,13 +163,15 @@ mod tests {
         // of hard-coding 40+ names.
         assert_eq!(names.len(), 62);
         // Registry exposes names in stable sorted order.
-        assert_eq!(names[0], "batch_commands");
+        assert_eq!(names[0], "slate_batch_commands");
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(sorted, names);
-        assert!(names.contains(&"get_capabilities"));
-        assert!(names.contains(&"list_elements"));
-        assert!(names.contains(&"request_human_action"));
+        assert!(names.contains(&"slate_get_capabilities"));
+        assert!(names.contains(&"slate_list_elements"));
+        assert!(names.contains(&"slate_request_human_action"));
+        // All names carry the slate_ prefix (MCP-safe charset, no dots).
+        assert!(names.iter().all(|name| name.starts_with("slate_") && !name.contains('.')));
     }
 
     #[test]
@@ -153,9 +179,20 @@ mod tests {
         let manifest = ToolManifest::standard().expect("valid manifest");
         assert_eq!(
             manifest
-                .find("device.tap")
+                .find("slate_tap")
                 .map(ToolDefinition::required_scope),
             Some("device.write")
         );
+    }
+
+    #[test]
+    fn external_internal_names_round_trip() {
+        assert_eq!(external_name("device.tap"), "slate_tap");
+        assert_eq!(external_name("batch_commands"), "slate_batch_commands");
+        assert_eq!(internal_name("slate_tap"), "device.tap");
+        assert_eq!(internal_name("slate_list"), "device.list");
+        assert_eq!(internal_name("slate_batch_commands"), "batch_commands");
+        // Unknown names pass through unchanged for explicit reporting.
+        assert_eq!(internal_name("other_tool"), "other_tool");
     }
 }
