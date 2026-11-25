@@ -9,6 +9,8 @@ export interface ProjectPlanView {
 
 export interface BuildRunView {
   path: string;
+  /** Task id under which the build is registered (queryable via get_task). */
+  taskId: string;
   phase: string;
   success: boolean;
   /** Primary installable APK resolved from build output, if any. */

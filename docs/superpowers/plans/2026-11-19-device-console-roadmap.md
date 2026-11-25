@@ -204,7 +204,7 @@ Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通
 - [ ] MCP 开关与按设备授权；安装、构建等审批；凭据输入交人工。
 - [ ] 接管/断连/取消后无幽灵动作；审计不记录密码和完整敏感文本。
 - [ ] 当前用户 IPC + 可撤销 scope grant；不信任 clientInfo 认证。覆盖两 Host 竞争、错误目标、过期快照/lease、审批后改参、重复 operationId 和 unknown-result 不重放。
-- [ ] 构建/安装等耗时任务返回应用 taskId，用 get_task/cancel_task 管理并验证所有权；双方支持时才映射标准 Tasks 扩展。MCP 视频不逐帧传输，大产物走授权引用。
+- [~] 构建/安装等耗时任务返回应用 taskId，用 get_task/cancel_task 管理（部分完成）：构建命令注册任务（`build-<ms>`）进并行有界账本（录制路径零改动），`BuildRunView.task_id` 返回 taskId，`get_task`/`cancel_task` 对非录制任务委托到构建账本（取消复用同一进程树杀路径，构建命令作为任务视图唯一写者避免竞态），Agent 可观测 GUI 发起的构建。**未做：** 构建/安装尚未暴露为 MCP 工具（属新工具面 + 审批决策），标准 Tasks 扩展映射待双方支持。MCP 视频不逐帧传输、大产物走授权引用已遵守。
 - [ ] 批量逐步校验权限/lease，禁止嵌套，失败或人工步骤停止；RPC 取消不等于撤回已执行输入，也不等于关闭 GUI 镜像。
 - [x] Codex、Claude Code 配置从真实安装路径生成，stdout 无诊断污染。**完成（2026-11-25 第四轮，`d7f69f3`/`0a23ab2`）：** `device_console_mcp_bridge_path` 从运行中 exe 同目录解析真实 bridge 路径；GUI 按标签页生成 Claude Code 一行命令（`claude mcp add`）、Codex TOML、手动 JSON，附 bridge 存在性校验与平台化落盘路径提示。
 - [ ] 在至少一个真实 Host 上核对各 OS/device capability 的 `tools/list`、完整输入/输出 Schema、授权拒绝与工具变化；schema/能力 manifest 自动生成覆盖报告，未实现能力不可发布空壳工具。

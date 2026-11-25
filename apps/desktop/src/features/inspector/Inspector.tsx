@@ -710,7 +710,7 @@ export function Inspector({ state, dispatch }: Props) {
           {buildRun && (
             <>
               <div className="dc-runtime">
-                {buildRun.phase} · {buildRun.success ? "构建成功" : "构建失败"} · 有界日志 {buildRun.lines.length} 行{buildRun.dropped ? ` · 丢弃 ${buildRun.dropped} 行` : ""}
+                {buildRun.phase} · {buildRun.success ? "构建成功" : "构建失败"} · 有界日志 {buildRun.lines.length} 行{buildRun.dropped ? ` · 丢弃 ${buildRun.dropped} 行` : ""} · 任务 {buildRun.taskId}
               </div>
               {buildRun.artifact && <div className="dc-runtime">候选产物：{buildRun.artifact}</div>}
               <div className="dc-log-preview">

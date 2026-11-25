@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::sync::{Mutex, OnceLock};
 
+use crate::mcp_session::TaskView;
 use device_console_projects::artifacts::resolve_apks;
 use device_console_projects::discovery::inspect_project;
 use device_console_projects::project::{BuildTask, ProjectKind};
@@ -18,13 +20,105 @@ const LOG_CAPACITY: usize = 500;
 static ACTIVE_BUILD: OnceLock<Mutex<Option<ActiveBuild>>> = OnceLock::new();
 
 struct ActiveBuild {
-    /// Project root, used to scope the kill to our own tree.
-    root: PathBuf,
+    /// Task id this build is registered under, so cancellation can be matched.
+    task_id: String,
+    /// The spawned wrapper process; the PID scopes the kill to our own tree
+    /// (`taskkill /T` / process-group kill), never touching an IDE's daemon.
     child: Child,
 }
 
 fn active_build() -> &'static Mutex<Option<ActiveBuild>> {
     ACTIVE_BUILD.get_or_init(|| Mutex::new(None))
+}
+
+/// Bounded ledger of build task views so `get_task`/`cancel_task` (MCP) observe
+/// and manage builds uniformly with recordings. The build command is the sole
+/// writer; cancellation only triggers the process kill and lets the command
+/// observe the exit, so there is no status-write race.
+static BUILD_TASKS: OnceLock<Mutex<HashMap<String, TaskView>>> = OnceLock::new();
+/// Terminal build tasks are kept for after-the-fact query, but a long session
+/// must not grow without limit; past this many, the oldest are evicted.
+const MAX_BUILD_TASKS: usize = 64;
+
+fn build_tasks() -> &'static Mutex<HashMap<String, TaskView>> {
+    BUILD_TASKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn insert_build_task(view: TaskView) {
+    if let Ok(mut map) = build_tasks().lock() {
+        map.insert(view.task_id.clone(), view);
+        let terminal: Vec<String> = map
+            .iter()
+            .filter(|(_, task)| task.status != "running")
+            .map(|(id, _)| id.clone())
+            .collect();
+        if terminal.len() > MAX_BUILD_TASKS {
+            let mut sorted = terminal;
+            sorted.sort();
+            for id in sorted
+                .into_iter()
+                .take(map.len().saturating_sub(MAX_BUILD_TASKS))
+            {
+                map.remove(&id);
+            }
+        }
+    }
+}
+
+fn update_build_task(task_id: &str, update: impl FnOnce(&mut TaskView)) {
+    if let Ok(mut map) = build_tasks().lock() {
+        if let Some(task) = map.get_mut(task_id) {
+            update(task);
+        }
+    }
+}
+
+/// Read a build task by id (used by `get_task` when it is not a recording).
+pub(crate) fn get_build_task(task_id: &str) -> Result<TaskView, String> {
+    let map = build_tasks()
+        .lock()
+        .map_err(|_| "build task registry poisoned".to_string())?;
+    map.get(task_id)
+        .cloned()
+        .ok_or_else(|| format!("unknown task {task_id}"))
+}
+
+/// Kill the tracked build process tree. Returns the cancelled build's task id
+/// when a build was running. Extracted so both the GUI cancel command and the
+/// MCP `cancel_task` share one kill path scoped to our own process tree.
+fn kill_active_build() -> Result<Option<String>, String> {
+    let mut guard = active_build()
+        .lock()
+        .map_err(|_| "build registry poisoned".to_string())?;
+    let Some(active) = guard.as_mut() else {
+        return Ok(None);
+    };
+    let pid = active.child.id();
+    let task_id = active.task_id.clone();
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("kill")
+            .args(["-TERM", &format!("-{pid}")])
+            .status();
+    }
+    // Bounded wait so a stubborn process cannot hang the caller; the async
+    // waiter also observes exit and clears the registry.
+    for _ in 0..40 {
+        match active.child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => break,
+        }
+    }
+    Ok(Some(task_id))
 }
 
 #[derive(Debug, Serialize)]
@@ -66,6 +160,8 @@ pub fn device_console_inspect_project(path: String) -> Result<ProjectPlanView, S
 #[serde(rename_all = "camelCase")]
 pub struct BuildRunView {
     pub path: String,
+    /// Task id under which this build is registered, queryable via get_task.
+    pub task_id: String,
     pub phase: String,
     pub success: bool,
     /// Primary installable APK (base/universal), resolved from build output.
@@ -155,6 +251,24 @@ pub async fn device_console_build_project(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
+    // Register the build as a task so it is queryable/cancellable via the same
+    // get_task/cancel_task surface as recordings.
+    let task_id = format!(
+        "build-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    );
+    insert_build_task(TaskView {
+        task_id: task_id.clone(),
+        kind: "build".to_string(),
+        status: "running".to_string(),
+        detail: Some(format!("{} · {}", task_label(&build_task), path)),
+        path: None,
+        bytes: None,
+    });
+
     // Drain both pipes on their own threads so a chatty build cannot deadlock
     // on a full pipe buffer while we wait for exit.
     let out_handle = stdout.map(|pipe| {
@@ -201,7 +315,7 @@ pub async fn device_console_build_project(
     *active_build()
         .lock()
         .map_err(|_| "build registry poisoned".to_string())? = Some(ActiveBuild {
-        root: root.clone(),
+        task_id: task_id.clone(),
         child,
     });
 
@@ -253,10 +367,15 @@ pub async fn device_console_build_project(
     let lines: Vec<String> = log.entries().map(str::to_string).collect();
 
     let Some(status) = status else {
+        update_build_task(&task_id, |task| {
+            task.status = "cancelled".to_string();
+            task.detail = Some("cancelled by user".to_string());
+        });
         let mut lines = lines;
         lines.push("build cancelled by user".to_string());
         return Ok(BuildRunView {
             path,
+            task_id,
             phase: "cancelled".to_string(),
             success: false,
             artifact: None,
@@ -292,8 +411,23 @@ pub async fn device_console_build_project(
                 .to_string(),
         );
     }
+    // Finalize the task view so get_task reflects the outcome and artifact.
+    {
+        let artifact_for_task = artifact.clone();
+        let bytes = artifact_for_task
+            .as_ref()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len());
+        update_build_task(&task_id, |task| {
+            task.status = if success { "done" } else { "failed" }.to_string();
+            task.detail = Some(format!("{} · {}", task_label(&build_task), path));
+            task.path = artifact_for_task;
+            task.bytes = bytes;
+        });
+    }
     Ok(BuildRunView {
         path,
+        task_id,
         phase: if success { "completed" } else { "failed" }.to_string(),
         success,
         artifact,
@@ -311,38 +445,24 @@ pub async fn device_console_build_project(
 /// or the user's own build survives.
 #[tauri::command]
 pub fn device_console_cancel_build() -> Result<bool, String> {
-    let mut guard = active_build()
-        .lock()
-        .map_err(|_| "build registry poisoned".to_string())?;
-    let Some(active) = guard.as_mut() else {
-        return Ok(false);
-    };
-    let pid = active.child.id();
-    #[cfg(windows)]
-    {
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill")
-            .args(["-TERM", &format!("-{pid}")])
-            .status();
-    }
-    // Bounded wait so a stubborn process cannot hang the UI; the async waiter
-    // also observes exit and clears the registry.
-    for _ in 0..40 {
-        match active.child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(_) => break,
+    Ok(kill_active_build()?.is_some())
+}
+
+/// Cancel a build task by id (MCP `cancel_task` path). Triggers the shared
+/// process-tree kill; the build command observes the exit and marks the task
+/// cancelled, so this returns the current view (which may still read `running`
+/// for a beat until the waiter reaps the process).
+pub(crate) fn cancel_build_task(task_id: &str) -> Result<TaskView, String> {
+    let view = get_build_task(task_id)?;
+    if view.status == "running" {
+        let killed = kill_active_build()?;
+        if killed.as_deref() != Some(task_id) {
+            return Err(format!(
+                "task {task_id} is not the active build; it cannot be cancelled"
+            ));
         }
     }
-    let _ = &active.root;
-    Ok(true)
+    get_build_task(task_id)
 }
 
 /// Install the build's APK set onto a specific device.
@@ -456,5 +576,51 @@ mod tests {
         }
         let cancelled = device_console_cancel_build().expect("cancel");
         assert!(!cancelled, "no build was running, so nothing should be cancelled");
+    }
+
+    fn build_view(task_id: &str, status: &str) -> TaskView {
+        TaskView {
+            task_id: task_id.to_string(),
+            kind: "build".to_string(),
+            status: status.to_string(),
+            detail: None,
+            path: None,
+            bytes: None,
+        }
+    }
+
+    #[test]
+    fn build_task_insert_and_get_round_trip() {
+        insert_build_task(build_view("build-test-roundtrip", "done"));
+        let view = get_build_task("build-test-roundtrip").expect("task exists");
+        assert_eq!(view.kind, "build");
+        assert_eq!(view.status, "done");
+    }
+
+    #[test]
+    fn get_unknown_build_task_errors() {
+        let error = get_build_task("build-does-not-exist").expect_err("unknown task");
+        assert!(error.contains("unknown task"));
+    }
+
+    #[test]
+    fn terminal_build_tasks_are_evicted_past_the_cap() {
+        for i in 0..(MAX_BUILD_TASKS + 10) {
+            insert_build_task(build_view(&format!("build-evict-{i:03}"), "done"));
+        }
+        let map = build_tasks().lock().expect("lock");
+        let terminal = map.values().filter(|task| task.status != "running").count();
+        assert!(terminal <= MAX_BUILD_TASKS, "terminal tasks must be bounded");
+        // Oldest (lexicographically smallest ids) are evicted first.
+        assert!(map.contains_key(&format!("build-evict-{:03}", MAX_BUILD_TASKS + 9)));
+    }
+
+    #[test]
+    fn cancel_terminal_build_task_returns_view_without_killing() {
+        insert_build_task(build_view("build-test-terminal", "done"));
+        // A terminal task is not the active build; cancel must not touch any
+        // process and just returns the stored view.
+        let view = cancel_build_task("build-test-terminal").expect("cancel terminal");
+        assert_eq!(view.status, "done");
     }
 }

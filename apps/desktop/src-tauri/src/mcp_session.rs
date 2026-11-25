@@ -421,16 +421,30 @@ fn kill_pid(pid: u32) {
 }
 
 pub fn get_task(task_id: &str) -> Result<TaskView, String> {
-    let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
-    map.get(task_id)
-        .map(|task| task.view.clone())
-        .ok_or_else(|| format!("unknown task {task_id}"))
+    {
+        let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        if let Some(task) = map.get(task_id) {
+            return Ok(task.view.clone());
+        }
+    }
+    // Not a recording: build tasks are registered by the GUI build flow in a
+    // parallel ledger, so an agent observes GUI-initiated builds too.
+    crate::project_build::get_build_task(task_id)
 }
 
 /// Stop a recording and drop the artifact (device-side for screenrecord,
 /// host-side for scrcpy).
 pub fn cancel_task(task_id: &str) -> Result<TaskView, String> {
     validate_task_id(task_id)?;
+    // Build tasks live in a parallel ledger with their own kill path (scoped to
+    // the build process tree); recordings are handled below.
+    let is_recording = {
+        let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
+        map.contains_key(task_id)
+    };
+    if !is_recording {
+        return crate::project_build::cancel_build_task(task_id);
+    }
     let (channel, pid) = {
         let map = tasks().lock().map_err(|_| "task registry poisoned".to_string())?;
         let task = map
