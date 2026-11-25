@@ -16,7 +16,7 @@ import { captureAccessibility, type AccessibilitySnapshotView } from "../../hook
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, inspectProject, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { readTools, type ToolManifestView } from "../../hooks/useTools";
-import { approveRequest, denyRequest, pendingApprovals, type ApprovalRequest } from "../../hooks/useApprovals";
+import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
 import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 
@@ -38,6 +38,8 @@ export function Inspector({ state, dispatch }: Props) {
   const [virtualization, setVirtualization] = useState<string | null>(null);
   const [avdBusy, setAvdBusy] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [approvalEnabled, setApprovalEnabledState] = useState(true);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [logView, setLogView] = useState<DeviceLogView | null>(null);
@@ -85,6 +87,9 @@ export function Inspector({ state, dispatch }: Props) {
     const refresh = () => {
       pendingApprovals().then(value => {
         if (!cancelled) setApprovals(value);
+      }).catch(() => { /* preview without Tauri */ });
+      readApprovalEnabled().then(value => {
+        if (!cancelled) setApprovalEnabledState(value);
       }).catch(() => { /* preview without Tauri */ });
     };
     refresh();
@@ -685,32 +690,73 @@ export function Inspector({ state, dispatch }: Props) {
           <span>{state.mcpEnabled ? "本地 MCP 已启用 · 演示状态" : "已关闭 · Agent 无法操作设备"}</span>
         </div>
       </div>
-      <h3>工具清单</h3>
+      <h3>MCP 功能</h3>
       <div className="dc-group">
-        {tools
-          ? [
-              infoRow(`Manifest v${tools.version}`, `${tools.tools.length} 个工具`),
-              ...tools.tools.map(tool => infoRow(tool.name, tool.scope))
-            ]
-          : infoRow("工具清单", "未获取 · 预览环境未运行 Tauri 命令")}
-      </div>
-      <h3>MCP 审批队列</h3>
-      <div className="dc-group">
-        {approvals.length === 0 ? (
-          <div className="dc-runtime">无待审批请求 · Agent 调用写工具时会出现在这里（超时 2 分钟）</div>
-        ) : approvals.map(request => (
-          <div key={request.requestId} className="dc-row">
-            <span>
-              <strong>{request.tool}</strong>
-              <small className="dc-runtime"> · {request.scope} · {request.argumentDigest.slice(0, 12)} · 至 {new Date(request.expiresAt * 1000).toLocaleTimeString()}</small>
-            </span>
-            <span className="dc-app-actions">
-              <button type="button" className="dc-small-button primary" onClick={() => void approveRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>批准</button>
-              <button type="button" className="dc-small-button danger" onClick={() => void denyRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>拒绝</button>
-            </span>
+        <div className="dc-row">
+          <span>
+            <strong>审批开关</strong>
+            <small className="dc-runtime">开＝风险审批 · 关＝全不审批（信任模式）</small>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={approvalEnabled}
+            className={`dc-switch${approvalEnabled ? " on" : ""}`}
+            onClick={() => {
+              const next = !approvalEnabled;
+              setApprovalEnabledState(next);
+              void setApprovalEnabled(next).catch(() => {});
+            }}
+          >
+            <span className="dc-switch-knob" />
+            <span className="dc-switch-label">{approvalEnabled ? "开" : "关"}</span>
+          </button>
+        </div>
+        <div className="dc-row">
+          <span>
+            <strong>{tools ? `${tools.tools.length} 个工具` : "工具清单"}</strong>
+            <small className="dc-runtime">Manifest v{tools?.version ?? "—"} · slate_ 前缀</small>
+          </span>
+          <button type="button" className="dc-small-button" onClick={() => setToolsOpen(true)}>查看全部</button>
+        </div>
+        {approvals.length > 0 && (
+          <div>
+            <div className="dc-activity-title"><span>待审批（{approvals.length}）</span></div>
+            {approvals.map(request => (
+              <div key={request.requestId} className="dc-row">
+                <span>
+                  <strong>{request.tool}</strong>
+                  <small className="dc-runtime"> · {request.scope} · {request.argumentDigest.slice(0, 12)} · 至 {new Date(request.expiresAt * 1000).toLocaleTimeString()}</small>
+                </span>
+                <span className="dc-app-actions">
+                  <button type="button" className="dc-small-button primary" onClick={() => void approveRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>批准</button>
+                  <button type="button" className="dc-small-button danger" onClick={() => void denyRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>拒绝</button>
+                </span>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
+      {toolsOpen && (
+        <div className="dc-modal" role="dialog" aria-modal="true" onClick={() => setToolsOpen(false)}>
+          <div className="dc-modal-card" onClick={event => event.stopPropagation()}>
+            <div className="dc-modal-head">
+              <span>MCP 工具（{tools?.tools.length ?? 0}）</span>
+              <button type="button" className="dc-small-button" onClick={() => setToolsOpen(false)}>关闭</button>
+            </div>
+            <div className="dc-modal-body">
+              {tools
+                ? tools.tools.map(tool => (
+                    <div key={tool.name} className="dc-row">
+                      <span className="dc-value">{tool.name}</span>
+                      <span className="dc-runtime">{tool.scope}</span>
+                    </div>
+                  ))
+                : <div className="dc-runtime">未获取 · 预览环境未运行 Tauri 命令</div>}
+            </div>
+          </div>
+        </div>
+      )}
       <h3>连接 Agent</h3>
       <div className="dc-group">
         <div className="dc-agent-tabs">
