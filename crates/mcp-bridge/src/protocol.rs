@@ -150,9 +150,12 @@ fn tool_properties(name: &str) -> &'static str {
         "device.list" | "get_capabilities" | "get_mirror_stats" => "\"serial\":{\"type\":\"string\"}",
         "device.info" | "device.screenshot" | "list_apps" | "get_device_logs"
         | "get_foreground_app" | "list_elements" => "\"serial\":{\"type\":\"string\"}",
-        "device.tap" | "double_tap" | "long_press" | "go_back" => {
+        "device.tap" | "double_tap" | "long_press" => {
             "\"serial\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}"
         }
+        "go_back" | "hide_keyboard" => "\"serial\":{\"type\":\"string\"}",
+        "press_key" => "\"serial\":{\"type\":\"string\"},\"keycode\":{\"type\":\"integer\"}",
+        "screen_power" => "\"serial\":{\"type\":\"string\"},\"on\":{\"type\":\"boolean\"}",
         "swipe" | "drag" => "\"serial\":{\"type\":\"string\"},\"fromX\":{\"type\":\"integer\"},\"fromY\":{\"type\":\"integer\"},\"toX\":{\"type\":\"integer\"},\"toY\":{\"type\":\"integer\"}",
         "pinch" => "\"serial\":{\"type\":\"string\"},\"scale\":{\"type\":\"number\"}",
         "input_text" | "set_clipboard" => "\"serial\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}",

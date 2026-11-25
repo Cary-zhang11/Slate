@@ -22,7 +22,8 @@ use crate::screenshot::capture_screenshot_to;
 use crate::service::CommandServiceState;
 use crate::video_surface::{
     device_console_native_key, device_console_native_scroll, device_console_native_text,
-    device_console_native_touch, device_console_rotate_device, NativeSurfaceState,
+    device_console_native_touch, device_console_rotate_device, device_console_set_screen_power,
+    NativeSurfaceState,
 };
 use device_console_session::approval::ApprovalDecision;
 
@@ -81,7 +82,7 @@ fn execute_tool(
                 .map_err(|e| format!("get_device_logs failed: {e}"))?;
             serde_json::to_value(view).map_err(|e| format!("serialize logs: {e}"))
         }
-        "device.screenshot" => {
+        "device.screenshot" | "take_screenshot" => {
             let view = capture_screenshot_to(data_dir, &serial()?)
                 .map_err(|e| format!("screenshot failed: {e}"))?;
             Ok(json!({
@@ -100,8 +101,10 @@ fn execute_tool(
         })),
         // Read-only but require Tauri State (generation / task ledger) not
         // available on the IPC thread.
-        "get_foreground_app" | "list_elements" => Err(
-            format!("{tool} requires a GUI snapshot generation; use the desktop UI")
+        "get_foreground_app" | "list_elements" | "get_element" | "wait_for_element"
+        | "get_device_issues" | "get_crash_reports" | "get_settings" | "get_location"
+        | "save_screenshot" => Err(
+            format!("{tool} requires GUI state or a dedicated command; use the desktop UI")
         ),
         "get_task" | "cancel_task" => Err(
             "task tools require a GUI session ledger; not available over IPC".to_string(),
@@ -111,7 +114,8 @@ fn execute_tool(
         ),
         // Mutating tools: approve via policy, then execute real commands.
         "device.tap" | "double_tap" | "long_press" | "swipe" | "drag" | "pinch" | "go_back"
-        | "input_text" | "set_clipboard" | "rotate_device" | "scroll" => {
+        | "input_text" | "set_clipboard" | "rotate_device" | "scroll" | "press_key"
+        | "hide_keyboard" | "screen_power" => {
             let scope = "device.write";
             let digest = format!("{tool}:{}", arguments);
             let service = app.state::<CommandServiceState>();
@@ -129,7 +133,10 @@ fn execute_tool(
         }
         "launch_app" | "stop_app" | "install_app" | "uninstall_app" | "open_url"
         | "open_settings" | "start_recording" | "stop_recording" | "connect_device"
-        | "request_control" | "request_human_action" | "release_control" | "batch_commands" => Err(
+        | "request_control" | "request_human_action" | "release_control" | "batch_commands"
+        | "tap_element" | "fill_element" | "scroll_to_element" | "set_setting"
+        | "set_location" | "clear_location" | "set_appearance" | "select_device"
+        | "reconnect_device" | "unpair_device" => Err(
             "mutating tool requires GUI command service lease; see approval queue in desktop UI".to_string(),
         ),
         other => Err(format!("tool not available over IPC: {other}")),
@@ -212,6 +219,19 @@ fn execute_input_tool(
         "go_back" => device_console_native_key(state.clone(), "down".to_string(), 4, 0)
             .and_then(|_| device_console_native_key(state, "up".to_string(), 4, 0))
             .unwrap_or(false),
+        "press_key" => {
+            let keycode = int("keycode")?;
+            device_console_native_key(state.clone(), "down".to_string(), keycode, 0)
+                .and_then(|_| device_console_native_key(state, "up".to_string(), keycode, 0))
+                .unwrap_or(false)
+        }
+        "hide_keyboard" => device_console_native_key(state.clone(), "down".to_string(), 111, 0)
+            .and_then(|_| device_console_native_key(state, "up".to_string(), 111, 0))
+            .unwrap_or(false),
+        "screen_power" => {
+            let on = arguments.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+            device_console_set_screen_power(state, on).unwrap_or(false)
+        }
         "input_text" | "set_clipboard" => {
             let text = arguments.get("text").and_then(|v| v.as_str()).ok_or("text is required")?;
             device_console_native_text(state, text.to_string()).unwrap_or(false)

@@ -66,6 +66,34 @@ impl ToolManifest {
             ("request_control", "control.grant"),
             ("request_human_action", "control.human"),
             ("release_control", "control.grant"),
+            // extended gestures + keyboard
+            ("scroll", "device.write"),
+            ("rotate_device", "device.write"),
+            ("press_key", "device.write"),
+            ("hide_keyboard", "device.write"),
+            ("screen_power", "device.write"),
+            // element-based actions (use snapshot refs)
+            ("tap_element", "device.write"),
+            ("fill_element", "device.write"),
+            ("wait_for_element", "device.read"),
+            ("scroll_to_element", "device.write"),
+            ("get_element", "device.read"),
+            // perception extras
+            ("take_screenshot", "device.read"),
+            ("save_screenshot", "device.read"),
+            ("get_device_issues", "device.read"),
+            ("get_crash_reports", "device.read"),
+            // system settings
+            ("get_settings", "device.read"),
+            ("set_setting", "device.write"),
+            ("get_location", "device.read"),
+            ("set_location", "device.write"),
+            ("clear_location", "device.write"),
+            ("set_appearance", "device.write"),
+            // device management
+            ("select_device", "device.write"),
+            ("reconnect_device", "device.write"),
+            ("unpair_device", "device.write"),
             // task
             ("get_task", "task.read"),
             ("cancel_task", "task.write"),
@@ -109,7 +137,7 @@ mod tests {
         let names = manifest.names();
         // Registry keeps insertion order; verify coverage + stability instead
         // of hard-coding 40+ names.
-        assert_eq!(names.len(), 39);
+        assert_eq!(names.len(), 62);
         // Registry exposes names in stable sorted order.
         assert_eq!(names[0], "batch_commands");
         let mut sorted = names.clone();
