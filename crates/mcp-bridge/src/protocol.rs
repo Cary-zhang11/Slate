@@ -187,7 +187,10 @@ pub fn json_escape(value: &str) -> String {
 pub fn initialize_response(id: &str, protocol: Option<&str>) -> String {
     let version = protocol.unwrap_or("2025-06-18");
     format!(
-        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"{}\",\"capabilities\":{{\"tools\":{{}}}},\"serverInfo\":{{\"name\":\"device-console\",\"version\":\"0.1.0\"}}}}}}",
+        // `listChanged: false` makes it explicit that this server never emits
+        // notifications/tools/list_changed: the tool surface is static, so a
+        // host that caches tools/list need not subscribe for updates.
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"protocolVersion\":\"{}\",\"capabilities\":{{\"tools\":{{\"listChanged\":false}}}},\"serverInfo\":{{\"name\":\"device-console\",\"version\":\"0.1.0\"}}}}}}",
         id,
         json_escape(version)
     )
@@ -458,7 +461,13 @@ impl BridgeSession {
                             structured
                         )
                     }
-                    Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
+                    // Tool *execution* failures — including a human denial or a
+                    // required-approval signal — are reported as a tool result
+                    // with `isError: true` per the MCP spec, NOT as a JSON-RPC
+                    // protocol error. This lets the host/agent see the denial
+                    // and react (e.g. retry after approval) instead of treating
+                    // it as a transport fault.
+                    Err(message) => tool_error_response(&id, &message),
                 },
             },
             // A request without an id is a notification (e.g.
@@ -480,6 +489,17 @@ impl Default for BridgeSession {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Tool-execution error surfaced as an MCP tool result with `isError: true`.
+/// The human-readable message stays in `content[].text` so a host shows it to
+/// the agent verbatim (e.g. `APPROVAL_REQUIRED: …` or a denial).
+pub fn tool_error_response(id: &str, message: &str) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}],\"isError\":true}}}}",
+        id,
+        quote_json(message)
+    )
 }
 
 /// Dispatch one JSON-RPC line to its response. Pure function so the entire
@@ -706,8 +726,11 @@ mod tests {
         assert!(init.contains("\"protocolVersion\""));
         let list = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"2","method":"tools/list"}"#);
         assert!(list.contains("slate_list"));
+        // Without a desktop backend the call is a *tool* error (isError, not a
+        // JSON-RPC protocol error) so hosts surface it to the agent.
         let call = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"slate_list","arguments":{}}}"#);
-        assert!(call.contains(&format!("\"code\":{ERR_TOOL_UNAVAILABLE}")));
+        assert!(call.contains("\"isError\":true"));
+        assert!(call.contains("desktop command service"));
         let ok = handle_line_with_backend(
             &manifest,
             r#"{"jsonrpc":"2.0","id":"5","method":"tools/call","params":{"name":"slate_list","arguments":{}}}"#,
@@ -726,5 +749,58 @@ mod tests {
         assert!(unknown.contains(&format!("\"code\":{ERR_METHOD}")));
         let invalid = handle_line(&manifest, "garbage");
         assert!(invalid.contains(&format!("\"code\":{ERR_PROTOCOL}")));
+    }
+
+    #[test]
+    fn human_denial_is_reported_as_tool_error_not_protocol_error() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let denied = handle_line_with_backend(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slate_uninstall_app","arguments":{"package":"x"}}}"#,
+            &|_, _| Err("tool denied by human; will not execute".to_string()),
+        );
+        // Result-shaped (not `error`), flagged isError, message preserved.
+        assert!(denied.contains("\"result\""));
+        assert!(!denied.contains("\"error\":{"));
+        assert!(denied.contains("\"isError\":true"));
+        assert!(denied.contains("denied by human"));
+    }
+
+    #[test]
+    fn approval_required_signal_reaches_the_agent() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let resp = handle_line_with_backend(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slate_uninstall_app","arguments":{}}}"#,
+            &|_, _| {
+                Err("APPROVAL_REQUIRED: request=req-1 expiresAt=99 · approve in GUI then retry"
+                    .to_string())
+            },
+        );
+        assert!(resp.contains("\"isError\":true"));
+        // The request id survives so the host can drive approval and retry.
+        assert!(resp.contains("req-1"));
+    }
+
+    #[test]
+    fn capabilities_do_not_advertise_list_changed() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let init = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":0,"method":"initialize"}"#);
+        // Static surface: hosts must not wait for tools/list_changed.
+        assert!(init.contains("\"tools\":{\"listChanged\":false}"));
+    }
+
+    #[test]
+    fn unknown_tool_is_not_a_silent_success() {
+        let manifest = ToolManifest::standard().expect("valid manifest");
+        let resp = handle_line_with_backend(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"slate_does_not_exist","arguments":{}}}"#,
+            &|_, _| panic!("backend must not run for unknown tools"),
+        );
+        // Unknown tool = protocol-level method error; the host must not think
+        // an unadvertised tool executed.
+        assert!(resp.contains("\"error\":{"));
+        assert!(resp.contains(&format!("\"code\":{ERR_METHOD}")));
     }
 }
