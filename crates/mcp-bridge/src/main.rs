@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use device_console_mcp_bridge::ipc::{call_tool, read_endpoint};
 use device_console_mcp_bridge::manifest::ToolManifest;
 use device_console_mcp_bridge::protocol::{
-    error_response, handle_line_with_backend, ERR_PROTOCOL,
+    argument_digest, error_response, extract_approval, handle_line_with_backend, ERR_PROTOCOL,
 };
 use device_console_mcp_bridge::stdio::LineFrameReader;
 
@@ -74,6 +74,15 @@ fn main() {
         for frame in frames {
             let text = String::from_utf8_lossy(&frame);
             let backend = |tool: &str, arguments: &str| -> Result<String, String> {
+                let approval = extract_approval(arguments);
+                eprintln!(
+                    "mcp audit: tool={tool} digest={} session={:?} lease={:?} gen={:?} expires={:?}",
+                    argument_digest(arguments),
+                    approval.session_id,
+                    approval.control_lease,
+                    approval.snapshot_generation,
+                    approval.approver_expires_at,
+                );
                 let token = token
                     .as_ref()
                     .ok_or_else(|| "desktop app is not running (no IPC token)".to_string())?;

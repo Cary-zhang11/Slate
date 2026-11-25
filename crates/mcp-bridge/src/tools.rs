@@ -1,8 +1,64 @@
+/// Whether a tool changes device/app state (affects approval requirements).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideEffect {
+    ReadOnly,
+    Mutating,
+}
+
+/// Whether an in-flight call can be cancelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cancellability {
+    NotApplicable,
+    Cancellable,
+    NonCancellable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolDefinition {
     name: String,
     description: String,
     required_scope: String,
+    side_effect: SideEffect,
+    cancellability: Cancellability,
+    /// Capability level declared by the host (e.g. "basic", "elevated").
+    capability: String,
+}
+
+impl ToolDefinition {
+    /// Derive annotations from scope: `*.read` → read-only; task tools are
+    /// cancellable; mutating scopes require a grant.
+    fn annotate(mut self) -> Self {
+        self.side_effect = if self.required_scope.ends_with(".read") {
+            SideEffect::ReadOnly
+        } else {
+            SideEffect::Mutating
+        };
+        self.cancellability = if self.name.starts_with("task.") || self.name == "cancel_task" {
+            Cancellability::Cancellable
+        } else if self.side_effect == SideEffect::ReadOnly {
+            Cancellability::NotApplicable
+        } else {
+            Cancellability::NonCancellable
+        };
+        self
+    }
+
+    pub fn with_capability(mut self, capability: impl Into<String>) -> Self {
+        self.capability = capability.into();
+        self
+    }
+
+    pub fn side_effect(&self) -> SideEffect {
+        self.side_effect
+    }
+
+    pub fn cancellability(&self) -> Cancellability {
+        self.cancellability
+    }
+
+    pub fn capability(&self) -> &str {
+        &self.capability
+    }
 }
 
 impl ToolDefinition {
@@ -27,11 +83,19 @@ impl ToolDefinition {
             name,
             description,
             required_scope,
-        })
+            side_effect: SideEffect::ReadOnly,
+            cancellability: Cancellability::NotApplicable,
+            capability: "basic".to_string(),
+        }
+        .annotate())
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
     pub fn required_scope(&self) -> &str {

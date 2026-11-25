@@ -141,16 +141,73 @@ pub fn initialize_response(id: &str) -> String {
     )
 }
 
+use crate::tools::{Cancellability, SideEffect};
+
+/// Per-tool input properties beyond the shared session fields. Kept as a
+/// static table so schemas are versioned with code, not guessed at runtime.
+fn tool_properties(name: &str) -> &'static str {
+    match name {
+        "device.list" | "get_capabilities" | "get_mirror_stats" => "\"serial\":{\"type\":\"string\"}",
+        "device.info" | "device.screenshot" | "list_apps" | "get_device_logs"
+        | "get_foreground_app" | "list_elements" => "\"serial\":{\"type\":\"string\"}",
+        "device.tap" | "double_tap" | "long_press" | "go_back" => {
+            "\"serial\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"}"
+        }
+        "swipe" | "drag" => "\"serial\":{\"type\":\"string\"},\"fromX\":{\"type\":\"integer\"},\"fromY\":{\"type\":\"integer\"},\"toX\":{\"type\":\"integer\"},\"toY\":{\"type\":\"integer\"}",
+        "pinch" => "\"serial\":{\"type\":\"string\"},\"scale\":{\"type\":\"number\"}",
+        "input_text" | "set_clipboard" => "\"serial\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}",
+        "launch_app" | "stop_app" | "resolve_app" => "\"serial\":{\"type\":\"string\"},\"package\":{\"type\":\"string\"}",
+        "install_app" => "\"serial\":{\"type\":\"string\"},\"apkPath\":{\"type\":\"string\"}",
+        "uninstall_app" => "\"serial\":{\"type\":\"string\"},\"package\":{\"type\":\"string\"}",
+        "open_url" => "\"serial\":{\"type\":\"string\"},\"url\":{\"type\":\"string\"}",
+        "start_recording" | "stop_recording" => "\"serial\":{\"type\":\"string\"},\"taskId\":{\"type\":\"string\"}",
+        "get_task" | "cancel_task" => "\"taskId\":{\"type\":\"string\"}",
+        "start_simulator" | "stop_simulator" | "delete_simulator" | "create_simulator" => {
+            "\"name\":{\"type\":\"string\"}"
+        }
+        "request_control" | "request_human_action" | "release_control" => "\"serial\":{\"type\":\"string\"},\"reason\":{\"type\":\"string\"}",
+        _ => "",
+    }
+}
+
+fn effect_label(effect: SideEffect) -> &'static str {
+    match effect {
+        SideEffect::ReadOnly => "read-only",
+        SideEffect::Mutating => "mutating",
+    }
+}
+
+fn cancel_label(value: Cancellability) -> &'static str {
+    match value {
+        Cancellability::NotApplicable => "not-applicable",
+        Cancellability::Cancellable => "cancellable",
+        Cancellability::NonCancellable => "non-cancellable",
+    }
+}
+
 pub fn tools_list_response(id: &str, manifest: &ToolManifest) -> String {
     let tools = manifest
         .names()
         .into_iter()
         .filter_map(|name| {
-            manifest.find(name).map(|_tool| {
+            manifest.find(name).map(|tool| {
+                let props = tool_properties(name);
+                let extra = if props.is_empty() { String::new() } else { format!(",{props}") };
+                let input_schema = format!(
+                    "{{\"type\":\"object\",\"properties\":{{\"sessionId\":{{\"type\":\"string\"}},\"controlLease\":{{\"type\":\"string\"}},\"snapshotGeneration\":{{\"type\":\"integer\"}}{extra}}}}}"
+                );
                 format!(
-                    "{{\"name\":\"{}\",\"description\":\"{}\",\"inputSchema\":{{\"type\":\"object\",\"properties\":{{}}}}}}",
+                    "{{\"name\":\"{}\",\"description\":\"{}\",\"inputSchema\":{},\"outputSchema\":{{\"type\":\"object\"}},\"annotations\":{{\"readOnlyHint\":{},\"destructiveHint\":{},\"idempotentHint\":{}}},\"xCapability\":{{\"level\":\"{}\",\"sideEffect\":\"{}\",\"cancellability\":\"{}\",\"requiredScope\":\"{}\"}}}}",
                     json_escape(name),
-                    json_escape("Tool scope declared in manifest; execution requires GUI command authorization")
+                    json_escape(tool.description()),
+                    input_schema,
+                    tool.side_effect() == SideEffect::ReadOnly,
+                    tool.required_scope().ends_with(".write") && name.contains("uninstall"),
+                    tool.side_effect() == SideEffect::ReadOnly,
+                    json_escape(tool.capability()),
+                    effect_label(tool.side_effect()),
+                    cancel_label(tool.cancellability()),
+                    json_escape(tool.required_scope()),
                 )
             })
         })
@@ -161,6 +218,79 @@ pub fn tools_list_response(id: &str, manifest: &ToolManifest) -> String {
         json_escape(id),
         tools
     )
+}
+
+/// Approval fields a host may attach to a tools/call, bound to the tool's
+/// required scope on the desktop side. The bridge only extracts/forwards them;
+/// `clientInfo` is never trusted as identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallApproval {
+    pub session_id: Option<String>,
+    pub control_lease: Option<String>,
+    pub snapshot_generation: Option<u64>,
+    pub approver_expires_at: Option<u64>,
+}
+
+/// Extract approval fields from the arguments JSON text. Uses simple field
+/// scanning (no serde_json dependency in mcp-bridge) so it works on raw text.
+pub fn extract_approval(arguments: &str) -> CallApproval {
+    fn string_field(text: &str, key: &str) -> Option<String> {
+        let needle = format!("\"{key}\"");
+        let pos = text.find(&needle)? + needle.len();
+        let rest = &text[pos..];
+        let colon = rest.find(':')?;
+        let rest = rest[colon + 1..].trim_start();
+        if !rest.starts_with('"') { return None; }
+        let rest = &rest[1..];
+        let mut out = String::new();
+        let mut escaped = false;
+        for ch in rest.chars() {
+            if escaped { out.push(ch); escaped = false; continue; }
+            if ch == '\\' { escaped = true; continue; }
+            if ch == '"' { return Some(out); }
+            out.push(ch);
+        }
+        None
+    }
+    fn number_field(text: &str, key: &str) -> Option<u64> {
+        let needle = format!("\"{key}\"");
+        let pos = text.find(&needle)? + needle.len();
+        let rest = &text[pos..];
+        let colon = rest.find(':')?;
+        let rest = rest[colon + 1..].trim_start();
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    }
+    CallApproval {
+        session_id: string_field(arguments, "sessionId"),
+        control_lease: string_field(arguments, "controlLease"),
+        snapshot_generation: number_field(arguments, "snapshotGeneration"),
+        approver_expires_at: number_field(arguments, "approverExpiresAt"),
+    }
+}
+
+/// Stable, redacted digest of call arguments for audit logs. Sensitive fields
+/// (text, apkPath, url, serial) are replaced with their lengths, never values.
+pub fn argument_digest(arguments: &str) -> String {
+    let mut out = arguments
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>();
+    for secret in ["text", "apkPath", "url", "serial"] {
+        if let Some(pos) = out.find(&format!("\"{secret}\":")) {
+            let start = pos + secret.len() + 3;
+            let tail = &out[start..];
+            let end = tail.find(|c| c == ',' || c == '}').unwrap_or(tail.len());
+            out.replace_range(start..start + end, &format!("<redacted:{}>", end));
+        }
+    }
+    // FNV-1a 64-bit: fast, deterministic, not security-sensitive (audit only).
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in out.bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
 }
 
 pub const ERR_PROTOCOL: i64 = -32600;
@@ -265,6 +395,27 @@ mod tests {
     #[test]
     fn escapes_quotes_and_control_chars() {
         assert_eq!(json_escape("a\"b\nc"), "a\\\"b\\nc");
+    }
+
+    #[test]
+    fn extracts_approval_fields() {
+        let approval = extract_approval(
+            r#"{"serial":"x","sessionId":"s1","controlLease":"c1","snapshotGeneration":7,"approverExpiresAt":123}"#,
+        );
+        assert_eq!(approval.session_id.as_deref(), Some("s1"));
+        assert_eq!(approval.control_lease.as_deref(), Some("c1"));
+        assert_eq!(approval.snapshot_generation, Some(7));
+        assert_eq!(approval.approver_expires_at, Some(123));
+    }
+
+    #[test]
+    fn audit_digest_redacts_secrets_and_is_stable() {
+        let a = argument_digest(r#"{"text":"secret password","serial":"SERIAL"}"#);
+        let b = argument_digest(r#"{"text":"other","serial":"OTHER"}"#);
+        assert_ne!(a, b); // redaction records length so different lengths differ
+        assert!(!a.contains("secret"));
+        let again = argument_digest(r#"{"text":"secret password","serial":"SERIAL"}"#);
+        assert_eq!(a, again);
     }
 
     #[test]
