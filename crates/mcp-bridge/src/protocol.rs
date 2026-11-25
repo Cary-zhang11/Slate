@@ -7,7 +7,7 @@ use crate::manifest::ToolManifest;
 pub enum RpcRequest {
     Initialize { id: String },
     ToolsList { id: String },
-    ToolsCall { id: String, name: String },
+    ToolsCall { id: String, name: String, arguments: String },
     Unknown { id: Option<String>, method: String },
     Invalid,
 }
@@ -42,6 +42,46 @@ fn json_string_field(line: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Extract a raw JSON value (object/array) following a top-level key.
+fn json_raw_field(line: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let pos = line.find(&needle)? + needle.len();
+    let rest = &line[pos..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    let open = rest.chars().next()?;
+    if open != '{' && open != '[' {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in rest.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(rest[..=idx].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn parse_request(line: &str) -> RpcRequest {
     let trimmed = line.trim();
     if !trimmed.starts_with('{') || !trimmed.contains("jsonrpc") {
@@ -57,13 +97,23 @@ pub fn parse_request(line: &str) -> RpcRequest {
         ("tools/list", Some(id)) => RpcRequest::ToolsList { id },
         ("tools/call", Some(id)) => {
             let name = json_string_field(trimmed, "name").unwrap_or_default();
-            RpcRequest::ToolsCall { id, name }
+            let arguments = json_raw_field(trimmed, "arguments").unwrap_or_else(|| "{}".to_string());
+            RpcRequest::ToolsCall {
+                id,
+                name,
+                arguments,
+            }
         }
         (method, id) => RpcRequest::Unknown {
             id,
             method: method.to_string(),
         },
     }
+}
+
+/// Wrap a JSON text as a JSON string literal (for MCP `content[].text`).
+fn quote_json(payload: &str) -> String {
+    format!("\"{}\"", json_escape(payload))
 }
 
 /// Escape a string for JSON output. Control characters are escaped so log/text
@@ -123,14 +173,33 @@ pub const ERR_TOOL_UNAVAILABLE: i64 = -32001;
 /// `tools/call` is rejected until the desktop command-service IPC exists:
 /// no unimplemented capability is presented as working.
 pub fn handle_line(manifest: &ToolManifest, line: &str) -> String {
+    handle_line_with_backend(manifest, line, &|_, _| {
+        Err("tool execution requires a connected desktop command service".to_string())
+    })
+}
+
+/// Dispatch with an IPC backend. The backend receives (tool name, arguments
+/// JSON) and returns either a JSON result or an error message.
+pub fn handle_line_with_backend(
+    manifest: &ToolManifest,
+    line: &str,
+    backend: &dyn Fn(&str, &str) -> Result<String, String>,
+) -> String {
     match parse_request(line) {
         RpcRequest::Initialize { id } => initialize_response(&id),
         RpcRequest::ToolsList { id } => tools_list_response(&id, manifest),
-        RpcRequest::ToolsCall { id, .. } => error_response(
-            Some(&id),
-            ERR_TOOL_UNAVAILABLE,
-            "tool execution requires a connected desktop command service",
-        ),
+        RpcRequest::ToolsCall {
+            id,
+            name,
+            arguments,
+        } => match backend(&name, &arguments) {
+            Ok(payload) => format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":\"{}\",\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}",
+                json_escape(&id),
+                quote_json(&payload)
+            ),
+            Err(message) => error_response(Some(&id), ERR_TOOL_UNAVAILABLE, &message),
+        },
         RpcRequest::Unknown { id, method } => error_response(
             id.as_deref(),
             ERR_METHOD,
@@ -167,7 +236,8 @@ mod tests {
             parse_request(r#"{"jsonrpc":"2.0","id":"2","method":"tools/call","params":{"name":"device.list"}}"#),
             RpcRequest::ToolsCall {
                 id: "2".to_string(),
-                name: "device.list".to_string()
+                name: "device.list".to_string(),
+                arguments: "{}".to_string()
             }
         );
     }
@@ -204,8 +274,15 @@ mod tests {
         assert!(init.contains("\"protocolVersion\""));
         let list = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"2","method":"tools/list"}"#);
         assert!(list.contains("device.list"));
-        let call = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"device.list"}}"#);
+        let call = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"device.list","arguments":{}}}"#);
         assert!(call.contains(&format!("\"code\":{ERR_TOOL_UNAVAILABLE}")));
+        let ok = handle_line_with_backend(
+            &manifest,
+            r#"{"jsonrpc":"2.0","id":"5","method":"tools/call","params":{"name":"device.list","arguments":{}}}"#,
+            &|name, _| Ok(format!("{{\"tool\":\"{name}\"}}")),
+        );
+        assert!(ok.contains("\"result\""));
+        assert!(ok.contains("device.list"));
         let unknown = handle_line(&manifest, r#"{"jsonrpc":"2.0","id":"4","method":"nope"}"#);
         assert!(unknown.contains(&format!("\"code\":{ERR_METHOD}")));
         let invalid = handle_line(&manifest, "garbage");

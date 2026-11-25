@@ -9,6 +9,7 @@ mod accessibility;
 mod app_control;
 mod device_discovery;
 mod device_logs;
+mod mcp_ipc;
 mod project_build;
 mod screenshot;
 mod service;
@@ -242,6 +243,11 @@ pub fn run() {
             video_surface::device_console_get_fallback_reason
         ])
         .setup(|app| {
+            // Start the loopback IPC server so MCP bridge can call read-only tools.
+            // The JoinHandle is intentionally detached; the listener stops with the process.
+            if let Err(error) = mcp_ipc::start_mcp_ipc(app.handle()) {
+                eprintln!("mcp ipc server failed to start: {error}");
+            }
             #[cfg(target_os = "windows")]
             video_surface::initialize_renderer_mode_from_env(&app.state::<video_surface::NativeSurfaceState>());
             #[cfg(target_os = "windows")]

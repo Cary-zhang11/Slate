@@ -44,14 +44,12 @@ fn timestamp_name() -> String {
 /// This is intentionally separate from the live WebCodecs preview: the preview
 /// is downscaled for responsiveness, while this is an on-demand original-size
 /// artifact. Raw device bytes are validated as PNG before being written.
-#[tauri::command]
-pub fn device_console_capture_screenshot(
-    app: tauri::AppHandle,
-    serial: String,
-) -> Result<ScreenshotView, String> {
-    validate_serial(&serial)?;
+/// Capture a screenshot into the given directory. AppHandle-free so it can be
+/// called from both the Tauri command and the IPC server thread.
+pub fn capture_screenshot_to(dir: &std::path::Path, serial: &str) -> Result<ScreenshotView, String> {
+    validate_serial(serial)?;
     let output = adb_command()
-        .args(["-s", &serial, "exec-out", "screencap", "-p"])
+        .args(["-s", serial, "exec-out", "screencap", "-p"])
         .output()
         .map_err(|error| format!("failed to run screencap: {error}"))?;
     if !output.status.success() {
@@ -61,11 +59,7 @@ pub fn device_console_capture_screenshot(
     let (width, height) = parse_png_size(&output.stdout)
         .ok_or_else(|| "screencap did not return a valid PNG".to_string())?;
 
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("app data dir unavailable: {error}"))?
-        .join("screenshots");
+    let dir = dir.join("screenshots");
     fs::create_dir_all(&dir).map_err(|error| format!("cannot create screenshot dir: {error}"))?;
     let path: PathBuf = dir.join(timestamp_name());
     fs::write(&path, &output.stdout)
@@ -84,6 +78,18 @@ pub fn device_console_capture_screenshot(
         height,
         bytes,
     })
+}
+
+#[tauri::command]
+pub fn device_console_capture_screenshot(
+    app: tauri::AppHandle,
+    serial: String,
+) -> Result<ScreenshotView, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("app data dir unavailable: {error}"))?;
+    capture_screenshot_to(&dir, &serial)
 }
 
 #[cfg(test)]

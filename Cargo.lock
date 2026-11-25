@@ -611,6 +611,7 @@ dependencies = [
  "device-console-session",
  "raw-window-handle",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "windows-sys 0.61.2",
@@ -646,6 +647,10 @@ version = "0.1.0"
 [[package]]
 name = "device-console-mcp-bridge"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "device-console-projects"
