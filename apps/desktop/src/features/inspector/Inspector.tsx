@@ -179,10 +179,23 @@ export function Inspector({ state, dispatch }: Props) {
       await uninstallApp(realSerial, packageName);
       pushEvent("uninstall_app", packageName);
       feedback(`已卸载 ${packageName}`);
+      setDeviceApps(prev => (prev ? prev.filter(name => name !== packageName) : prev));
     } catch (error) {
       feedback(`卸载失败 · ${String(error)}`);
     } finally {
       setAppBusy(null);
+    }
+  };
+
+  const refreshApps = async (quiet = false) => {
+    if (!realSerial) return;
+    try {
+      const apps = await listDeviceApps(realSerial);
+      setDeviceApps(apps);
+      setAppsError(null);
+      if (!quiet) feedback(`应用列表已刷新 · ${apps.length} 个第三方应用`);
+    } catch (error) {
+      setAppsError(String(error));
     }
   };
 
@@ -197,6 +210,8 @@ export function Inspector({ state, dispatch }: Props) {
       await installApp(realSerial, apkPath.trim());
       pushEvent("install_app", apkPath.trim());
       feedback(`已安装 ${apkPath.trim()}`);
+      setApkPath("");
+      await refreshApps(true);
     } catch (error) {
       feedback(`安装失败 · ${String(error)}`);
     } finally {
@@ -409,52 +424,82 @@ export function Inspector({ state, dispatch }: Props) {
   );
 
   const appsPane = () => {
-    if (realSerial && appsError) {
+    if (!realSerial) {
+      return (
+        <div className="dc-empty">
+          <span aria-hidden="true">◌</span>
+          <span>未选择设备</span>
+          <span className="dc-runtime">在左侧选择一台已连接设备</span>
+        </div>
+      );
+    }
+    if (appsError) {
       return (
         <div className="dc-empty">
           <span aria-hidden="true">!</span>
           <span>读取应用列表失败</span>
           <span className="dc-runtime">{appsError}</span>
+          <button type="button" className="dc-small-button" onClick={() => void refreshApps()}>重试</button>
         </div>
       );
     }
-    if (realSerial && deviceApps) {
-      if (deviceApps.length === 0) {
-        return (
+    if (!deviceApps) {
+      return (
+        <div className="dc-empty">
+          <span aria-hidden="true">◌</span>
+          <span>正在读取应用…</span>
+          <span className="dc-runtime">{realSerial} · 读取第三方应用列表中</span>
+        </div>
+      );
+    }
+    return (
+      <>
+        <div className="dc-pane-toolbar">
+          <span>第三方应用 · {deviceApps.length} 个</span>
+          <button
+            type="button"
+            className="dc-round"
+            aria-label="刷新应用列表"
+            title="刷新应用列表"
+            onClick={() => void refreshApps()}
+          >
+            <Icon name="rotate" size={14} />
+          </button>
+        </div>
+        <div className="dc-group">
+          <div className="dc-row">
+            <label htmlFor="dc-apk-path">安装 APK</label>
+            <input
+              id="dc-apk-path"
+              value={apkPath}
+              placeholder="本机 .apk 绝对路径"
+              onChange={event => setApkPath(event.target.value)}
+            />
+            <button
+              type="button"
+              className="dc-small-button"
+              disabled={appBusy !== null || !apkPath.trim()}
+              onClick={() => void handleInstall()}
+            >{appBusy === "install" ? "安装中…" : "安装"}</button>
+          </div>
+        </div>
+        {deviceApps.length === 0 ? (
           <div className="dc-empty">
             <span aria-hidden="true">◌</span>
             <span>设备没有第三方应用</span>
             <span className="dc-runtime">{realSerial} · 系统应用不计入</span>
           </div>
-        );
-      }
-      return (
-        <>
-          <h3>真实设备 · 第三方应用</h3>
-          <div className="dc-group">
-            <div className="dc-row">
-              <label htmlFor="dc-apk-path">安装 APK</label>
-              <input
-                id="dc-apk-path"
-                value={apkPath}
-                placeholder="本机 .apk 绝对路径"
-                onChange={event => setApkPath(event.target.value)}
-              />
-            </div>
-            <div className="dc-row">
-              <button
-                type="button"
-                className="dc-small-button"
-                disabled={appBusy !== null || !apkPath.trim()}
-                onClick={() => void handleInstall()}
-              >{appBusy === "install" ? "安装中…" : "安装"}</button>
-            </div>
-          </div>
+        ) : (
           <div className="dc-app-list">
             {deviceApps.map(packageName => (
               <div key={packageName} className="dc-app-row">
-                <span className="dc-app-tile" aria-hidden="true">应</span>
-                <span className="dc-app-row-name"><strong>{packageName}</strong><small>{realSerial}</small></span>
+                <span className="dc-app-tile" aria-hidden="true">
+                  {packageName.split(".").pop()?.slice(0, 1).toUpperCase() || "应"}
+                </span>
+                <span className="dc-app-row-name">
+                  <strong>{packageName.split(".").pop() || packageName}</strong>
+                  <small>{packageName}</small>
+                </span>
                 <span className="dc-app-actions">
                   <button
                     type="button"
@@ -478,17 +523,8 @@ export function Inspector({ state, dispatch }: Props) {
               </div>
             ))}
           </div>
-        </>
-      );
-    }
-    return (
-      <div className="dc-empty">
-        <span aria-hidden="true">◌</span>
-        <span>{realSerial ? "正在读取应用…" : "未选择设备"}</span>
-        <span className="dc-runtime">
-          {realSerial ? "读取设备第三方应用列表中" : "在左侧选择一台已连接设备"}
-        </span>
-      </div>
+        )}
+      </>
     );
   };
 
@@ -517,28 +553,43 @@ export function Inspector({ state, dispatch }: Props) {
         <div className="dc-empty">
           <span aria-hidden="true">◌</span>
           <span>设备日志需要真实设备连接</span>
+          <span className="dc-runtime">在左侧选择一台已连接设备</span>
         </div>
       )}
       {realSerial && (
         <>
-          <h3>真实设备 · logcat</h3>
+          <div className="dc-pane-toolbar">
+            <span>logcat · {realSerial}</span>
+            <button
+              type="button"
+              className="dc-small-button"
+              disabled={logBusy}
+              onClick={() => void handleReadLogs()}
+            >
+              {logBusy ? "读取中…" : logView ? "重新读取" : "读取日志"}
+            </button>
+          </div>
           <div className="dc-group">
             <div className="dc-row">
               <label htmlFor="dc-log-filter">过滤标签</label>
               <input
                 id="dc-log-filter"
                 value={logFilter}
-                placeholder="可留空"
+                placeholder="如 AndroidRuntime，可留空"
                 onChange={event => setLogFilter(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key === "Enter" && !logBusy) void handleReadLogs();
+                }}
               />
             </div>
-            <div className="dc-row">
-              <span>{realSerial} · 最近 300 行</span>
-              <button type="button" className="dc-small-button" disabled={logBusy} onClick={() => void handleReadLogs()}>
-                {logBusy ? "读取中…" : "读取日志"}
-              </button>
-            </div>
           </div>
+          {!logView && !logBusy && (
+            <div className="dc-empty">
+              <span aria-hidden="true">◌</span>
+              <span>尚未读取日志</span>
+              <span className="dc-runtime">点击「读取日志」抓取最近 300 行 logcat，崩溃行会高亮</span>
+            </div>
+          )}
           {logView && (
             <>
               <div className="dc-runtime">
@@ -629,85 +680,106 @@ export function Inspector({ state, dispatch }: Props) {
     }
   };
 
-  const projectsPane = () => (
-    <>
-      <h3>项目 · 真实构建</h3>
-      <div className="dc-group">
-        <div className="dc-row">
-          <label htmlFor="dc-project-path">项目目录</label>
-          <input
-            id="dc-project-path"
-            value={projectPath}
-            placeholder="D:\Projects\MyApp"
-            onChange={event => setProjectPath(event.target.value)}
-          />
-        </div>
-        <div className="dc-row">
-          <button type="button" className="dc-small-button" disabled={buildBusy || !projectPath.trim()} onClick={() => void handleInspectProject()}>
-            {buildBusy ? "检查中…" : "静态检查"}
-          </button>
-          <span className="dc-runtime">只读取标记文件 · 不执行脚本</span>
-        </div>
-      </div>
-      {projectPlan && (
-        <>
-          <div className="dc-group">
-            {infoRow("类型", projectPlan.kind)}
-            {infoRow("路径", projectPlan.path)}
-            <div className="dc-row">
-              <label htmlFor="dc-project-task">构建任务</label>
-              <select id="dc-project-task" value={projectTask} onChange={event => setProjectTask(event.target.value)}>
-                {(projectPlan.tasks.length ? projectPlan.tasks : ["assembleDebug", "installDebug"]).map(task => (
-                  <option key={task} value={task}>{task}</option>
-                ))}
-              </select>
-            </div>
-            <div className="dc-row">
-              <label htmlFor="dc-project-trust">信任此项目并执行脚本</label>
-              <input id="dc-project-trust" type="checkbox" checked={projectTrusted} onChange={event => setProjectTrusted(event.target.checked)} />
-            </div>
-          </div>
-          <p className="dc-build-note">构建将在项目目录内运行 gradlew，参数固定；取消仅结束本应用启动的进程树。当前仅 Gradle；Xcode 未接入。</p>
+  const projectsPane = () => {
+    const stepDone = (index: number) =>
+      index < (projectPlan ? (buildRun ? 4 : projectTrusted ? 2 : 1) : 0);
+    return (
+      <>
+        <div className="dc-group">
           <div className="dc-row">
-            <button type="button" className="dc-small-button primary" disabled={buildBusy || !projectTrusted} onClick={() => void handleBuildProject()}>
-              {buildBusy ? "构建中…" : "执行构建"}
-            </button>
-            <button type="button" className="dc-small-button" disabled={!buildBusy} onClick={() => void handleCancelBuild()}>
-              取消构建
-            </button>
+            <label htmlFor="dc-project-path">项目目录</label>
+            <input
+              id="dc-project-path"
+              value={projectPath}
+              placeholder="D:\Projects\MyApp"
+              onChange={event => setProjectPath(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !buildBusy && projectPath.trim()) void handleInspectProject();
+              }}
+            />
             <button
               type="button"
-              className="dc-small-button"
-              disabled={buildBusy || !realSerial || !(buildRun?.artifact || buildRun?.artifactFiles?.length)}
-              onClick={() => void handleInstallBuild()}
+              className="dc-small-button primary"
+              disabled={buildBusy || !projectPath.trim()}
+              onClick={() => void handleInspectProject()}
             >
-              安装到设备
+              {buildBusy && !projectPlan ? "检查中…" : "静态检查"}
             </button>
           </div>
-          {buildRun && (
-            <>
-              <div className="dc-runtime">
-                {buildRun.phase} · {buildRun.success ? "构建成功" : "构建失败"} · 有界日志 {buildRun.lines.length} 行{buildRun.dropped ? ` · 丢弃 ${buildRun.dropped} 行` : ""} · 任务 {buildRun.taskId}
+        </div>
+
+        {!projectPlan && (
+          <div className="dc-empty">
+            <span aria-hidden="true">◌</span>
+            <span>输入 Android 项目目录后点「静态检查」</span>
+            <span className="dc-runtime">只读取标记文件识别项目类型 · 不执行任何脚本</span>
+          </div>
+        )}
+
+        {projectPlan && (
+          <>
+            <div className="dc-group">
+              {infoRow("类型", projectPlan.kind)}
+              {infoRow("路径", projectPlan.path)}
+              <div className="dc-row">
+                <label htmlFor="dc-project-task">构建任务</label>
+                <select id="dc-project-task" value={projectTask} onChange={event => setProjectTask(event.target.value)}>
+                  {(projectPlan.tasks.length ? projectPlan.tasks : ["assembleDebug", "installDebug"]).map(task => (
+                    <option key={task} value={task}>{task}</option>
+                  ))}
+                </select>
               </div>
-              {buildRun.artifact && <div className="dc-runtime">候选产物：{buildRun.artifact}</div>}
-              <div className="dc-log-preview">
-                {buildRun.lines.map((line, index) => (
-                  <div key={index} className="dc-log-row" title={line}>{line}</div>
-                ))}
+              <div className="dc-row">
+                <label htmlFor="dc-project-trust">信任此项目并执行脚本</label>
+                <input id="dc-project-trust" type="checkbox" checked={projectTrusted} onChange={event => setProjectTrusted(event.target.checked)} />
               </div>
-            </>
-          )}
-        </>
-      )}
-      <ol className="dc-build-steps">
-        {["静态检查项目", "用户显式信任", "执行构建脚本", "核对产物并安装到设备"].map((label, index) => (
-          <li key={label} className={index < (projectPlan ? (buildRun ? 4 : (projectTrusted ? 2 : 1)) : 0) ? "done" : ""}>
-            <span aria-hidden="true">{index < (projectPlan ? (buildRun ? 4 : (projectTrusted ? 2 : 1)) : 0) ? "✓" : "○"}</span>{label}
-          </li>
-        ))}
-      </ol>
-    </>
-  );
+            </div>
+            <p className="dc-build-note">构建将在项目目录内运行 gradlew，参数固定；取消仅结束本应用启动的进程树。当前仅 Gradle；Xcode 未接入。</p>
+            <div className="dc-row dc-build-actions">
+              <button type="button" className="dc-small-button primary" disabled={buildBusy || !projectTrusted} onClick={() => void handleBuildProject()}>
+                {buildBusy ? "构建中…" : "执行构建"}
+              </button>
+              <button type="button" className="dc-small-button" disabled={!buildBusy} onClick={() => void handleCancelBuild()}>
+                取消构建
+              </button>
+              <button
+                type="button"
+                className="dc-small-button"
+                disabled={buildBusy || !realSerial || !(buildRun?.artifact || buildRun?.artifactFiles?.length)}
+                onClick={() => void handleInstallBuild()}
+              >
+                安装到设备
+              </button>
+            </div>
+            {buildRun && (
+              <>
+                <div className="dc-runtime">
+                  {buildRun.phase} · {buildRun.success ? "构建成功" : "构建失败"} · 有界日志 {buildRun.lines.length} 行{buildRun.dropped ? ` · 丢弃 ${buildRun.dropped} 行` : ""} · 任务 {buildRun.taskId}
+                </div>
+                {buildRun.artifact && <div className="dc-runtime">候选产物：{buildRun.artifact}</div>}
+                <div className="dc-log-preview">
+                  {buildRun.lines.map((line, index) => (
+                    <div key={index} className="dc-log-row" title={line}>{line}</div>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        <div className="dc-group dc-steps-card">
+          <div className="dc-row dc-steps-head"><span>构建流程</span></div>
+          <ol className="dc-build-steps">
+            {["静态检查项目", "用户显式信任", "执行构建脚本", "核对产物并安装到设备"].map((label, index) => (
+              <li key={label} className={stepDone(index) ? "done" : ""}>
+                <span aria-hidden="true">{stepDone(index) ? "✓" : "○"}</span>{label}
+              </li>
+            ))}
+          </ol>
+        </div>
+      </>
+    );
+  };
 
   const copyConfig = () => {
     const writer = navigator.clipboard?.writeText;

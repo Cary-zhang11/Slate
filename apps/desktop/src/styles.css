@@ -771,3 +771,33 @@ body {
 }
 .dc-screen-empty strong { font-size: 13px; color: var(--dc-ink); font-weight: 600; }
 .dc-screen-empty-hint { font-size: 11px; line-height: 1.5; max-width: 240px; }
+
+/* 面板工具条：标题 + 操作按钮 */
+.dc-pane-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 2px 2px 10px;
+  color: var(--dc-soft);
+  font-size: 12px;
+}
+.dc-pane-toolbar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 刷新旋转动画 */
+.dc-spin { animation: dc-spin 0.9s linear infinite; }
+@keyframes dc-spin { to { transform: rotate(360deg); } }
+
+/* 构建流程步骤卡 */
+.dc-steps-card { padding-bottom: 8px; }
+.dc-steps-head { border-bottom: 0; min-height: 30px; padding-top: 8px; color: var(--dc-soft); font-size: 12px; }
+.dc-steps-card .dc-build-steps { margin: 0 0 6px; }
+.dc-build-actions { flex-wrap: wrap; }
+.dc-build-actions .dc-small-button { flex: 0 0 auto; }
+
+/* AVD 行可选中 */
+.dc-device-avd[role="button"] { cursor: pointer; }
+.dc-device-avd[role="button"]:hover { background: color-mix(in srgb, var(--dc-selected) 50%, transparent); }
+
+/* 空态里的操作按钮 */
+.dc-empty .dc-small-button { margin-top: 4px; }

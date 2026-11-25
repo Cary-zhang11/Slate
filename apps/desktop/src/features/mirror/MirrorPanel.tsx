@@ -220,6 +220,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
     );
   };
 
+  // 投屏中切换左侧设备 → 自动把镜像切到新设备（停旧流、起新流）。
+  const switchingRef = useRef(false);
+  useEffect(() => {
+    const target = state.selectedSerial;
+    if (!embedded || !target || target === serialRef.current || switchingRef.current) return;
+    switchingRef.current = true;
+    feedback(`正在切换到设备 ${target} …`);
+    void (async () => {
+      try {
+        await stopRealDevice();
+        await embedRealDevice();
+      } finally {
+        switchingRef.current = false;
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.selectedSerial, embedded]);
+
   const nativePoint = (event: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
     const width = videoSession?.width ?? videoStats?.width ?? 1080;
     const height = videoSession?.height ?? videoStats?.height ?? 2340;
