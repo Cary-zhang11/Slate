@@ -598,6 +598,62 @@ fn adb_input_fallback(
     Ok(true)
 }
 
+#[cfg(test)]
+mod coverage_tests {
+    use device_console_mcp_bridge::coverage;
+    use device_console_mcp_bridge::manifest::{internal_name, ToolManifest};
+
+    /// Derive the dispatched internal names by scanning this source. The
+    /// dispatch table is a `match tool { "name" => .. }`, so a tool is
+    /// "handled" iff its internal name appears as a quoted literal. This keeps
+    /// the check mechanical: a manifest tool with no dispatch branch surfaces
+    /// as `unhandled` instead of shipping as a callable empty shell.
+    fn handled_internal_names() -> Vec<String> {
+        let source = include_str!("mcp_ipc.rs");
+        let manifest = ToolManifest::standard().expect("manifest");
+        let mut handled = Vec::new();
+        for name in manifest.names() {
+            let internal = internal_name(name).to_string();
+            if source.contains(&format!("\"{internal}\"")) && !handled.contains(&internal) {
+                handled.push(internal);
+            }
+        }
+        handled
+    }
+
+    fn report() -> coverage::CoverageReport {
+        let manifest = ToolManifest::standard().expect("manifest");
+        let handled = handled_internal_names();
+        let handled_refs: Vec<&str> = handled.iter().map(String::as_str).collect();
+        coverage::build_report(&manifest, &handled_refs)
+    }
+
+    #[test]
+    fn every_declared_tool_has_a_dispatch_branch() {
+        let report = report();
+        assert!(
+            report.is_consistent(),
+            "MCP manifest/dispatch drift detected:\n{}",
+            report.render_text()
+        );
+        assert_eq!(report.total(), 62, "manifest tool count changed");
+        assert_eq!(report.handled_count(), 62, "not every tool is dispatched");
+    }
+
+    #[test]
+    fn coverage_report_is_written_when_requested() {
+        // Regenerate the checked-in report with `SLATE_UPDATE_COVERAGE=1`.
+        if std::env::var("SLATE_UPDATE_COVERAGE").is_ok() {
+            let report = report();
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../docs/compatibility");
+            std::fs::create_dir_all(&dir).expect("create coverage dir");
+            std::fs::write(dir.join("mcp-tool-coverage.txt"), report.render_text())
+                .expect("write coverage report");
+        }
+    }
+}
+
 fn handle_client<S: std::io::Read + std::io::Write>(
     app: &tauri::AppHandle,
     stream: S,

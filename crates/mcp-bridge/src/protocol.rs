@@ -225,6 +225,20 @@ fn tool_properties(name: &str) -> &'static str {
     }
 }
 
+/// Full inputSchema object for an internal tool name. Shared by `tools/list`
+/// and the coverage report so the published schema never drifts between them.
+pub fn tool_input_schema(internal: &str) -> String {
+    let props = tool_properties(internal);
+    let extra = if props.is_empty() {
+        String::new()
+    } else {
+        format!(",{props}")
+    };
+    format!(
+        "{{\"type\":\"object\",\"properties\":{{\"sessionId\":{{\"type\":\"string\"}},\"controlLease\":{{\"type\":\"string\"}},\"snapshotGeneration\":{{\"type\":\"integer\"}}{extra}}}}}"
+    )
+}
+
 fn effect_label(effect: SideEffect) -> &'static str {
     match effect {
         SideEffect::ReadOnly => "read-only",
@@ -246,11 +260,7 @@ pub fn tools_list_response(id: &str, manifest: &ToolManifest) -> String {
         .into_iter()
         .filter_map(|name| {
             manifest.find(name).map(|tool| {
-                let props = tool_properties(internal_name(name));
-                let extra = if props.is_empty() { String::new() } else { format!(",{props}") };
-                let input_schema = format!(
-                    "{{\"type\":\"object\",\"properties\":{{\"sessionId\":{{\"type\":\"string\"}},\"controlLease\":{{\"type\":\"string\"}},\"snapshotGeneration\":{{\"type\":\"integer\"}}{extra}}}}}"
-                );
+                let input_schema = tool_input_schema(internal_name(name));
                 format!(
                     "{{\"name\":\"{}\",\"description\":\"{}\",\"inputSchema\":{},\"outputSchema\":{{\"type\":\"object\"}},\"annotations\":{{\"readOnlyHint\":{},\"destructiveHint\":{},\"idempotentHint\":{}}},\"xCapability\":{{\"level\":\"{}\",\"sideEffect\":\"{}\",\"cancellability\":\"{}\",\"requiredScope\":\"{}\"}}}}",
                     json_escape(name),
