@@ -1,7 +1,5 @@
 import { useEffect, useState, type Dispatch, type ReactElement } from "react";
 import {
-  APP_ROWS,
-  DEVICES,
   TABS,
   type AgentKind,
   type Appearance,
@@ -10,7 +8,7 @@ import {
   type InspectorTab
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
-import { listDeviceApps, listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
+import { listDeviceApps, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
 import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../hooks/useAppControl";
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
@@ -28,7 +26,6 @@ interface Props {
 export function Inspector({ state, dispatch }: Props) {
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
   const [tools, setTools] = useState<ToolManifestView | null>(null);
-  const [realSerial, setRealSerial] = useState<string | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
   const [deviceApps, setDeviceApps] = useState<string[] | null>(null);
   const [appsError, setAppsError] = useState<string | null>(null);
@@ -61,27 +58,34 @@ export function Inspector({ state, dispatch }: Props) {
     readTools().then(value => {
       if (!cancelled) setTools(value);
     });
-    listDevices().then(devices => {
-      if (cancelled) return;
-      const usable = devices.find(device => device.usable);
-      if (!usable) return;
-      setRealSerial(usable.serial);
-      void readDeviceInfo(usable.serial).then(info => {
-        if (!cancelled) setDeviceInfo(info);
-      });
-      void listDeviceApps(usable.serial).then(
-        apps => {
-          if (!cancelled) setDeviceApps(apps);
-        },
-        error => {
-          if (!cancelled) setAppsError(String(error));
-        }
-      );
-    });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // 跟随左侧选中的真实设备，重新读取设备信息与第三方应用列表。
+  useEffect(() => {
+    const serial = state.selectedSerial;
+    setDeviceInfo(null);
+    setDeviceApps(null);
+    setAppsError(null);
+    if (!serial) return;
+    let cancelled = false;
+    void readDeviceInfo(serial).then(info => {
+      if (!cancelled) setDeviceInfo(info);
+    });
+    void listDeviceApps(serial).then(
+      apps => {
+        if (!cancelled) setDeviceApps(apps);
+      },
+      error => {
+        if (!cancelled) setAppsError(String(error));
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [state.selectedSerial]);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,9 +116,10 @@ export function Inspector({ state, dispatch }: Props) {
     return () => { cancelled = true; };
   }, []);
 
-  const device = DEVICES[state.deviceKey];
-  const isIos = !["android", "avd"].includes(state.deviceKey);
+  const realSerial = state.selectedSerial;
   const feedback = (value: string) => dispatch({ type: "feedback", value });
+  const pushEvent = (name: string, detail: string, time = "刚完成") =>
+    dispatch({ type: "push-event", value: { name, detail, time } });
 
   const handleAccessibility = async () => {
     if (!realSerial || snapshotBusy) {
@@ -143,6 +148,7 @@ export function Inspector({ state, dispatch }: Props) {
         return;
       }
       await launchApp(realSerial, packageName);
+      pushEvent("launch_app", packageName);
       feedback(`已启动 ${target.component}`);
     } catch (error) {
       feedback(`启动失败 · ${String(error)}`);
@@ -156,6 +162,7 @@ export function Inspector({ state, dispatch }: Props) {
     setAppBusy(packageName);
     try {
       await stopApp(realSerial, packageName);
+      pushEvent("stop_app", packageName);
       feedback(`已结束 ${packageName}`);
     } catch (error) {
       feedback(`结束失败 · ${String(error)}`);
@@ -170,6 +177,7 @@ export function Inspector({ state, dispatch }: Props) {
     setAppBusy(packageName);
     try {
       await uninstallApp(realSerial, packageName);
+      pushEvent("uninstall_app", packageName);
       feedback(`已卸载 ${packageName}`);
     } catch (error) {
       feedback(`卸载失败 · ${String(error)}`);
@@ -187,6 +195,7 @@ export function Inspector({ state, dispatch }: Props) {
     setAppBusy("install");
     try {
       await installApp(realSerial, apkPath.trim());
+      pushEvent("install_app", apkPath.trim());
       feedback(`已安装 ${apkPath.trim()}`);
     } catch (error) {
       feedback(`安装失败 · ${String(error)}`);
@@ -326,36 +335,34 @@ export function Inspector({ state, dispatch }: Props) {
 
   const infoPane = () => (
     <>
-      <h3>设备</h3>
-      <div className="dc-group">
-        {infoRow("名称", device.name)}
-        {infoRow("型号", device.model)}
-        {infoRow("系统", device.os)}
-        {infoRow("制造商", device.manufacturer)}
-        {infoRow("连接", device.transport)}
-        {infoRow("显示", device.size)}
-      </div>
-      {deviceInfo && (
+      {!realSerial && (
+        <div className="dc-empty">
+          <span aria-hidden="true">◌</span>
+          <span>未选择设备</span>
+          <span className="dc-runtime">在左侧设备列表选择一台已连接设备</span>
+        </div>
+      )}
+      {realSerial && (
         <>
-          <h3>真实设备 · ADB</h3>
+          <h3>设备 · ADB</h3>
           <div className="dc-group">
-            {infoRow("序列号", realSerial ?? "未知")}
-            {infoRow("型号", deviceInfo.model ?? "未读取")}
-            {infoRow("Android", deviceInfo.release ?? "未读取")}
-            {infoRow("API", deviceInfo.apiLevel ?? "未读取")}
-            {infoRow("ABI", deviceInfo.abi ?? "未读取")}
-            {infoRow("密度", deviceInfo.density ?? "未读取")}
+            {infoRow("序列号", realSerial)}
+            {infoRow("型号", deviceInfo?.model ?? "未读取")}
+            {infoRow("Android", deviceInfo?.release ?? "未读取")}
+            {infoRow("API", deviceInfo?.apiLevel ?? "未读取")}
+            {infoRow("ABI", deviceInfo?.abi ?? "未读取")}
+            {infoRow("密度", deviceInfo?.density ?? "未读取")}
             {infoRow(
               "分辨率",
-              deviceInfo.width && deviceInfo.height
+              deviceInfo?.width && deviceInfo?.height
                 ? `${deviceInfo.width} × ${deviceInfo.height}`
                 : "未读取"
             )}
             {infoRow(
               "电量",
-              deviceInfo.batteryLevel !== null ? `${deviceInfo.batteryLevel}%` : "未读取"
+              deviceInfo && deviceInfo.batteryLevel !== null ? `${deviceInfo.batteryLevel}%` : "未读取"
             )}
-            {infoRow("方向", deviceInfo.rotation ?? "未读取")}
+            {infoRow("方向", deviceInfo?.rotation ?? "未读取")}
           </div>
           <div className="dc-group">
             <div className="dc-row">
@@ -387,14 +394,6 @@ export function Inspector({ state, dispatch }: Props) {
           </div>
         </>
       )}
-      <h3>会话</h3>
-      <div className="dc-group">
-        {infoRow("引擎", device.engine)}
-        {infoRow("镜像", device.mirror)}
-        {infoRow("编码", device.codec)}
-        {infoRow("输入", "未连接 · 演示")}
-        {infoRow("状态", "演示")}
-      </div>
       <h3>宿主能力</h3>
       <div className="dc-group">
         {capabilities.length
@@ -406,25 +405,10 @@ export function Inspector({ state, dispatch }: Props) {
             )
           : infoRow("后端", "未获取 · 预览环境未运行 Tauri 命令")}
       </div>
-      <div className="dc-group">
-        <div className="dc-row">
-          <button type="button" className="dc-small-button" onClick={() => feedback(`已演示重新连接 ${device.name} · 未连接真实设备`)}>重新连接</button>
-          <button type="button" className="dc-link" onClick={() => feedback(`${device.name}：无线配对与连接入口 · 演示`)}>无线连接</button>
-        </div>
-      </div>
     </>
   );
 
   const appsPane = () => {
-    if (realSerial && isIos) {
-      return (
-        <div className="dc-empty">
-          <span aria-hidden="true">◌</span>
-          <span>当前设备为 iOS · 应用列表尚未接入</span>
-          <span className="dc-runtime">{realSerial}</span>
-        </div>
-      );
-    }
     if (realSerial && appsError) {
       return (
         <div className="dc-empty">
@@ -498,20 +482,13 @@ export function Inspector({ state, dispatch }: Props) {
       );
     }
     return (
-      <>
-        <div className="dc-runtime">演示数据 · 未连接真实设备</div>
-        <div className="dc-app-list">
-          {APP_ROWS.map(app => {
-            const bundleId = isIos ? app.ios : app.bundleId;
-            return (
-              <button key={bundleId} type="button" className="dc-app-row" onClick={() => dispatch({ type: "launch-app", value: app.name })}>
-                <span className="dc-app-tile" aria-hidden="true">{app.icon}</span>
-                <span><strong>{app.name}</strong><small>{bundleId}</small></span>
-              </button>
-            );
-          })}
-        </div>
-      </>
+      <div className="dc-empty">
+        <span aria-hidden="true">◌</span>
+        <span>{realSerial ? "正在读取应用…" : "未选择设备"}</span>
+        <span className="dc-runtime">
+          {realSerial ? "读取设备第三方应用列表中" : "在左侧选择一台已连接设备"}
+        </span>
+      </div>
     );
   };
 

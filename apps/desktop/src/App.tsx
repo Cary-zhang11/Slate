@@ -5,7 +5,7 @@ import { DeviceList } from "./features/devices/DeviceList";
 import { Inspector } from "./features/inspector/Inspector";
 import { MirrorPanel } from "./features/mirror/MirrorPanel";
 import { readAppStatus, type AppStatus } from "./hooks/useAppStatus";
-import { consoleReducer, initialState, type HostPreview } from "./consoleState";
+import { consoleReducer, initialState } from "./consoleState";
 
 const FALLBACK_STATUS: AppStatus = {
   name: "Device Console",
@@ -53,12 +53,6 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!state.building) return;
-    const timer = window.setInterval(() => dispatch({ type: "build-tick" }), 550);
-    return () => window.clearInterval(timer);
-  }, [state.building]);
-
   const workspaceClass = [
     "dc-workspace",
     state.sideHidden ? "dc-side-hidden" : "",
@@ -80,15 +74,6 @@ export default function App() {
           <span>{status.name}</span>
         </div>
         <div className="dc-platform">
-          <span>预览平台</span>
-          <select
-            aria-label="预览平台"
-            value={state.platform}
-            onChange={event => dispatch({ type: "platform", value: event.target.value as HostPreview })}
-          >
-            <option value="windows">Windows</option>
-            <option value="mac">macOS</option>
-          </select>
           <div className="dc-window-controls">
             <button type="button" aria-label="最小化" title="最小化" onClick={() => void invoke("device_console_minimize_window")}>−</button>
             <button type="button" aria-label="最大化" title="最大化" onClick={() => void appWindow.toggleMaximize()}>□</button>
@@ -110,7 +95,6 @@ export default function App() {
         <span data-feedback aria-live="polite">{state.feedback}</span>
         <span data-magnification>{state.zoom === 1 ? "适应窗口" : `${Math.round(state.zoom * 100)}%`}</span>
       </div>
-      <div className="dc-phase">阶段：{status.phase} · 真实媒体 / 设备 / MCP / 构建：NOT_RUN</div>
     </div>
   );
 }

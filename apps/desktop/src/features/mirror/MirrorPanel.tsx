@@ -6,7 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent
 } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { DEVICES, type ConsoleAction, type ConsoleState } from "../../consoleState";
+import { type ConsoleAction, type ConsoleState } from "../../consoleState";
 import { mapViewportPoint } from "./viewport";
 import {
   createNativeSurface,
@@ -26,7 +26,7 @@ import {
   startNativeScrcpy,
   stopNativeScrcpy
 } from "../../hooks/useMedia";
-import { listDevices } from "../../hooks/useDevices";
+import { listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
 import { Icon, type IconName } from "../../components/Icon";
 import { captureScreenshot } from "../../hooks/useScreenshot";
 import { recordScreen, recordingSupport } from "../../hooks/useRecording";
@@ -74,8 +74,9 @@ interface Props {
 }
 
 export function MirrorPanel({ state, dispatch }: Props) {
-  const device = DEVICES[state.deviceKey];
   const feedback = (value: string) => dispatch({ type: "feedback", value });
+  const pushEvent = (name: string, detail: string, time: string) =>
+    dispatch({ type: "push-event", value: { name, detail, time } });
   const screenRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
@@ -90,6 +91,32 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const [textInputOpen, setTextInputOpen] = useState(false);
   const [textInput, setTextInput] = useState("");
   const [screenOn, setScreenOn] = useState(true);
+  const [headerInfo, setHeaderInfo] = useState<DeviceInfoView | null>(null);
+
+  // 顶栏跟随真实选中设备：读取型号/系统版本用于展示。
+  useEffect(() => {
+    const serial = state.selectedSerial;
+    setHeaderInfo(null);
+    if (!serial) return;
+    let cancelled = false;
+    readDeviceInfo(serial)
+      .then(info => { if (!cancelled) setHeaderInfo(info); })
+      .catch(() => { /* 读取失败仅影响顶栏文案 */ });
+    return () => { cancelled = true; };
+  }, [state.selectedSerial]);
+
+  const serial = state.selectedSerial;
+  const transport = serial ? (serial.includes(":") ? "无线" : "USB") : null;
+  const headerTitle = headerInfo?.model?.trim() || serial || "未连接设备";
+  const headerSubtitle = serial
+    ? [
+        headerInfo?.release ? `Android ${headerInfo.release}` : null,
+        headerInfo?.apiLevel ? `API ${headerInfo.apiLevel}` : null,
+        transport
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "连接 USB 真机或启动模拟器";
 
   const embedRealDevice = async () => {
     const canvas = canvasRef.current;
@@ -98,14 +125,20 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
 
-    // 动态发现设备（阶段 03 根治：不再硬编码串口，设备插拔/切换后自动适配）。
+    // 优先用左侧选中的设备；未选中或选中已离线时回退到首个可用设备。
+    let serial = state.selectedSerial;
     const discovered = await listDevices().catch(() => []);
-    const usable = discovered.find(device => device.usable);
-    if (!usable) {
-      feedback("未发现可用的 ADB 设备 · 请连接并授权真机");
-      return;
+    if (serial && !discovered.some(device => device.serial === serial && device.usable)) {
+      serial = null;
     }
-    const serial = usable.serial;
+    if (!serial) {
+      const usable = discovered.find(device => device.usable);
+      if (!usable) {
+        feedback("未发现可用的 ADB 设备 · 请连接并授权真机");
+        return;
+      }
+      serial = usable.serial;
+    }
     serialRef.current = serial;
 
     detachVideoRef.current?.();
@@ -165,6 +198,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
     setEmbedded(true);
+    pushEvent("start_mirror", `${serial} · ${renderer}`, "实时");
     feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port} · 键盘/鼠标可直接操作`);
   };
 
@@ -173,6 +207,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     detachVideoRef.current = null;
     const streamStopped = await stopNativeScrcpy();
     const stopped = await destroyNativeSurface();
+    pushEvent("stop_mirror", serialRef.current ?? "已断开", "实时");
     setEmbedded(false);
     serialRef.current = null;
     setVideoSession(null);
@@ -213,6 +248,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     feedback("正在截取原分辨率画面…");
     try {
       const shot = await captureScreenshot(serialRef.current);
+      pushEvent("take_screenshot", `${shot.width}×${shot.height} · 已保存`, "刚完成");
       feedback(`截图已保存 · ${shot.width}×${shot.height} · ${shot.path}`);
     } catch (error) {
       feedback(`截图失败 · ${String(error)}`);
@@ -236,16 +272,19 @@ export function MirrorPanel({ state, dispatch }: Props) {
       feedback("当前设备既无 screenrecord 也无内置 scrcpy · 录制不可用");
       return;
     }
+    dispatch({ type: "record" });
     try {
       setRecordingBusy(true);
       feedback("正在录制 10 秒…（录制期间请勿断开设备）");
       const result = await recordScreen(serialRef.current, 10);
       const segmentNote = result.segments.length > 1 ? ` · ${result.segments.length} 段（方向变化分段）` : "";
+      pushEvent("record_screen", `${result.seconds}s · ${result.channel} · ${Math.round(result.bytes / 1024)}KB`, "刚完成");
       feedback(`录制已保存[${result.channel}] · ${result.seconds}s · ${Math.round(result.bytes / 1024)}KB${segmentNote} · ${result.path}`);
     } catch (error) {
       feedback(`录制失败 · ${String(error)}`);
     } finally {
       setRecordingBusy(false);
+      dispatch({ type: "record" });
     }
   };
 
@@ -424,9 +463,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
   return (
     <main className="dc-center">
       <header className="dc-center-head">
-        <div>
-          <h2>{device.name}</h2>
-          <small>{device.os} · {device.transport} · 演示设备</small>
+        <div className="dc-head-device">
+          <h2>{headerTitle}</h2>
+          <small>{headerSubtitle}</small>
         </div>
         <div className="dc-head-actions">
           <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}><Icon name="sidebar" /></button>
@@ -543,31 +582,19 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 <br />读包 p95 {diag.rustReadP95Ms.toFixed(1)}ms · 投递均 {diag.rustEmitAvgMs.toFixed(2)}ms · 读/秒 {diag.rustReadPerSec.toFixed(0)}
               </div>
             )}
-            <div className="dc-phone-status"><span>9:41</span><span>5G</span></div>
-            <div className="dc-island" />
-            <div className="dc-mobile-content">
-              <div className="dc-mobile-heading" style={{ fontSize: `${Math.round(12 * state.scale / 100)}px` }}>
-                <span>{state.appName}</span>
-                <small>演示应用</small>
+            {!embedded && (
+              <div className="dc-screen-empty">
+                <span className="dc-screen-empty-icon" aria-hidden="true">
+                  <Icon name="phone" size={38} />
+                </span>
+                <strong>{serial ? "未投屏" : "未连接设备"}</strong>
+                <span className="dc-screen-empty-hint">
+                  {serial
+                    ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
+                    : "连接 USB 真机或启动模拟器后即可投屏"}
+                </span>
               </div>
-              <div className="dc-mobile-search">搜索生活好物</div>
-              <div className="dc-mobile-hero">
-                <span className="dc-plant" aria-hidden="true" />
-                <strong>让生活慢一点</strong>
-                <small>简约日常 · 春日新选</small>
-              </div>
-              <div className="dc-mobile-categories">
-                <span>日用</span><span>家居</span><span>自然</span><span>好物</span>
-              </div>
-              <div className="dc-mobile-heading" style={{ fontSize: `${Math.round(12 * state.scale / 100)}px` }}>
-                <span>为你精选</span><small>查看更多</small>
-              </div>
-              <div className="dc-products">
-                <div><div className="dc-product-photo" /><small>天然帆布收纳包</small><b>¥ 89</b></div>
-                <div><div className="dc-product-photo mug" /><small>日常陶瓷马克杯</small><b>¥ 49</b></div>
-              </div>
-              <div className="dc-mobile-bottom"><span>首页</span><span>分类</span><span>收藏</span><span>我的</span></div>
-            </div>
+            )}
           </div>
         </div>
 
