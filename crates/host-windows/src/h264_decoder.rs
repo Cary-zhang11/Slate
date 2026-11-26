@@ -25,6 +25,17 @@ pub struct DecodedFrame {
 }
 
 impl DecodedFrame {
+    /// 零拷贝视图，供 VideoPresenter 使用。
+    pub fn as_frame(&self) -> crate::presenter::Nv12Frame<'_> {
+        crate::presenter::Nv12Frame {
+            width: self.width,
+            height: self.height,
+            stride: self.stride,
+            plane_height: self.plane_height,
+            data: &self.nv12,
+        }
+    }
+
     pub fn to_bgra(&self) -> Vec<u8> {
         let width = self.width as usize;
         let height = self.height as usize;

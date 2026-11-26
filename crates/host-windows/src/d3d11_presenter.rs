@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use crate::h264_decoder::DecodedFrame;
+use crate::presenter::Nv12Frame;
 
 use windows::core::{Interface as _, PCSTR};
 use windows::Win32::Foundation::{HMODULE, HWND};
@@ -222,7 +222,7 @@ impl D3d11Presenter {
 
     /// NV12 直呈：Y/UV 双动态纹理上传，色彩转换交给像素着色器，省掉每帧
     /// ~3MB 的 CPU NV12→BGRA 与 BGRA→staging 两级拷贝。
-    pub fn present_nv12(&mut self, frame: &DecodedFrame) -> Result<(), String> {
+    pub fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String> {
         let width = frame.width;
         let height = frame.height;
         if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 {
@@ -233,11 +233,11 @@ impl D3d11Presenter {
         self.ensure_planes(width, height)?;
 
         let stride = frame.stride as usize;
-        let uv_offset = stride * (frame.plane_height.max(height) as usize);
-        if frame.nv12.len() < uv_offset + stride * (height as usize / 2) {
+        let uv_offset = frame.uv_offset();
+        if frame.data.len() < uv_offset + stride * (height as usize / 2) {
             return Err(format!(
                 "nv12 buffer too small: {} < uv_offset={uv_offset} + uv rows",
-                frame.nv12.len()
+                frame.data.len()
             ));
         }
         let (y_texture, y_srv) = self
@@ -251,7 +251,7 @@ impl D3d11Presenter {
         upload_plane(
             &self.context,
             &y_texture,
-            &frame.nv12[..uv_offset],
+            &frame.data[..uv_offset],
             stride,
             width as usize,
             height as usize,
@@ -259,7 +259,7 @@ impl D3d11Presenter {
         upload_plane(
             &self.context,
             &uv_texture,
-            &frame.nv12[uv_offset..],
+            &frame.data[uv_offset..],
             stride,
             width as usize,
             height as usize / 2,
@@ -391,6 +391,20 @@ impl D3d11Presenter {
         )?);
         self.plane_size = (width, height);
         Ok(())
+    }
+}
+
+impl crate::presenter::VideoPresenter for D3d11Presenter {
+    fn kind(&self) -> crate::presenter::PresenterKind {
+        crate::presenter::PresenterKind::Popup
+    }
+
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        D3d11Presenter::resize(self, width, height)
+    }
+
+    fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String> {
+        D3d11Presenter::present_nv12(self, frame)
     }
 }
 
@@ -658,5 +672,12 @@ mod tests {
     #[test]
     fn hwnd_swap_chain_omits_fullscreen_desc() {
         assert!(fullscreen_desc().is_none());
+    }
+
+    #[test]
+    fn d3d11_presenter_reports_popup_kind() {
+        // 类型层面验证：D3d11Presenter 可作为 trait 对象使用。
+        fn assert_presenter<T: crate::presenter::VideoPresenter>() {}
+        assert_presenter::<D3d11Presenter>();
     }
 }
