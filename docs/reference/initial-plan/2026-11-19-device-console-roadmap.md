@@ -124,7 +124,7 @@ Windows 媒体实验与 Mac/iOS 可行性实验是独立 Gate。Windows Gate 通
 **文件：** `crates/android/`、`crates/host-windows/`、`apps/desktop/`、`tests/desktop/`、`tests/hardware/`。
 
 - [ ] 仅在 Windows/Mac 原生媒体 Gate 有方案结论后，将已确认的三栏壳及六页 Inspector 落为真实状态 UI；保留 Windows 与 macOS 原生窗口行为。
-- [ ] USB 物理枚举与 ADB 协议状态分层；覆盖 offline、unauthorized、无 USB 数据/仅充电、无权限、缺工具、ADB 冲突，并给出有证据的修复提示；USB/无线配对、mDNS 发现、连接、记忆和断开分开建模，诊断来源和重试条件可见。
+- [ ] USB 物理枚举与 ADB 协议状态分层；覆盖 offline、unauthorized、无 USB 数据/仅充电、无权限、缺工具、ADB 冲突，并给出有证据的修复提示；USB/无线配对、mDNS 发现、连接、记忆和断开分开建模，诊断来源和重试条件可见。（2026-11-26 部分推进：侧栏设备行显示传输层 USB/无线 + 按 adb 协议状态的修复提示，实机行「device · USB 可用」，`7024579`；无线配对/mDNS/记忆建模仍未做。另：UIAutomator 感知同日真机验证通过——Inspector「抓取 UI 树」返回 29 节点 gen 1，来源 uiautomator；录制品控落地为 MP4 box 探针，真机 10s 录制实录 4.79s/30 帧/avc1 1080x2340，暴露 time-limit 含启动与编码器争用，证据 `evidence/manifests/recording-qc-2026-11-26.json`，`07e5bee`。）
 - [ ] Android 设备信息使用白名单字段并标明来源/权限；型号、API/系统、屏幕方向/尺寸/density、电量等读取失败不猜值。
 - [ ] 镜像、触摸/手势/按键/文本、剪贴板；可输入/不可输入原因可见。
 - [ ] 应用发现、明确目标设备安装/启动/结束；卸载另设权限。
