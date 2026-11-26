@@ -26,16 +26,17 @@ use device_console_host_windows::scrcpy_protocol::{
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, WebviewWindow};
-use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
-    HTTRANSPARENT, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW,
-    WM_MOVE, WM_NCHITTEST, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW, RegisterClassW,
+    SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOVE,
+    WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
@@ -189,19 +190,133 @@ pub struct NativeSurfaceView {
     pub height: u32,
 }
 
+/// 覆盖层自处理鼠标输入所需的共享句柄。
+///
+/// 为什么不能靠穿透把鼠标交给下方 canvas：WM_NCHITTEST 返回 HTTRANSPARENT
+/// 的穿透只对**同线程**窗口生效，而 WebView2 的内容窗口属于浏览器子进程
+/// （msedgewebview2.exe），跨进程穿透不成立——点击会被覆盖层吞掉，表现为
+/// "原生模式下完全无法操作手机"。因此覆盖层自己收鼠标事件，直接换算成
+/// 视频坐标注入设备触摸；键盘仍留在 WebView2（WS_EX_NOACTIVATE 不抢焦点）。
+struct SurfaceInput {
+    control: Arc<Mutex<Option<TcpStream>>>,
+    video_size: Arc<Mutex<Option<(u32, u32)>>>,
+    left_down: bool,
+}
+
+static SURFACE_INPUT: Mutex<Option<SurfaceInput>> = Mutex::new(None);
+
+/// Android KEYCODE_BACK / KEYCODE_HOME：覆盖层右键=返回、中键=主页（scrcpy 约定）。
+const SURFACE_KEYCODE_BACK: i32 = 4;
+const SURFACE_KEYCODE_HOME: i32 = 3;
+/// 覆盖层鼠标用的固定指针 ID。
+const SURFACE_POINTER_ID: i64 = 1;
+
 unsafe extern "system" fn surface_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // 覆盖层吃不到鼠标：命中测试直接返回"透明"，让点击穿透到下方的
-    // WebView2 canvas（触摸/滚轮输入都绑在 canvas 上）。对顶层窗口
-    // 仅设 WS_EX_TRANSPARENT 不足以穿透输入，必须显式应答 WM_NCHITTEST。
-    if message == WM_NCHITTEST {
-        return HTTRANSPARENT as LRESULT;
+    match message {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+            surface_mouse(hwnd, message, lparam);
+            0
+        }
+        // 窗口类没有注册光标，不设的话悬停时光标会残留成上一个窗口的形状。
+        WM_SETCURSOR => {
+            SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+            1
+        }
+        _ => DefWindowProcW(hwnd, message, wparam, lparam),
     }
-    DefWindowProcW(hwnd, message, wparam, lparam)
+}
+
+fn surface_mouse(hwnd: HWND, message: u32, lparam: LPARAM) {
+    // GET_X_LPARAM/GET_Y_LPARAM：低/高 16 位按有符号取（多显示器负坐标安全）。
+    let x = (lparam & 0xffff) as i16 as i32;
+    let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+    let mut guard = match SURFACE_INPUT.lock() {
+        Ok(guard) => guard,
+        Err(_) => return,
+    };
+    let Some(input) = guard.as_mut() else {
+        return;
+    };
+    match message {
+        WM_LBUTTONDOWN => {
+            input.left_down = true;
+            surface_send_touch(input, hwnd, ACTION_DOWN, x, y);
+        }
+        WM_MOUSEMOVE => {
+            if input.left_down {
+                surface_send_touch(input, hwnd, ACTION_MOVE, x, y);
+            }
+        }
+        WM_LBUTTONUP => {
+            if input.left_down {
+                input.left_down = false;
+                surface_send_touch(input, hwnd, ACTION_UP, x, y);
+            }
+        }
+        WM_RBUTTONDOWN => surface_send_key(input, SURFACE_KEYCODE_BACK),
+        WM_MBUTTONDOWN => surface_send_key(input, SURFACE_KEYCODE_HOME),
+        _ => {}
+    }
+}
+
+/// 把覆盖层客户区坐标换算成视频像素坐标并注入触摸。up 前丢帧等情况由
+/// device_console_native_touch 同款的"DOWN 前补发残留 UP"在 JS 路径兜底；
+/// 覆盖层路径按下必经过本函数的 DOWN，UP 丢失只影响下一次按下前的窗口期，
+/// 同样由服务端的 pointer 清理逻辑兜底。
+fn surface_send_touch(input: &SurfaceInput, hwnd: HWND, action: u8, x: i32, y: i32) {
+    let Some((video_w, video_h)) = input.video_size.lock().ok().and_then(|guard| *guard) else {
+        return;
+    };
+    let mut rect: RECT = unsafe { std::mem::zeroed() };
+    unsafe {
+        GetClientRect(hwnd, &mut rect);
+    }
+    let popup_w = (rect.right - rect.left).max(1);
+    let popup_h = (rect.bottom - rect.top).max(1);
+    let vx = x.clamp(0, popup_w - 1) * video_w as i32 / popup_w;
+    let vy = y.clamp(0, popup_h - 1) * video_h as i32 / popup_h;
+    let active = action != ACTION_UP;
+    let message = inject_touch(
+        action,
+        SURFACE_POINTER_ID,
+        vx,
+        vy,
+        video_w as u16,
+        video_h as u16,
+        if active { 0xffff } else { 0 },
+        if action == ACTION_DOWN {
+            BUTTON_PRIMARY
+        } else {
+            0
+        },
+        if active { BUTTON_PRIMARY } else { 0 },
+    );
+    let _ = send_control_bytes(&input.control, &message);
+}
+
+fn surface_send_key(input: &SurfaceInput, keycode: i32) {
+    let down = inject_keycode(ACTION_DOWN, keycode, 0, 0);
+    if send_control_bytes(&input.control, &down).is_err() {
+        return;
+    }
+    let up = inject_keycode(ACTION_UP, keycode, 0, 0);
+    let _ = send_control_bytes(&input.control, &up);
+}
+
+/// 覆盖层创建/复用成功后挂上输入句柄（控制通道与视频尺寸的共享引用）。
+fn arm_surface_input(state: &NativeSurfaceState) {
+    if let Ok(mut input) = SURFACE_INPUT.lock() {
+        *input = Some(SurfaceInput {
+            control: state.control.clone(),
+            video_size: state.video_size.clone(),
+            left_down: false,
+        });
+    }
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -214,8 +329,10 @@ fn wide(value: &str) -> Vec<u16> {
 /// `IDXGIFactory2::CreateSwapChainForHwnd` fail with `DXGI_ERROR_INVALID_CALL`
 /// (0x887A0001). `WS_EX_TOOLWINDOW` 隐藏任务栏按钮，`WS_EX_NOACTIVATE`
 /// 防止覆盖层抢占焦点（键盘输入留在主窗）。
+/// 不加 WS_EX_TRANSPARENT：覆盖层需要自己接收鼠标事件注入设备触摸
+/// （跨进程穿透对 WebView2 不成立，见 SurfaceInput 注释）。
 fn video_surface_ex_style() -> u32 {
-    WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
 }
 
 fn hwnd_from_isize(value: isize) -> HWND {
@@ -1505,20 +1622,41 @@ fn create_surface_under(
 }
 
 fn destroy_current(state: &NativeSurfaceState) -> bool {
+    // stop_stream 会 join 读线程（可能等 socket 超时），放在调用线程执行，
+    // 避免卡住主线程消息泵。
     stop_stream(state);
-    let mut guard = match state.hwnd.lock() {
-        Ok(guard) => guard,
-        Err(_) => return false,
-    };
-    let Some(value) = guard.take() else {
-        return false;
+    let value = {
+        let mut guard = match state.hwnd.lock() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        match guard.take() {
+            Some(value) => value,
+            None => return false,
+        }
     };
     if let Ok(mut presenter) = state.presenter.lock() {
         *presenter = None;
     }
-    uninstall_parent_tracker();
-    unsafe {
-        DestroyWindow(hwnd_from_isize(value));
+    if let Ok(mut input) = SURFACE_INPUT.lock() {
+        *input = None;
+    }
+    // DestroyWindow 只能由窗口所属线程执行；RemoveWindowSubclass 同理。
+    // 覆盖层建在主线程，因此销毁也 marshal 回主线程。
+    let destroy = move || {
+        uninstall_parent_tracker();
+        unsafe {
+            DestroyWindow(hwnd_from_isize(value));
+        }
+    };
+    let app = state.app.lock().ok().and_then(|guard| guard.clone());
+    match app {
+        Some(app) => {
+            if let Err(error) = run_on_ui_thread(&app, destroy) {
+                diag_log(&format!("surface destroy dispatch failed: {error}"));
+            }
+        }
+        None => destroy(),
     }
     true
 }
@@ -1536,20 +1674,51 @@ pub fn device_console_create_video_surface(
         set_fallback_reason(&state, Some("native surface size is zero"));
         return Err("surface size must be positive".to_string());
     }
-    destroy_current(&state);
+    if let Ok(mut app_slot) = state.app.lock() {
+        *app_slot = Some(window.app_handle().clone());
+    }
+
+    // 覆盖层复用：建窗 + D3D11 设备初始化是百毫秒级的重操作，投屏重启/断流
+    // 重连时销毁重建会让整个应用卡顿。已有 surface 只更新位置尺寸，窗口与
+    // presenter 全部保留。
+    if let Some(existing) = state.hwnd.lock().ok().and_then(|guard| *guard) {
+        update_tracker_rect(x, y, width, height);
+        if let Ok(guard) = TRACKER.lock() {
+            if let Some(tracker) = guard.as_ref() {
+                tracker.reposition();
+            }
+        }
+        if let Ok(mut presenter_guard) = state.presenter.lock() {
+            if let Some(presenter) = presenter_guard.as_mut() {
+                presenter.resize(width, height)?;
+            }
+        }
+        set_fallback_reason(&state, None);
+        arm_surface_input(&state);
+        let parent = parent_hwnd(&window).map(|value| value as isize).unwrap_or(0);
+        return Ok(NativeSurfaceView {
+            hwnd: existing,
+            parent_hwnd: parent,
+            width,
+            height,
+        });
+    }
+
     if let Err(error) = ensure_class() {
         set_fallback_reason(&state, Some(&error));
         return Err(error);
     }
-
-    let parent = match parent_hwnd(&window) {
-        Ok(value) => value,
-        Err(error) => {
-            set_fallback_reason(&state, Some(&error));
-            return Err(error);
-        }
-    };
-    let (value, presenter) = match create_surface_under(parent, x, y, width, height) {
+    // 窗口必须建在主线程：HTTRANSPARENT 的输入穿透只对同线程窗口生效，
+    // 且 tokio 工作线程没有消息泵，命中测试应答会拖住桌面输入路由。
+    let app = window.app_handle().clone();
+    let create_window = window.clone();
+    let created = run_on_ui_thread(&app, move || {
+        let parent = parent_hwnd(&create_window)?;
+        let (value, presenter) = create_surface_under(parent, x, y, width, height)?;
+        Ok::<(isize, isize, D3d11Presenter), String>((value, parent as isize, presenter))
+    })
+    .and_then(|inner| inner);
+    let (value, parent, presenter) = match created {
         Ok(result) => result,
         Err(error) => {
             set_fallback_reason(&state, Some(&error));
@@ -1566,10 +1735,11 @@ pub fn device_console_create_video_surface(
     let mut guard = state.hwnd.lock().map_err(|_| "surface state lock failed")?;
     *guard = Some(value);
     set_fallback_reason(&state, None);
+    arm_surface_input(&state);
 
     Ok(NativeSurfaceView {
         hwnd: value,
-        parent_hwnd: parent as isize,
+        parent_hwnd: parent,
         width,
         height,
     })
@@ -1964,13 +2134,18 @@ mod tests {
     use device_console_host_windows::scrcpy_control::{
         TYPE_INJECT_KEYCODE, TYPE_INJECT_TOUCH_EVENT,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_TOPMOST;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    };
 
     #[test]
     fn video_surface_ex_style_avoids_topmost_which_breaks_dxgi_swap_chain() {
         let style = video_surface_ex_style();
         assert_eq!(style & WS_EX_TOPMOST, 0);
-        assert_ne!(style & WS_EX_TRANSPARENT, 0);
+        // 覆盖层自己收鼠标注入触摸（跨进程穿透对 WebView2 无效），不能带
+        // WS_EX_TRANSPARENT。
+        assert_eq!(style & WS_EX_TRANSPARENT, 0);
+        assert_ne!(style & WS_EX_NOACTIVATE, 0);
     }
 
     /// End-to-end check of the real surface path: build a parent window, create

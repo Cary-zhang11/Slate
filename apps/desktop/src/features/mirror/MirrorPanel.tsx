@@ -124,7 +124,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
         .join(" · ")
     : "连接 USB 真机或启动模拟器";
 
-  const embedRealDevice = async () => {
+  const embedRealDeviceImpl = async () => {
     const canvas = canvasRef.current;
     if (!canvas) {
       feedback("未找到视频画布，无法启动真机视频");
@@ -134,6 +134,13 @@ export function MirrorPanel({ state, dispatch }: Props) {
     // 优先用左侧选中的设备；未选中或选中已离线时回退到首个可用设备。
     let serial = state.selectedSerial;
     const discovered = await listDevices().catch(() => []);
+    // 断流自动重连必须回到原来那台设备：投屏期间用户在设备列表里的选择
+    // 可能已变化，不能让重连悄悄改投别的设备（serialRef 保留着断流的序列号；
+    // 手动停止/切设备时它已被清空，不影响正常选择）。
+    const streaming = serialRef.current;
+    if (streaming && discovered.some(device => device.serial === streaming && device.usable)) {
+      serial = streaming;
+    }
     if (serial && !discovered.some(device => device.serial === serial && device.usable)) {
       serial = null;
     }
@@ -212,6 +219,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
       reconnectRef.current.attempts = 0;
     }, 8000);
   };
+  // 并发护栏：用户连点、F9、自动重连与切设备 effect 撞车时，重叠的 embed
+  // 会销毁重建覆盖层与流（建窗+D3D11 初始化是重操作），直接丢弃后来者。
+  const embeddingRef = useRef(false);
+  const embedRealDevice = async () => {
+    if (embeddingRef.current) return;
+    embeddingRef.current = true;
+    try {
+      await embedRealDeviceImpl();
+    } finally {
+      embeddingRef.current = false;
+    }
+  };
   embedRef.current = embedRealDevice;
 
   const stopRealDevice = async () => {
@@ -238,9 +257,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const target = state.selectedSerial;
     if (!embedded || !target || target === serialRef.current || switchingRef.current) return;
     switchingRef.current = true;
-    feedback(`正在切换到设备 ${target} …`);
     void (async () => {
       try {
+        // 目标必须真实可用才切换：选中项可能只是历史残留（设备已离线），而当前
+        // 流走的是"首个可用设备"回退——此时切换会在 embed 里再次回退到同一台，
+        // serial 永不等于 target，形成停流→重投→再停的死循环（每秒重建流，
+        // 界面卡死）。目标不可用就保持现状，等用户真的选了一台可用设备。
+        const discovered = await listDevices().catch(() => []);
+        if (!discovered.some(device => device.serial === target && device.usable)) return;
+        feedback(`正在切换到设备 ${target} …`);
         await stopRealDevice();
         await embedRealDevice();
       } finally {

@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIAdapter, IDXGIFactory2, IDXGIOutput, IDXGISwapChain,
     DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FULLSCREEN_DESC, DXGI_SWAP_EFFECT_DISCARD,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FULLSCREEN_DESC, DXGI_SWAP_EFFECT_FLIP_DISCARD,
     DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
@@ -130,6 +130,9 @@ impl D3d11Presenter {
         if width == self.width && height == self.height {
             return Ok(());
         }
+        // 先释放对旧后缓冲的全部引用（RTV 内部持有引用）：flip model 交换链
+        // 要求 ResizeBuffers 时不得存在遗留的后缓冲引用，否则报 INVALID_CALL。
+        self.render_target = None;
         unsafe {
             self.swap_chain
                 .ResizeBuffers(
@@ -143,9 +146,8 @@ impl D3d11Presenter {
         }
         self.width = width;
         self.height = height;
-        // 尺寸变化后旧 staging 纹理与 render target 作废，下一帧按需重建。
+        // 尺寸变化后旧 staging 纹理作废，下一帧按需重建。
         self.staging = None;
-        self.render_target = None;
         Ok(())
     }
 
@@ -548,7 +550,9 @@ fn swap_chain_desc1(width: u32, height: u32) -> DXGI_SWAP_CHAIN_DESC1 {
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
         BufferCount: 2,
         Scaling: DXGI_SCALING_STRETCH,
-        SwapEffect: DXGI_SWAP_EFFECT_DISCARD,
+        // flip model：DWM 直接拿交换链缓冲合成，省掉 blt model 每帧的整面
+        // 拷贝，与 WebView2 的 DirectComposition 共存时桌面合成开销更低。
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
         AlphaMode: DXGI_ALPHA_MODE_UNSPECIFIED,
         Flags: 0,
     }
