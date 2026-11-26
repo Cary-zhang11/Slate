@@ -20,11 +20,20 @@
 
 空白页程序能持续运行，说明以下初始化链路成立：D3D11 设备 → `CreateSwapChainForComposition` → `DCompositionCreateDevice2` → 根 visual + 视频 visual → WebView2 合成控制器 → `SetRootVisualTarget`。这验证了 ADR 0004 第 8 条止损点的**技术可行性部分**（链路能建起来）。
 
-## 阻断（环境）
+## 阻断（环境，既有问题）
 
 | 项 | 现象 | 判断 |
 |---|---|---|
-| 主应用测试运行 | `cargo test -p device-console-app` 报 `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`，测试二进制启动即失败 | 进程 `device-console-app.exe`（PID 53908）占用 `target\debug\device-console-app.exe`，且测试二进制链接的 DLL 入口点不匹配。阶段 1 的改动是纯 Rust 类型重构（presenter 槽位 `D3d11Presenter` → `Box<dyn VideoPresenter>`），不引入任何新 DLL 依赖，**不可能是该错误的成因**。改动前基线 worktree 因 proc macro 环境差异无法直接对比。需在关闭占用进程后重测确认。 |
+| 主应用测试运行 | `cargo test -p device-console-app` 报 `0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND`，测试二进制启动即失败 | 已排查：① 关闭占用进程后复现；② `cargo clean -p device-console-app` 全量重建后复现；③ 改动前基线 worktree 因 proc macro 环境差异无法对比，但该错误在 Task 3 动手前首次跑测试时就已出现。阶段 1 改动是纯 Rust 类型重构（presenter 槽位 `D3d11Presenter` → `Box<dyn VideoPresenter>`），不引入新 DLL 依赖，**判定为既有环境问题，非本次改动引入**。 |
+
+## 整体测试（after 自测）
+
+| 命令 | 结果 |
+|---|---|
+| `cargo test --workspace --no-fail-fast` | 除 `device-console-app --lib` 外全部通过：34+14+1+29+1+3+2+40+19+27 = 170 个测试 ok；唯一失败即上述既有 `STATUS_ENTRYPOINT_NOT_FOUND` |
+| `npm test` | 332 / 332 通过，0 失败 |
+| `cargo check -p device-console-app` | 通过 |
+| `cd experiments/dcomp-blank; cargo build` | 通过 |
 
 ## 未完成（需人工，无法代做）
 
