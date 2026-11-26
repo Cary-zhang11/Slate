@@ -62,11 +62,42 @@ pub fn initialize_renderer_mode_from_env(state: &NativeSurfaceState) {
     if let Ok(mut guard) = state.renderer_mode.lock() {
         *guard = mode;
     }
+    // setup() 运行在主线程：记录主线程身份，供窗口操作的线程归属判断。
+    let _ = MAIN_THREAD.set(std::thread::current().id());
+}
+
+/// 主线程 ID。窗口操作（CreateWindowExW/DestroyWindow/SetWindowSubclass）必须
+/// 在主线程执行：覆盖层的命中测试应答（HTTRANSPARENT）只有与主窗同线程才有
+/// 穿透语义，且窗口消息需要主线程的消息泵——在 tokio 工作线程上建窗会让
+/// 桌面输入路由卡在等待应答上（表现为整个应用界面卡顿、点击无响应）。
+static MAIN_THREAD: OnceLock<std::thread::ThreadId> = OnceLock::new();
+
+fn on_main_thread() -> bool {
+    MAIN_THREAD.get() == Some(&std::thread::current().id())
+}
+
+/// 在主线程上执行闭包并同步等结果；已在主线程时直接调用（gate autorun 路径）。
+fn run_on_ui_thread<R: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce() -> R + Send + 'static,
+) -> Result<R, String> {
+    if on_main_thread() {
+        return Ok(f());
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<R>();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f());
+    })
+    .map_err(|error| format!("dispatch to main thread failed: {error}"))?;
+    rx.recv()
+        .map_err(|_| "main thread dropped the response".to_string())
 }
 
 #[derive(Default)]
 pub struct NativeSurfaceState {
     hwnd: Arc<Mutex<Option<isize>>>,
+    /// 用于把窗口操作 marshal 回主线程（首次 create 时写入）。
+    app: Mutex<Option<AppHandle>>,
     stream: Arc<Mutex<Option<NativeStreamHandle>>>,
     control: Arc<Mutex<Option<TcpStream>>>,
     video_size: Arc<Mutex<Option<(u32, u32)>>>,
