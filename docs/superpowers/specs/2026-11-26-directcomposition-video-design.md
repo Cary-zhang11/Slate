@@ -2,7 +2,7 @@
 
 日期：2026-11-26
 状态：设计待审阅（未实现）
-关联：`docs/adr/0002-windows-media.md`（Decision 12）、`docs/superpowers/specs/2026-11-20-native-media-primary-webcodecs-fallback-design.md`（历史）
+关联：`docs/adr/0002-windows-media.md`（Decision 12）、`docs/adr/0004-windows-native-reopen-directcomposition.md`（本次重开决定）、`docs/superpowers/specs/2026-11-20-native-media-primary-webcodecs-fallback-design.md`（历史）
 
 ## 1. 背景与目标
 
@@ -26,7 +26,7 @@
 
 ADR 0002 Decision 12 规定 WebCodecs 为产品主线，原生路径为未通过 Gate 的实验备选，且重开原生实验须另立 Gate。本设计即该重开动作：
 - 在合成路径通过本文第 10 节 Gate 之前，**WebCodecs 仍是默认主线**，本路径只能由环境变量显式开启。
-- 实现前需新增一份 ADR（0004）记录"重开原生路径"的决定，避免与 Decision 12 冲突。
+- 已新增 ADR 0004（`docs/adr/0004-windows-native-reopen-directcomposition.md`）记录"重开原生路径"的决定，避免与 Decision 12 冲突。
 - WebCodecs 的通过不得计为合成路径的通过。
 
 ## 4. 架构
