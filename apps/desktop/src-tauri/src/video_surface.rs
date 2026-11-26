@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
 use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
+use device_console_host_windows::presenter::VideoPresenter;
 use device_console_host_windows::scrcpy_control::{
     collapse_panels, expand_notification_panel, expand_settings_panel, get_clipboard,
     inject_keycode, inject_scroll, inject_text, inject_touch, rotate_device, set_clipboard,
@@ -106,7 +107,7 @@ pub struct NativeSurfaceState {
     active_keys: Arc<Mutex<HashSet<i32>>>,
     renderer_mode: Arc<Mutex<RendererMode>>,
     fallback_reason: Arc<Mutex<Option<String>>>,
-    presenter: Arc<Mutex<Option<D3d11Presenter>>>,
+    presenter: Arc<Mutex<Option<Box<dyn VideoPresenter>>>>,
 }
 
 struct NativeStreamHandle {
@@ -636,7 +637,7 @@ fn run_native_stream(
     active_touches: Arc<Mutex<HashSet<i64>>>,
     active_keys: Arc<Mutex<HashSet<i32>>>,
     renderer_mode: RendererMode,
-    presenter: Arc<Mutex<Option<D3d11Presenter>>>,
+    presenter: Arc<Mutex<Option<Box<dyn VideoPresenter>>>>,
     listener: TcpListener,
     cancel: Arc<AtomicBool>,
 ) -> Result<(), String> {
@@ -1126,7 +1127,7 @@ fn run_native_stream(
                 // NV12 直呈：色彩转换在像素着色器完成，省掉 CPU to_bgra。
                 let result = match present_presenter.lock() {
                     Ok(mut guard) => match guard.as_mut() {
-                        Some(active) => active.present_nv12(&frame),
+                        Some(active) => active.present_nv12(frame.as_frame()),
                         None => Ok(()),
                     },
                     Err(_) => Err("presenter lock failed".to_string()),
@@ -1730,7 +1731,7 @@ pub fn device_console_create_video_surface(
             .presenter
             .lock()
             .map_err(|_| "presenter state lock failed".to_string())?;
-        *presenter_guard = Some(presenter);
+        *presenter_guard = Some(Box::new(presenter));
     }
     let mut guard = state.hwnd.lock().map_err(|_| "surface state lock failed")?;
     *guard = Some(value);
@@ -2279,5 +2280,14 @@ mod tests {
             renderer_mode_from_env(Some("native".to_string())),
             RendererMode::NativePrimary
         );
+    }
+
+    #[test]
+    fn state_presenter_slot_holds_trait_object() {
+        use device_console_host_windows::presenter::VideoPresenter;
+        let state = NativeSurfaceState::default();
+        let guard = state.presenter.lock().unwrap();
+        let slot: &Option<Box<dyn VideoPresenter>> = &*guard;
+        assert!(slot.is_none());
     }
 }
