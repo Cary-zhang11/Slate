@@ -1,0 +1,111 @@
+//! 视频呈现抽象。
+//!
+//! 业务代码只依赖 [`VideoPresenter`]，不感知画面具体落在 popup 窗口、
+//! DirectComposition visual 还是 NSView。本阶段只抽象"渲染 + 尺寸"；
+//! 窗口生命周期（attach/detach）待第二个实现出现后再补。
+
+/// 一帧 NV12 的借用视图：单块缓冲，Y 面后紧跟 UV 面。
+///
+/// 与 `DecodedFrame` 字段一一对应，从它构造不发生拷贝。`plane_height`
+/// 可能大于 `height`（解码器对齐编码尺寸），UV 面起点必须按它计算。
+#[derive(Clone, Copy)]
+pub struct Nv12Frame<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub plane_height: u32,
+    pub data: &'a [u8],
+}
+
+impl Nv12Frame<'_> {
+    pub fn uv_offset(&self) -> usize {
+        self.stride as usize * (self.plane_height.max(self.height) as usize)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresenterKind {
+    Popup,
+    Composition,
+}
+
+impl PresenterKind {
+    /// 写入 `fallback_reason` 与状态栏的稳定标识，不可随意改名。
+    pub fn label(self) -> &'static str {
+        match self {
+            PresenterKind::Popup => "popup",
+            PresenterKind::Composition => "composition",
+        }
+    }
+}
+
+pub trait VideoPresenter: Send {
+    fn kind(&self) -> PresenterKind;
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), String>;
+    fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Recorder {
+        resized: Vec<(u32, u32)>,
+        presented: usize,
+    }
+
+    impl VideoPresenter for Recorder {
+        fn kind(&self) -> PresenterKind {
+            PresenterKind::Popup
+        }
+        fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+            self.resized.push((width, height));
+            Ok(())
+        }
+        fn present_nv12(&mut self, _frame: Nv12Frame<'_>) -> Result<(), String> {
+            self.presented += 1;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn trait_object_dispatches_resize_and_present() {
+        let mut boxed: Box<dyn VideoPresenter> = Box::new(Recorder {
+            resized: vec![],
+            presented: 0,
+        });
+        boxed.resize(640, 480).unwrap();
+        assert_eq!(boxed.kind(), PresenterKind::Popup);
+        // 2x2 NV12：Y 面 2 行 stride 2，UV 面 1 行 stride 2。
+        let data = [0u8; 6];
+        let frame = Nv12Frame {
+            width: 2,
+            height: 2,
+            stride: 2,
+            plane_height: 2,
+            data: &data,
+        };
+        boxed.present_nv12(frame).unwrap();
+    }
+
+    #[test]
+    fn nv12_frame_computes_uv_offset_from_plane_height() {
+        // 解码器会把编码尺寸对齐，plane_height 可能大于 height，
+        // UV 面起点必须按 plane_height 算，不能按 height。
+        let data = [0u8; 24];
+        let frame = Nv12Frame {
+            width: 4,
+            height: 2,
+            stride: 4,
+            plane_height: 4,
+            data: &data,
+        };
+        assert_eq!(frame.uv_offset(), 16);
+    }
+
+    #[test]
+    fn presenter_kind_has_stable_labels() {
+        assert_eq!(PresenterKind::Popup.label(), "popup");
+        assert_eq!(PresenterKind::Composition.label(), "composition");
+    }
+}
