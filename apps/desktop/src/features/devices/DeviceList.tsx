@@ -3,6 +3,7 @@ import type { ConsoleAction, ConsoleState } from "../../consoleState";
 import { listDevices, type DiscoveredDeviceView } from "../../hooks/useDevices";
 import { listAvds, startAvd, stopAvd, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
+import { deviceTransport, repairHintForState } from "./transport";
 
 interface Props {
   state: ConsoleState;
@@ -179,7 +180,15 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
                 </span>
                 <span className="dc-device-id">
                   <strong>{device.serial}</strong>
-                  <small>{device.state}{isEmulatorSerial(device.serial) ? " · 模拟器" : ""}</small>
+                  <small>
+                    {device.state}
+                    {isEmulatorSerial(device.serial)
+                      ? " · 模拟器"
+                      : ` · ${deviceTransport(device.serial)}`}
+                    {!device.usable && repairHintForState(device.state)
+                      ? ` · ${repairHintForState(device.state)}`
+                      : ""}
+                  </small>
                 </span>
                 <span className={`dc-device-version${device.usable ? "" : " muted"}`}>
                   {device.usable ? "可用" : "受限"}

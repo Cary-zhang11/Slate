@@ -27,6 +27,7 @@ import {
   stopNativeScrcpy
 } from "../../hooks/useMedia";
 import { listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
+import { deviceTransport } from "../devices/transport";
 import { Icon, type IconName } from "../../components/Icon";
 import { captureScreenshot } from "../../hooks/useScreenshot";
 import { recordScreen, recordingSupport } from "../../hooks/useRecording";
@@ -107,7 +108,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
   }, [state.selectedSerial]);
 
   const serial = state.selectedSerial;
-  const transport = serial ? (serial.includes(":") ? "无线" : "USB") : null;
+  const transport = serial ? deviceTransport(serial) : null;
   const headerTitle = headerInfo?.model?.trim() || serial || "未连接设备";
   const headerSubtitle = serial
     ? [
