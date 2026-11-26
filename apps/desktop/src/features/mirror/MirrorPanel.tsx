@@ -451,16 +451,44 @@ export function MirrorPanel({ state, dispatch }: Props) {
     };
   }, [embedded]);
 
+  // 原生覆盖层与页面元素是两棵窗口树，布局一变就错位。除依赖变化外，持续
+  // 监听画布尺寸（ResizeObserver）、滚动与窗口 resize，rAF 节流同步覆盖层
+  // 位置。React 状态未捕获的布局变化（侧栏折叠动画、容器滚动等）也能跟随。
   useEffect(() => {
     if (!embedded || !USE_NATIVE_RENDERER) return;
-    const rect = screenRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    void resizeNativeSurface(
-      dprScale(rect.left),
-      dprScale(rect.top),
-      dprScale(rect.width),
-      dprScale(rect.height)
-    );
+    const target = screenRef.current;
+    if (!target) return;
+    let raf = 0;
+    let lastKey = "";
+    const sync = () => {
+      raf = 0;
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const x = dprScale(rect.left);
+      const y = dprScale(rect.top);
+      const width = dprScale(rect.width);
+      const height = dprScale(rect.height);
+      const key = `${x},${y},${width},${height}`;
+      // 位置未变不打扰后端，避免高频 ResizeBuffers。
+      if (key === lastKey) return;
+      lastKey = key;
+      void resizeNativeSurface(x, y, width, height);
+    };
+    const schedule = () => {
+      if (!raf) raf = window.requestAnimationFrame(sync);
+    };
+    schedule();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(target);
+    window.addEventListener("resize", schedule);
+    // 捕获阶段监听任意容器的 scroll（页面内滚动容器不止 window）。
+    window.addEventListener("scroll", schedule, true);
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      observer.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+    };
   }, [embedded, state.zoom, state.rotated]);
 
   useEffect(() => () => detachVideoRef.current?.(), []);

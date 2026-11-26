@@ -975,10 +975,10 @@ fn run_native_stream(
                     }
                 };
                 // 只呈递最新帧：过期帧永不进 GPU，延迟以呈递周期为上界。
-                let bgra = frame.to_bgra();
+                // NV12 直呈：色彩转换在像素着色器完成，省掉 CPU to_bgra。
                 let result = match present_presenter.lock() {
                     Ok(mut guard) => match guard.as_mut() {
-                        Some(active) => active.present_bgra(&bgra, frame.width, frame.height),
+                        Some(active) => active.present_nv12(&frame),
                         None => Ok(()),
                     },
                     Err(_) => Err("presenter lock failed".to_string()),

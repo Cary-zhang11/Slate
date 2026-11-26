@@ -1,15 +1,26 @@
 use std::ffi::c_void;
 
-use windows::core::Interface as _;
+use crate::h264_decoder::DecodedFrame;
+
+use windows::core::{Interface as _, PCSTR};
 use windows::Win32::Foundation::{HMODULE, HWND};
-use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
+use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+use windows::Win32::Graphics::Direct3D::{
+    D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0,
+    ID3DBlob,
+};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_WRITE,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_WRITE,
-    D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
+    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
+    ID3D11VertexShader, D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER,
+    D3D11_CPU_ACCESS_WRITE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_WRITE,
+    D3D11_MAP_WRITE_DISCARD, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8_UNORM,
+    DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIAdapter, IDXGIFactory2, IDXGIOutput, IDXGISwapChain,
@@ -27,6 +38,15 @@ pub struct D3d11Presenter {
     /// 缓存的 staging 纹理：每帧 CreateTexture2D 是原生路径最大的单帧开销，
     /// 只有尺寸变化才重建。
     staging: Option<ID3D11Texture2D>,
+    // NV12 着色器路径：Y/UV 双动态纹理 + 全屏三角形，GPU 完成色彩转换，
+    // 彻底省掉每帧 ~3MB 的 CPU NV12→BGRA。全部惰性创建，resize 后失效重建。
+    vertex_shader: Option<ID3D11VertexShader>,
+    pixel_shader: Option<ID3D11PixelShader>,
+    sampler: Option<ID3D11SamplerState>,
+    render_target: Option<ID3D11RenderTargetView>,
+    y_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
+    uv_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
+    plane_size: (u32, u32),
 }
 
 impl D3d11Presenter {
@@ -93,6 +113,13 @@ impl D3d11Presenter {
             width,
             height,
             staging: None,
+            vertex_shader: None,
+            pixel_shader: None,
+            sampler: None,
+            render_target: None,
+            y_plane: None,
+            uv_plane: None,
+            plane_size: (0, 0),
         })
     }
 
@@ -116,8 +143,9 @@ impl D3d11Presenter {
         }
         self.width = width;
         self.height = height;
-        // 尺寸变化后旧 staging 纹理作废，下一帧按需重建。
+        // 尺寸变化后旧 staging 纹理与 render target 作废，下一帧按需重建。
         self.staging = None;
+        self.render_target = None;
         Ok(())
     }
 
@@ -189,6 +217,322 @@ impl D3d11Presenter {
         }
         Ok(())
     }
+
+    /// NV12 直呈：Y/UV 双动态纹理上传，色彩转换交给像素着色器，省掉每帧
+    /// ~3MB 的 CPU NV12→BGRA 与 BGRA→staging 两级拷贝。
+    pub fn present_nv12(&mut self, frame: &DecodedFrame) -> Result<(), String> {
+        let width = frame.width;
+        let height = frame.height;
+        if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 {
+            return Err(format!("nv12 frame dimensions invalid: {width}x{height}"));
+        }
+        self.ensure_pipeline()?;
+        self.ensure_render_target()?;
+        self.ensure_planes(width, height)?;
+
+        let stride = frame.stride as usize;
+        let uv_offset = stride * (frame.plane_height.max(height) as usize);
+        if frame.nv12.len() < uv_offset + stride * (height as usize / 2) {
+            return Err(format!(
+                "nv12 buffer too small: {} < uv_offset={uv_offset} + uv rows",
+                frame.nv12.len()
+            ));
+        }
+        let (y_texture, y_srv) = self
+            .y_plane
+            .clone()
+            .ok_or_else(|| "y plane missing".to_string())?;
+        let (uv_texture, uv_srv) = self
+            .uv_plane
+            .clone()
+            .ok_or_else(|| "uv plane missing".to_string())?;
+        upload_plane(
+            &self.context,
+            &y_texture,
+            &frame.nv12[..uv_offset],
+            stride,
+            width as usize,
+            height as usize,
+        )?;
+        upload_plane(
+            &self.context,
+            &uv_texture,
+            &frame.nv12[uv_offset..],
+            stride,
+            width as usize,
+            height as usize / 2,
+        )?;
+
+        let vertex_shader = self
+            .vertex_shader
+            .clone()
+            .ok_or_else(|| "vertex shader missing".to_string())?;
+        let pixel_shader = self
+            .pixel_shader
+            .clone()
+            .ok_or_else(|| "pixel shader missing".to_string())?;
+        let sampler = self
+            .sampler
+            .clone()
+            .ok_or_else(|| "sampler missing".to_string())?;
+        let render_target = self
+            .render_target
+            .clone()
+            .ok_or_else(|| "render target missing".to_string())?;
+
+        unsafe {
+            let viewport = D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: self.width as f32,
+                Height: self.height as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            };
+            self.context.RSSetViewports(Some(&[viewport]));
+            self.context
+                .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            self.context.VSSetShader(&vertex_shader, None);
+            self.context.PSSetShader(&pixel_shader, None);
+            self.context.PSSetSamplers(0, Some(&[Some(sampler)]));
+            self.context
+                .PSSetShaderResources(0, Some(&[Some(y_srv), Some(uv_srv)]));
+            self.context
+                .OMSetRenderTargets(Some(&[Some(render_target)]), None);
+            // 全屏三角形：3 顶点无顶点缓冲，覆盖整个 render target。
+            self.context.Draw(3, 0);
+            // 解绑 SRV：纹理下一帧还要 Map(WHITE_DISCARD)，挂着绑定运行时
+            // 会报"资源同时绑定为输入与输出"一类的管线冲突警告。
+            self.context
+                .PSSetShaderResources(0, Some(&[None, None]));
+            self.swap_chain
+                .Present(1, DXGI_PRESENT(0))
+                .ok()
+                .map_err(|error| format!("Present failed: {error}"))?;
+        }
+        Ok(())
+    }
+
+    fn ensure_pipeline(&mut self) -> Result<(), String> {
+        if self.vertex_shader.is_some() && self.pixel_shader.is_some() && self.sampler.is_some() {
+            return Ok(());
+        }
+        let vertex_code = compile_shader(SHADER_SOURCE, "vs_main", "vs_4_0")?;
+        let pixel_code = compile_shader(SHADER_SOURCE, "ps_main", "ps_4_0")?;
+        unsafe {
+            let mut vertex_shader = None;
+            self.device
+                .CreateVertexShader(blob_bytes(&vertex_code), None, Some(&mut vertex_shader))
+                .map_err(|error| format!("CreateVertexShader failed: {error}"))?;
+            self.vertex_shader = Some(vertex_shader.ok_or("vertex shader missing")?);
+            let mut pixel_shader = None;
+            self.device
+                .CreatePixelShader(blob_bytes(&pixel_code), None, Some(&mut pixel_shader))
+                .map_err(|error| format!("CreatePixelShader failed: {error}"))?;
+            self.pixel_shader = Some(pixel_shader.ok_or("pixel shader missing")?);
+            let sampler_desc = D3D11_SAMPLER_DESC {
+                // 纹理只有 1 级 mip，mip 过滤项无实际作用，取 min/mag 线性组合。
+                Filter: D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT,
+                AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                MipLODBias: 0.0,
+                MaxAnisotropy: 1,
+                ComparisonFunc: D3D11_COMPARISON_NEVER,
+                BorderColor: [0.0; 4],
+                MinLOD: 0.0,
+                MaxLOD: 0.0,
+            };
+            let mut sampler = None;
+            self.device
+                .CreateSamplerState(&sampler_desc, Some(&mut sampler))
+                .map_err(|error| format!("CreateSamplerState failed: {error}"))?;
+            self.sampler = Some(sampler.ok_or("sampler missing")?);
+        }
+        Ok(())
+    }
+
+    fn ensure_render_target(&mut self) -> Result<(), String> {
+        if self.render_target.is_some() {
+            return Ok(());
+        }
+        unsafe {
+            let back_buffer: ID3D11Texture2D = self
+                .swap_chain
+                .GetBuffer(0)
+                .map_err(|error| format!("GetBuffer failed: {error}"))?;
+            let mut render_target = None;
+            self.device
+                .CreateRenderTargetView(&back_buffer, None, Some(&mut render_target))
+                .map_err(|error| format!("CreateRenderTargetView failed: {error}"))?;
+            self.render_target = Some(render_target.ok_or("render target view missing")?);
+        }
+        Ok(())
+    }
+
+    fn ensure_planes(&mut self, width: u32, height: u32) -> Result<(), String> {
+        if self.plane_size == (width, height) && self.y_plane.is_some() && self.uv_plane.is_some()
+        {
+            return Ok(());
+        }
+        self.y_plane = Some(create_plane(
+            &self.device,
+            width,
+            height,
+            DXGI_FORMAT_R8_UNORM,
+        )?);
+        self.uv_plane = Some(create_plane(
+            &self.device,
+            width / 2,
+            height / 2,
+            DXGI_FORMAT_R8G8_UNORM,
+        )?);
+        self.plane_size = (width, height);
+        Ok(())
+    }
+}
+
+/// NV12 → RGB 着色器。BT.601 limited，系数与 DecodedFrame::to_bgra 一致，
+/// 保持与既有原生画面完全相同的观感，只是转换从 CPU 搬到 GPU。
+const SHADER_SOURCE: &str = r#"
+Texture2D<float> texY : register(t0);
+Texture2D<float2> texUV : register(t1);
+SamplerState samp0 : register(s0);
+struct VSOut {
+    float4 pos : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+VSOut vs_main(uint id : SV_VertexID) {
+    VSOut o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(o.uv.x * 2.0 - 1.0, 1.0 - o.uv.y * 2.0, 0.0, 1.0);
+    return o;
+}
+float4 ps_main(VSOut i) : SV_Target {
+    float y = texY.Sample(samp0, i.uv);
+    float2 uv = texUV.Sample(samp0, i.uv) - 0.5;
+    float r = y + 1.402 * uv.y;
+    float g = y - 0.344136 * uv.x - 0.714136 * uv.y;
+    float b = y + 1.772 * uv.x;
+    return float4(saturate(float3(r, g, b)), 1.0);
+}
+"#;
+
+fn compile_shader(source: &str, entry: &str, target: &str) -> Result<ID3DBlob, String> {
+    let entry_c = std::ffi::CString::new(entry)
+        .map_err(|_| format!("invalid shader entry name: {entry}"))?;
+    let target_c = std::ffi::CString::new(target)
+        .map_err(|_| format!("invalid shader target name: {target}"))?;
+    unsafe {
+        let mut code: Option<ID3DBlob> = None;
+        let mut errors: Option<ID3DBlob> = None;
+        let result = D3DCompile(
+            source.as_ptr().cast::<c_void>(),
+            source.len(),
+            PCSTR::null(),
+            None,
+            None,
+            PCSTR::from_raw(entry_c.as_ptr() as *const u8),
+            PCSTR::from_raw(target_c.as_ptr() as *const u8),
+            0,
+            0,
+            &mut code,
+            Some(&mut errors),
+        );
+        if let Err(error) = result {
+            let detail = errors
+                .as_ref()
+                .map(|blob| String::from_utf8_lossy(blob_bytes(blob)).to_string())
+                .unwrap_or_default();
+            return Err(format!("D3DCompile {entry} failed: {error} {detail}"));
+        }
+        code.ok_or_else(|| format!("D3DCompile {entry} produced no bytecode"))
+    }
+}
+
+fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
+    unsafe {
+        std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
+    }
+}
+
+fn create_plane(
+    device: &ID3D11Device,
+    width: u32,
+    height: u32,
+    format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+) -> Result<(ID3D11Texture2D, ID3D11ShaderResourceView), String> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DYNAMIC,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+        MiscFlags: 0,
+    };
+    unsafe {
+        let mut texture = None;
+        device
+            .CreateTexture2D(&desc, None, Some(&mut texture))
+            .map_err(|error| format!("CreateTexture2D plane failed: {error}"))?;
+        let texture = texture.ok_or_else(|| "plane texture missing".to_string())?;
+        let mut srv = None;
+        device
+            .CreateShaderResourceView(&texture, None, Some(&mut srv))
+            .map_err(|error| format!("CreateShaderResourceView failed: {error}"))?;
+        Ok((
+            texture,
+            srv.ok_or_else(|| "plane shader resource view missing".to_string())?,
+        ))
+    }
+}
+
+/// 行对齐拷贝到 DYNAMIC 纹理（WRITE_DISCARD 整面覆盖，无需保留旧内容）。
+fn upload_plane(
+    context: &ID3D11DeviceContext,
+    texture: &ID3D11Texture2D,
+    src: &[u8],
+    src_stride: usize,
+    row_bytes: usize,
+    rows: usize,
+) -> Result<(), String> {
+    if src_stride < row_bytes {
+        return Err(format!("plane stride too small: {src_stride} < {row_bytes}"));
+    }
+    if src.len() < src_stride * rows {
+        return Err(format!(
+            "plane buffer too small: {} < {}",
+            src.len(),
+            src_stride * rows
+        ));
+    }
+    unsafe {
+        let mut mapped: D3D11_MAPPED_SUBRESOURCE = std::mem::zeroed();
+        context
+            .Map(texture, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
+            .map_err(|error| format!("Map plane failed: {error}"))?;
+        let dst_stride = mapped.RowPitch as usize;
+        if dst_stride < row_bytes {
+            context.Unmap(texture, 0);
+            return Err(format!(
+                "mapped row pitch too small: {dst_stride} < {row_bytes}"
+            ));
+        }
+        let dst = std::slice::from_raw_parts_mut(mapped.pData.cast::<u8>(), dst_stride * rows);
+        for row in 0..rows {
+            dst[row * dst_stride..row * dst_stride + row_bytes]
+                .copy_from_slice(&src[row * src_stride..row * src_stride + row_bytes]);
+        }
+        context.Unmap(texture, 0);
+    }
+    Ok(())
 }
 
 fn swap_chain_desc1(width: u32, height: u32) -> DXGI_SWAP_CHAIN_DESC1 {
