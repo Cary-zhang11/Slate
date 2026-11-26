@@ -1,0 +1,129 @@
+# DirectComposition 单层视频呈现设计
+
+日期：2026-11-26
+状态：设计待审阅（未实现）
+关联：`docs/adr/0002-windows-media.md`（Decision 12）、`docs/superpowers/specs/2026-11-20-native-media-primary-webcodecs-fallback-design.md`（历史）
+
+## 1. 背景与目标
+
+当前原生投屏把 D3D11 画面放在 owned popup 顶层窗里，原因是 `WS_CHILD` 会被 WebView2 的 DirectComposition 盖住（Windows airspace）。副作用：跟随靠父窗子类化与手动 `SetWindowPos`，页面菜单、弹层会被视频窗盖住，Z 序、最小化、Alt-Tab 都要手工处理。
+
+目标：视频与网页处于同一棵 DirectComposition 树，网页层在上且背景透明，页面弹层天然盖住视频，不再有独立视频窗口。
+
+## 2. 范围
+
+做：
+- Windows：DirectComposition 合成呈现，popup 保留为回退。
+- macOS：NSView/CAMetalLayer 叠放呈现，**只写代码，不验证**，标记 `UNVERIFIED`。
+- 抽出 `VideoPresenter` 抽象。
+
+不做：
+- 不改业务逻辑，不动现有 Tauri 命令、控制通道、录屏、MCP。
+- 不引入 WinUI 3 外壳（方案 2，另行评估）。
+- 不把 macOS 代码宣称为已通过任何 Gate。
+
+## 3. 与 ADR 0002 的关系
+
+ADR 0002 Decision 12 规定 WebCodecs 为产品主线，原生路径为未通过 Gate 的实验备选，且重开原生实验须另立 Gate。本设计即该重开动作：
+- 在合成路径通过本文第 10 节 Gate 之前，**WebCodecs 仍是默认主线**，本路径只能由环境变量显式开启。
+- 实现前需新增一份 ADR（0004）记录"重开原生路径"的决定，避免与 Decision 12 冲突。
+- WebCodecs 的通过不得计为合成路径的通过。
+
+## 4. 架构
+
+```text
+scrcpy 流 -> H.264 解码 -> VideoPresenter (trait)
+                             |- PopupPresenter     现状，保留作回退
+                             |- CompositionPresenter  Windows 新增
+                             |- NsViewPresenter    macOS 新增（UNVERIFIED）
+```
+
+`VideoPresenter` 方法：`attach(host)`、`set_rect(rect_css, scale)`、`present(frame)`、`resize()`、`detach()`。业务代码只依赖该抽象。
+
+渲染器选择有两层：
+
+- **默认行为不变**：按 ADR 0002 Decision 12，默认仍走 WebCodecs，本设计的合成路径不自动生效。
+- **显式开启原生时**（`DEVICE_CONSOLE_RENDERER` 指定，或 Gate 通过后改为默认）：合成 -> popup -> WebCodecs 逐级回退。
+
+每级失败都写入 `fallback_reason` 并在状态栏显示当前渲染器。
+
+## 5. Windows 实现
+
+合成树（宿主在 Tauri 主窗 HWND 上创建）：
+
+```text
+IDCompositionDevice -> Target(HWND) -> 根 visual
+   |- visual[0] 视频：D3D11 交换链（CreateSwapChainForComposition）
+   `- visual[1] 网页：WebView2 合成控制器（背景透明）
+```
+
+- WebView2 改用 `CreateCoreWebView2CompositionControllerWithOptions`，通过 `SetRootVisualTarget` 挂到 visual[1]。接口已在 `webview2-com-sys 0.39.1` 中确认存在（`SetRootVisualTarget`、`SendMouseInput`、`SendPointerInput`）。
+- 视频渲染复用现有 `D3d11Presenter` 的 NV12 着色器与渲染逻辑，仅把交换链创建方式从 `CreateSwapChainForHwnd` 换成 `CreateSwapChainForComposition`，并 `SetContent` 到 visual[0]。
+- 窗口已是 `decorations: false`（自绘标题栏），无需处理原生非客户区与网页的拼合。
+
+### wry 补丁
+
+wry 0.57.3 无任何合成模式引用，只调用 `CreateCoreWebView2Controller(hwnd)`。改动范围收敛为 wry 的 `create_controller()`（`src/webview2/mod.rs`）新增合成分支，经 `[patch.crates-io]` 指向 fork。`tauri-runtime-wry` 只调用 `WebViewBuilder`，预计无需 fork，**实现第一步须再确认**。
+
+HWND 模式创建的 controller 无法转换为合成模式，故必须在创建入口分叉；`Webview::with_webview` 无法事后补救。
+
+## 6. 坐标语义（DPI）
+
+前端改为上报 **CSS 像素**（不再乘 `devicePixelRatio`），由合成层按显示器 DPI 自行换算为 DIP。理由：DirectComposition visual 使用 DIP，随显示器缩放自动处理，混合 DPI 多屏天然正确。
+
+影响：
+- `MirrorPanel.tsx` 中 `dprScale`（约第 56 行）及其两处调用（约第 169-174、488-495 行）改为直接传 CSS 像素。
+- popup 回退路径在 Rust 侧自行乘以 DPI，换算只存在于回退分支。
+- 上报接口同时携带当前 `devicePixelRatio`，供 Rust 侧在回退时使用。
+
+## 7. 输入分流
+
+合成模式下 WebView2 没有自己的 HWND，所有鼠标键盘消息先到宿主窗口。
+
+机制：宿主**不做几何分流**，一律转交 WebView2（`SendMouseInput`、`SendPointerInput`、键盘事件）。视频区域在 DOM 中是一个透明元素，由其指针事件处理器换算为设备坐标，再走现有注入命令，与 WebCodecs 路径的输入一致。
+
+结果：
+- 页面上盖在视频上的菜单与弹层，由浏览器自己的命中测试拦截事件，无需额外处理。
+- 现有覆盖层窗口自处理鼠标的逻辑（提交 a6470e3 引入）在合成路径下不再使用；仅 popup 回退路径保留。
+
+已知代价：视频触摸每个事件经一次 IPC，与 WebCodecs 路径相同；若延迟不可接受，再评估宿主侧直通方案，该评估不在本设计内。
+
+IME 的组字窗口位置、光标形状需宿主单独处理，是风险最高的一块（见第 11 节）。
+
+## 8. macOS 实现（UNVERIFIED）
+
+- WKWebView 无 airspace 问题。在窗口 `contentView` 中，`CAMetalLayer` 视频视图置于 WKWebView 之下，WKWebView 背景设为透明。
+- 解码需新写：现有 `h264_decoder.rs` 基于 Windows Media Foundation，macOS 使用 VideoToolbox，这是 macOS 侧最大代码量。
+- WKWebView 透明需 Tauri 的 `macOSPrivateApi`，会影响 App Store 上架；当前面向本地分发，影响有限，但须记录。
+- 全部代码用 `cfg(target_os = "macos")` 隔离，不影响 Windows 构建。
+- 本阶段只保证能编译、代码路径完整，不执行任何验证，状态一律标 `UNVERIFIED`。
+
+## 9. 分步与止损
+
+1. 抽出 `VideoPresenter`，把 popup 放进去（零行为变化，用现有测试验证无回归）。
+2. 确认 `tauri-runtime-wry` 是否需改；fork wry，在**空白页**验证"透明 WebView2 盖在交换链上，能点、能输入"。
+3. 接入真实视频。
+4. 输入转发、IME、UIA、DPI。
+5. macOS 代码（并行，不阻塞）。
+
+**止损点在第 2 步**：若中文输入在合成模式下无法解决，停止本方案，转向 WinUI 3 方案。第 1 步的抽象对两条路线都有价值。
+
+## 10. Windows Gate
+
+1. 中文输入法：组字、候选框位置、上屏。
+2. 页面弹层盖住视频。
+3. 拖动、缩放窗口时视频不滞后。
+4. 100/125/150/200% DPI 与混合 DPI 多屏，坐标一致。
+5. UIA 树可读，现有端到端脚本仍可运行。
+6. 回退链：人为令合成失败，确认落到 popup，且 `fallback_reason` 正确。
+7. 触摸、按键、文本注入在合成路径下仍可用，失焦释放与断连清理不变。
+
+macOS 仅列同类项，不执行。
+
+## 11. 风险
+
+- IME 与合成控制器的配合最不确定，决定本方案成败。
+- wry fork 需长期跟进上游。
+- UIA 需在宿主侧桥接，现有 UIA 脚本可能受影响。
+- 视频触摸经 IPC，延迟需实测。
+- macOS 代码无验证，可能存在大量运行期问题。
