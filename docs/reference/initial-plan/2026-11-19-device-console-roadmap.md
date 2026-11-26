@@ -69,6 +69,7 @@ docs/compatibility/             实测支持矩阵
 
 - [x] 恢复宿主原生 decode/render 为产品主线；WebCodecs Canvas 固定为 fallback 和控制输入验证通道，继续排除 SetParent 与 HWND/GDI。
 - [x] 针对三轮真机反馈的 `0x887A0001`（`DXGI_ERROR_INVALID_CALL`），先改为显式 `D3D11CreateDevice` + `CreateDXGIFactory2`/`CreateSwapChainForHwnd` 并规范交换链描述符，再以本机探针实测定位到真正触发条件是视频表面子窗口的 `WS_EX_TOPMOST`；已移除该样式、Z 序改用 `HWND_TOP`，并用样式单测与真实 HWND 端到端测试锁定（临时加回 topmost 即复现失败），全量测试与构建通过；2026-11-23 用户真机反馈 `原生真机视频已启动 · 50cef7fc · 主机端口 51024`，原生会话不再回退，但画面黑屏，主窗原生可见画面 live Gate 仍未通过。
+- [x] 2026-11-26 黑屏根因定位与修复：WS_CHILD 交换链窗口被 WebView2 DirectComposition 层盖住（airspace 问题）。视频表面改为 **owned 顶层 WS_POPUP**（`2a1bbd7`）：Z 序恒在 owner 之上由 DWM 正常合成（实测 Z 序 popup=15 主窗=16）；`WM_NCHITTEST→HTTRANSPARENT` 保持鼠标穿透到 canvas；子类化主窗跟随移动/缩放；前端乘 devicePixelRatio 修高 DPI 偏移；原生渲染默认启用（`localStorage slate.native=0` 回退 WebCodecs）。gate 自启新增 surface 创建（`DEVICE_CONSOLE_NATIVE_SURFACE_RECT`），NativePrimary 模式实测 decode/present 正常（590x1280、presented 100+ 帧、非黑帧内容）；**解锁后目检画面即闭环本项**。
 - [ ] 在 `experiments/windows-media/` 验证 scrcpy 编码流到原生 decode/render；锁定 client/server 源码 commit、二进制 SHA-256。
 - [ ] 真机与官方 AVD 先测 scrcpy 共享链路；记录源/接收/解码/呈现帧率、丢帧、重复帧、长帧、队列、硬解/软解，在静态、动画、滚动、输入、旋转、抖动连接场景复现“卡顿”反馈。FPS/帧时间/延迟是诊断数据，不设固定合格线；不能用 `max_fps=60` 或重复静帧宣称流畅。
 - [ ] 与录屏、日志、OCR/树读取并行运行，排查任务争用、累积队列、GPU/网络/温控问题；记录问题复现步骤和修复前后观感。
