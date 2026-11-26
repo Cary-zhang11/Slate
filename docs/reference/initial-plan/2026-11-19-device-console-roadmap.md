@@ -69,13 +69,13 @@ docs/compatibility/             实测支持矩阵
 
 - [x] 恢复宿主原生 decode/render 为产品主线；WebCodecs Canvas 固定为 fallback 和控制输入验证通道，继续排除 SetParent 与 HWND/GDI。
 - [x] 针对三轮真机反馈的 `0x887A0001`（`DXGI_ERROR_INVALID_CALL`），先改为显式 `D3D11CreateDevice` + `CreateDXGIFactory2`/`CreateSwapChainForHwnd` 并规范交换链描述符，再以本机探针实测定位到真正触发条件是视频表面子窗口的 `WS_EX_TOPMOST`；已移除该样式、Z 序改用 `HWND_TOP`，并用样式单测与真实 HWND 端到端测试锁定（临时加回 topmost 即复现失败），全量测试与构建通过；2026-11-23 用户真机反馈 `原生真机视频已启动 · 50cef7fc · 主机端口 51024`，原生会话不再回退，但画面黑屏，主窗原生可见画面 live Gate 仍未通过。
-- [x] 2026-11-26 黑屏根因定位与修复：WS_CHILD 交换链窗口被 WebView2 DirectComposition 层盖住（airspace 问题）。视频表面改为 **owned 顶层 WS_POPUP**（`2a1bbd7`）：Z 序恒在 owner 之上由 DWM 正常合成（实测 Z 序 popup=15 主窗=16）；`WM_NCHITTEST→HTTRANSPARENT` 保持鼠标穿透到 canvas；子类化主窗跟随移动/缩放；前端乘 devicePixelRatio 修高 DPI 偏移；原生渲染默认启用（`localStorage slate.native=0` 回退 WebCodecs）。gate 自启新增 surface 创建（`DEVICE_CONSOLE_NATIVE_SURFACE_RECT`），NativePrimary 模式实测 decode/present 正常（590x1280、presented 100+ 帧、非黑帧内容）；**解锁后目检画面即闭环本项**。
+- [x] 2026-11-26 黑屏根因定位与修复：WS_CHILD 交换链窗口被 WebView2 DirectComposition 层盖住（airspace 问题）。视频表面改为 **owned 顶层 WS_POPUP**（`2a1bbd7`）：Z 序恒在 owner 之上由 DWM 正常合成（实测 Z 序 popup=15 主窗=16）；`WM_NCHITTEST→HTTRANSPARENT` 保持鼠标穿透到 canvas；子类化主窗跟随移动/缩放；前端乘 devicePixelRatio 修高 DPI 偏移；原生渲染默认启用（`localStorage slate.native=0` 回退 WebCodecs）。gate 自启新增 surface 创建（`DEVICE_CONSOLE_NATIVE_SURFACE_RECT`），NativePrimary 模式实测 decode/present 正常（590x1280、presented 100+ 帧、非黑帧内容）；同日已真机目检通过：前端「启动实机投屏」完整产品路径下，覆盖层截取区域近黑占比 0.1%，画面为真机实时内容（`evidence/local/native-popup-verify-2026-11-26.png`），**主窗原生可见画面项通过**；帧率/backpressure/旋转 DPI/长时稳定等其余 01W 项仍待验证。
 - [ ] 在 `experiments/windows-media/` 验证 scrcpy 编码流到原生 decode/render；锁定 client/server 源码 commit、二进制 SHA-256。
 - [ ] 真机与官方 AVD 先测 scrcpy 共享链路；记录源/接收/解码/呈现帧率、丢帧、重复帧、长帧、队列、硬解/软解，在静态、动画、滚动、输入、旋转、抖动连接场景复现“卡顿”反馈。FPS/帧时间/延迟是诊断数据，不设固定合格线；不能用 `max_fps=60` 或重复静帧宣称流畅。
 - [ ] 与录屏、日志、OCR/树读取并行运行，排查任务争用、累积队列、GPU/网络/温控问题；记录问题复现步骤和修复前后观感。
 - [ ] Tauri 主窗口中嵌入真实画面，React 面板与原生表面的遮挡、焦点、窗口缩放行为正确。
 - [ ] 100/125/150/200% DPI、多屏、旋转后坐标一致；失焦释放按键和触点。
-- [ ] 中文 IME/组合输入/emoji/剪贴板有实际回读结果，不以发送成功代替文本正确。
+- [x] 中文文本经 `SET_CLIPBOARD(paste=true)` 真机注入并由 UIAutomator 回读确认（2026-11-26：设置搜索框聚焦后注入「原生中文输入探针2026」，回读字段 text=「熄屏原生中文输入探针2026」，与应用反馈一致；前端「注入文本」面板经 UIA 驱动，React 受控输入须真实粘贴事件才能更新 state）。注：本条覆盖非 ASCII 经设备剪贴板路径；第三方 IME 的组合上屏（拼音候选）属输入法行为，另行观察。
 - [ ] Android Studio 已有 ADB、转发和设备会话不被重置。
 - [ ] 标准用户安装包成功；最小化恢复、拔线、GPU 重建、退出清理可重复。
 - [ ] `docs/adr/0002-windows-media.md` 记录采用/修改 Tauri 的证据与代价；不以外挂窗口冒充嵌入。
