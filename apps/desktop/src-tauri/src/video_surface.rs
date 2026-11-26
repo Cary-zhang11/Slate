@@ -27,15 +27,20 @@ use device_console_host_windows::scrcpy_protocol::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
-use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow,
-    HWND_TOP, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TRANSPARENT, WS_VISIBLE,
+    HTTRANSPARENT, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW,
+    WM_MOVE, WM_NCHITTEST, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
+const SURFACE_SUBCLASS_ID: usize = 0x534C4154; // "SLAT"
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +164,12 @@ unsafe extern "system" fn surface_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // 覆盖层吃不到鼠标：命中测试直接返回"透明"，让点击穿透到下方的
+    // WebView2 canvas（触摸/滚轮输入都绑在 canvas 上）。对顶层窗口
+    // 仅设 WS_EX_TRANSPARENT 不足以穿透输入，必须显式应答 WM_NCHITTEST。
+    if message == WM_NCHITTEST {
+        return HTTRANSPARENT as LRESULT;
+    }
     DefWindowProcW(hwnd, message, wparam, lparam)
 }
 
@@ -168,15 +179,121 @@ fn wide(value: &str) -> Vec<u16> {
 
 /// Extended style of the native video surface.
 ///
-/// `WS_EX_TOPMOST` must not be used here: on a child window it makes
+/// `WS_EX_TOPMOST` must not be used here: it makes
 /// `IDXGIFactory2::CreateSwapChainForHwnd` fail with `DXGI_ERROR_INVALID_CALL`
-/// (0x887A0001). `WS_EX_TRANSPARENT` keeps mouse input flowing to the canvas.
+/// (0x887A0001). `WS_EX_TOOLWINDOW` 隐藏任务栏按钮，`WS_EX_NOACTIVATE`
+/// 防止覆盖层抢占焦点（键盘输入留在主窗）。
 fn video_surface_ex_style() -> u32 {
-    WS_EX_TRANSPARENT
+    WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
 }
 
 fn hwnd_from_isize(value: isize) -> HWND {
     value as *mut c_void
+}
+
+/// 覆盖层与主窗的跟随关系。`x/y/width/height` 始终存主窗客户区坐标，
+/// 显示时经 `ClientToScreen` 换算成屏幕坐标（顶层窗口用屏幕坐标定位）。
+/// HWND 存 isize：裸指针非 Sync，无法放进 static Mutex。
+struct SurfaceTracker {
+    parent: isize,
+    popup: isize,
+    client_x: i32,
+    client_y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl SurfaceTracker {
+    fn reposition(&self) {
+        unsafe {
+            let mut point = POINT {
+                x: self.client_x,
+                y: self.client_y,
+            };
+            ClientToScreen(hwnd_from_isize(self.parent), &mut point);
+            SetWindowPos(
+                hwnd_from_isize(self.popup),
+                std::ptr::null_mut(),
+                point.x,
+                point.y,
+                self.width as i32,
+                self.height as i32,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            );
+        }
+    }
+}
+
+static TRACKER: Mutex<Option<SurfaceTracker>> = Mutex::new(None);
+
+/// 主窗子类过程：主窗移动/缩放/显示状态变化时，把覆盖层同步到新位置。
+/// owned 顶层窗口不会随 owner 移动，必须手动跟随。
+unsafe extern "system" fn parent_subclass_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _subclass_id: usize,
+    _ref_data: usize,
+) -> LRESULT {
+    if matches!(message, WM_MOVE | WM_SIZE | WM_WINDOWPOSCHANGED | WM_SHOWWINDOW) {
+        if let Ok(guard) = TRACKER.lock() {
+            if let Some(tracker) = guard.as_ref() {
+                if tracker.parent == hwnd as isize {
+                    tracker.reposition();
+                }
+            }
+        }
+    }
+    DefSubclassProc(hwnd, message, wparam, lparam)
+}
+
+fn install_parent_tracker(parent: HWND, popup: HWND, x: i32, y: i32, width: u32, height: u32) {
+    if let Ok(mut guard) = TRACKER.lock() {
+        *guard = Some(SurfaceTracker {
+            parent: parent as isize,
+            popup: popup as isize,
+            client_x: x,
+            client_y: y,
+            width,
+            height,
+        });
+    }
+    unsafe {
+        SetWindowSubclass(
+            parent,
+            Some(parent_subclass_proc),
+            SURFACE_SUBCLASS_ID,
+            0,
+        );
+    }
+}
+
+fn update_tracker_rect(x: i32, y: i32, width: u32, height: u32) {
+    if let Ok(mut guard) = TRACKER.lock() {
+        if let Some(tracker) = guard.as_mut() {
+            tracker.client_x = x;
+            tracker.client_y = y;
+            tracker.width = width;
+            tracker.height = height;
+        }
+    }
+}
+
+fn uninstall_parent_tracker() {
+    let parent = TRACKER
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take().map(|tracker| tracker.parent));
+    if let Some(parent) = parent {
+        unsafe {
+            RemoveWindowSubclass(
+                hwnd_from_isize(parent),
+                Some(parent_subclass_proc),
+                SURFACE_SUBCLASS_ID,
+            );
+        }
+    }
 }
 
 fn set_fallback_reason(state: &NativeSurfaceState, reason: Option<&str>) {
@@ -1142,8 +1259,13 @@ fn parent_hwnd(window: &WebviewWindow) -> Result<HWND, String> {
     Ok(win32.hwnd.get() as isize as HWND)
 }
 
-/// Create the child video-surface window under `parent` and bring up its D3D11
-/// presenter. On failure the partially created window is destroyed.
+/// 在 `parent` 的客户区 (x, y, width, height) 处创建视频覆盖层并初始化 D3D11
+/// presenter。失败时销毁已创建的窗口。
+///
+/// 关键设计：必须是 **owned 顶层 popup** 而不是 WS_CHILD。WebView2 用
+/// DirectComposition 渲染，会盖住同级的 WS_CHILD 交换链窗口（airspace 问题，
+/// 表现为 Present 全部成功但画面黑屏）；owned popup 在 Z 序上恒定高于 owner，
+/// 由 DWM 正常合成。移动跟随靠 parent 子类化（见 parent_subclass_proc）。
 ///
 /// Returns the surface HWND as `isize` plus the live presenter.
 fn create_surface_under(
@@ -1155,17 +1277,23 @@ fn create_surface_under(
 ) -> Result<(isize, D3d11Presenter), String> {
     ensure_class()?;
     let class_name = wide(CLASS_NAME);
+    // 顶层窗口用屏幕坐标：把父窗客户区坐标换算过去。
+    let (screen_x, screen_y) = unsafe {
+        let mut point = POINT { x, y };
+        ClientToScreen(parent, &mut point);
+        (point.x, point.y)
+    };
     let hwnd = unsafe {
         CreateWindowExW(
             video_surface_ex_style(),
             class_name.as_ptr(),
             std::ptr::null(),
-            (WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as u32,
-            x,
-            y,
+            (WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as u32,
+            screen_x,
+            screen_y,
             width as i32,
             height as i32,
-            parent,
+            parent, // hwndOwner：owned popup，Z 序恒在 owner 之上
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null(),
@@ -1180,23 +1308,26 @@ fn create_surface_under(
         ShowWindow(hwnd, SW_SHOW);
         SetWindowPos(
             hwnd,
-            HWND_TOP,
-            x,
-            y,
+            std::ptr::null_mut(),
+            screen_x,
+            screen_y,
             width as i32,
             height as i32,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
     }
+    install_parent_tracker(parent, hwnd, x, y, width, height);
     let value = hwnd as isize;
     diag_log(&format!(
-        "native surface created: hwnd={value:#x} parent={:#x} ex_style={:#x} rect=({}, {}, {}, {})",
+        "native surface created (owned popup): hwnd={value:#x} owner={:#x} ex_style={:#x} client_rect=({}, {}, {}, {}) screen=({}, {})",
         parent as isize,
         video_surface_ex_style(),
         x,
         y,
         width,
-        height
+        height,
+        screen_x,
+        screen_y
     ));
     match D3d11Presenter::new(value, width, height) {
         Ok(presenter) => {
@@ -1209,6 +1340,7 @@ fn create_surface_under(
             diag_log(&format!(
                 "native presenter init FAILED: hwnd={value:#x} {error}"
             ));
+            uninstall_parent_tracker();
             unsafe {
                 DestroyWindow(hwnd);
             }
@@ -1229,6 +1361,7 @@ fn destroy_current(state: &NativeSurfaceState) -> bool {
     if let Ok(mut presenter) = state.presenter.lock() {
         *presenter = None;
     }
+    uninstall_parent_tracker();
     unsafe {
         DestroyWindow(hwnd_from_isize(value));
     }
@@ -1298,27 +1431,30 @@ pub fn device_console_resize_video_surface(
     if width == 0 || height == 0 {
         return Err("surface size must be positive".to_string());
     }
-    let guard = state.hwnd.lock().map_err(|_| "surface state lock failed")?;
-    let Some(value) = *guard else {
-        return Ok(false);
-    };
-    let ok = unsafe {
-        SetWindowPos(
-            hwnd_from_isize(value),
-            std::ptr::null_mut(),
-            x,
-            y,
-            width as i32,
-            height as i32,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
-        )
+    // 顶层覆盖层用屏幕坐标：x/y 是主窗客户区坐标，由 tracker 换算并定位；
+    // 同时更新 tracker rect，主窗后续移动时按新位置跟随。
+    let moved = {
+        let hwnd_exists = state
+            .hwnd
+            .lock()
+            .map_err(|_| "surface state lock failed")?
+            .is_some();
+        if !hwnd_exists {
+            return Ok(false);
+        }
+        update_tracker_rect(x, y, width, height);
+        TRACKER
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|tracker| tracker.reposition()))
+            .is_some()
     };
     if let Ok(mut presenter) = state.presenter.lock() {
         if let Some(presenter) = presenter.as_mut() {
             presenter.resize(width, height)?;
         }
     }
-    Ok(ok != 0)
+    Ok(moved)
 }
 
 #[tauri::command]
@@ -1744,6 +1880,7 @@ mod tests {
         let outcome = create_surface_under(parent, 0, 0, 195, 439);
         let result = match &outcome {
             Ok((hwnd, _presenter)) => {
+                uninstall_parent_tracker();
                 unsafe {
                     DestroyWindow(hwnd_from_isize(*hwnd));
                 }

@@ -327,6 +327,29 @@ pub fn run() {
                     "D:/Slate/evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy-server"
                         .to_string()
                 });
+                // Gate 需要覆盖原生 D3D11 路径：先按 DEVICE_CONSOLE_NATIVE_SURFACE_RECT
+                // （"x,y,w,h"，主窗客户区坐标，缺省 420,60,360,760）建 owned popup
+                // surface 并初始化 presenter，再启动流；否则 has_presenter=false
+                // 会静默走 WebCodecs 回退，测不到原生渲染。
+                if let Some(main_window) = app.get_webview_window("main") {
+                    let rect = std::env::var("DEVICE_CONSOLE_NATIVE_SURFACE_RECT")
+                        .unwrap_or_else(|_| "420,60,360,760".to_string());
+                    let parts: Vec<i32> = rect
+                        .split(',')
+                        .filter_map(|part| part.trim().parse().ok())
+                        .collect();
+                    if parts.len() == 4 && parts[2] > 0 && parts[3] > 0 {
+                        let surface = video_surface::device_console_create_video_surface(
+                            main_window,
+                            app.state(),
+                            parts[0],
+                            parts[1],
+                            parts[2] as u32,
+                            parts[3] as u32,
+                        );
+                        eprintln!("gate surface: {surface:?}");
+                    }
+                }
                 let stream = video_surface::device_console_start_native_scrcpy(
                     app.handle().clone(),
                     app.state(),

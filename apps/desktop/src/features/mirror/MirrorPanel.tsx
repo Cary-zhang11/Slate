@@ -37,21 +37,22 @@ import {
   type WebCodecsDiagnostics
 } from "../../hooks/useNativeVideo";
 
-// WebCodecs is the default renderer: it draws into the canvas inside the
-// WebView, so it needs no separate window and mouse/touch input works through
-// ordinary DOM events.
-//
-// The native D3D11 path is NOT usable in the embedded form: decoding and
-// Present() both succeed (see slate-mirror-diag.log), but the WS_CHILD HWND is
-// not composited above the WebView2 DirectComposition layer, so the screen
-// stays black. Kept behind localStorage "slate.native" = "1" for experiments.
+// 原生 D3D11 是产品主线（用户 2026-11-19 决策），WebCodecs Canvas 降级为
+// fallback。此前的黑屏根因：WS_CHILD 交换链窗口被 WebView2 的
+// DirectComposition 层盖住（airspace 问题）。现覆盖层已改为 owned 顶层
+// popup（Z 序恒高于主窗，由 DWM 合成），不再是 WS_CHILD。
+// 需要回退 WebCodecs 时在控制台执行 localStorage.setItem("slate.native","0")。
 const USE_NATIVE_RENDERER = (() => {
   try {
-    return window.localStorage.getItem("slate.native") === "1";
+    return window.localStorage.getItem("slate.native") !== "0";
   } catch {
-    return false;
+    return true;
   }
 })();
+
+// CSS 像素 → 物理像素：原生覆盖层用 Win32 物理坐标定位，高 DPI 屏（150% 缩放
+// 等）下不乘 devicePixelRatio 会导致覆盖层位置/尺寸偏差。
+const dprScale = (value: number) => Math.round(value * (window.devicePixelRatio || 1));
 
 // 物理键盘 → Android keycode（scrcpy 控制协议）。未列出的单字符走 inject text / 剪贴板粘贴。
 const ANDROID_KEY_MAP: Record<string, number> = {
@@ -155,10 +156,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
     if (USE_NATIVE_RENDERER) {
       const rect = screenRef.current?.getBoundingClientRect();
       if (rect && rect.width > 0 && rect.height > 0) {
-        const x = Math.round(rect.left);
-        const y = Math.round(rect.top);
-        const width = Math.round(rect.width);
-        const height = Math.round(rect.height);
+        const x = dprScale(rect.left);
+        const y = dprScale(rect.top);
+        const width = dprScale(rect.width);
+        const height = dprScale(rect.height);
         await setRendererMode("nativePrimary");
         const surface = await createNativeSurface(x, y, width, height);
         if (surface) {
@@ -440,10 +441,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const rect = screenRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     void resizeNativeSurface(
-      Math.round(rect.left),
-      Math.round(rect.top),
-      Math.round(rect.width),
-      Math.round(rect.height)
+      dprScale(rect.left),
+      dprScale(rect.top),
+      dprScale(rect.width),
+      dprScale(rect.height)
     );
   }, [embedded, state.zoom, state.rotated]);
 
