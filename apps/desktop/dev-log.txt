@@ -1,0 +1,1377 @@
+
+> device-console-desktop@0.1.0 tauri
+> tauri dev
+
+     Running BeforeDevCommand (`npm run dev`)
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching D:\Slate\apps\desktop\src-tauri for changes...
+        Info Watching D:\Slate\crates\android for changes...
+        Info Watching D:\Slate\crates\domain for changes...
+        Info Watching D:\Slate\crates\mcp-bridge for changes...
+        Info Watching D:\Slate\crates\projects for changes...
+        Info Watching D:\Slate\crates\session for changes...
+        Info Watching D:\Slate\crates\host-macos for changes...
+        Info Watching D:\Slate\crates\host-windows for changes...
+
+> device-console-desktop@0.1.0 dev
+> vite
+
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 346/349: device-…[1m[96m    Building[0m [=======================> ] 347/349: device-…
+  [32m[1mVITE[22m v6.4.6[39m  [2mready in [0m[1m1693[22m[2m[0m ms[22m
+
+  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m1420[22m/[39m
+[2m  [32m➜[39m  [1mNetwork[22m[2m: use [22m[1m--host[22m[2m to expose[22m
+[1m[96m    Building[0m [=======================> ] 348/349: device-…                                                            [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 52.08s
+[1m[92m     Running[0m `D:\Slate\target\debug\device-console-app.exe`
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device apps: serial=AN2FUT1B24002507 packages=36
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795681175] native surface created (owned popup): hwnd=0x4790b56 owner=0x5cd1562 ex_style=0x8000080 client_rect=(533, 126, 293, 649) screen=(660, 166)
+[1795681175] native presenter initialized: hwnd=0x4790b56 293x649
+[1795681175] SURFACE fallback_reason=None
+[1795681175] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+[1795681175] === NEW STREAM scid=688255a0 port=52820 serial=AN2FUT1B24002507 ===
+[1795681175] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=688255a0 log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+[1795681176] SERVER spawned pid=51284
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795681178] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+native packet 2: config=false key=true size=59808 decoded=0 presented=0
+native packet 3: config=false key=false size=1280 decoded=0 presented=0
+[1795681178] CTRL reader thread started
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[minimize] hwnd = 0x5cd1562 requested
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 100: config=false key=false size=1728 decoded=86 presented=67
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 200: config=false key=false size=1952 decoded=197 presented=139
+native packet 300: config=false key=false size=1904 decoded=286 presented=204
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 400: config=false key=false size=1936 decoded=398 presented=298
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 500: config=false key=false size=6816 decoded=494 presented=389
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 600: config=false key=false size=800 decoded=597 presented=475
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795681279] VIDEO read header ERROR 远程主机强迫关闭了一个现有的连接。 (os error 10054)
+[1795681279] CTRL read ERROR error=远程主机强迫关闭了一个现有的连接。 (os error 10054) kind=ConnectionReset cancel=false
+[1795681279] CLEANUP enter server_status=Ok(None)
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+[1795681285] STREAM FAILED: read packet header failed: 远程主机强迫关闭了一个现有的连接。 (os error 10054)
+native scrcpy stream stopped: read packet header failed: 远程主机强迫关闭了一个现有的连接。 (os error 10054)
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+[1795681286] SURFACE fallback_reason=None
+[1795681286] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+[1795681286] === NEW STREAM scid=3167ac2c port=50577 serial=AN2FUT1B24002507 ===
+[1795681286] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=3167ac2c log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+[1795681287] SERVER spawned pid=16284
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+[1795681288] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+native packet 2: config=false key=true size=62176 decoded=0 presented=0
+native packet 3: config=false key=false size=1424 decoded=0 presented=0
+[1795681288] CTRL reader thread started
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 100: config=false key=false size=1248 decoded=98 presented=93
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 200: config=false key=false size=768 decoded=198 presented=188
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 300: config=false key=false size=11744 decoded=298 presented=288
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 400: config=false key=false size=10752 decoded=398 presented=388
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 500: config=false key=false size=784 decoded=498 presented=488
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 600: config=false key=false size=2256 decoded=598 presented=588
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 700: config=false key=false size=6672 decoded=697 presented=687
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 800: config=false key=false size=896 decoded=795 presented=785
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 900: config=false key=false size=944 decoded=898 presented=888
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1000: config=false key=false size=1008 decoded=998 presented=988
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795681460] CTRL TX type=2 len=32 ok
+[1795681460] CTRL TX type=2 len=32 ok
+[1795681460] CTRL TX type=2 len=32 ok
+[1795681460] CTRL TX type=2 len=32 ok
+[1795681460] CTRL TX type=2 len=32 ok
+[1795681460] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795681462] CTRL TX type=2 len=32 ok
+[1795681462] CTRL TX type=2 len=32 ok
+[1795681462] CTRL TX type=2 len=32 ok
+native packet 1100: config=false key=false size=2624 decoded=1098 presented=1088
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1200: config=false key=false size=1232 decoded=1198 presented=1186
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1300: config=false key=false size=1120 decoded=1297 presented=1284
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1400: config=false key=false size=1120 decoded=1398 presented=1383
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1500: config=false key=false size=1120 decoded=1497 presented=1481
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1600: config=false key=false size=1120 decoded=1598 presented=1575
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1700: config=false key=false size=1120 decoded=1698 presented=1672
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1800: config=false key=false size=1120 decoded=1798 presented=1771
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1900: config=false key=false size=1120 decoded=1898 presented=1868
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2000: config=false key=false size=1120 decoded=1998 presented=1968
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2100: config=false key=false size=1120 decoded=2098 presented=2068
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2200: config=false key=false size=1904 decoded=2198 presented=2168
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2300: config=false key=false size=3232 decoded=2298 presented=2261
+native packet 2400: config=false key=false size=3120 decoded=2390 presented=2347
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2500: config=false key=false size=2160 decoded=2494 presented=2422
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2600: config=false key=false size=832 decoded=2598 presented=2512
+native packet 2700: config=false key=false size=2048 decoded=2698 presented=2610
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2800: config=false key=false size=3024 decoded=2796 presented=2700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2900: config=false key=false size=1088 decoded=2897 presented=2797
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3000: config=false key=false size=2112 decoded=2998 presented=2898
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3100: config=false key=false size=1408 decoded=3098 presented=2986
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3200: config=false key=false size=752 decoded=3198 presented=3086
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3300: config=false key=false size=5008 decoded=3296 presented=3174
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3400: config=false key=false size=1216 decoded=3398 presented=3268
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3500: config=false key=false size=1728 decoded=3494 presented=3358
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3600: config=false key=false size=1408 decoded=3598 presented=3448
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3700: config=false key=false size=2576 decoded=3694 presented=3539
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3800: config=false key=false size=1168 decoded=3798 presented=3627
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3900: config=false key=false size=1392 decoded=3898 presented=3724
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4000: config=false key=false size=1392 decoded=3998 presented=3822
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4100: config=false key=false size=1392 decoded=4098 presented=3919
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4200: config=false key=false size=1392 decoded=4196 presented=4009
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4300: config=false key=false size=704 decoded=4298 presented=4102
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4400: config=false key=false size=704 decoded=4398 presented=4200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4500: config=false key=false size=704 decoded=4498 presented=4296
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4600: config=false key=false size=704 decoded=4598 presented=4392
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4700: config=false key=false size=704 decoded=4698 presented=4485
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4800: config=false key=false size=704 decoded=4798 presented=4585
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4900: config=false key=false size=720 decoded=4898 presented=4685
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5000: config=false key=false size=720 decoded=4998 presented=4785
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5100: config=false key=false size=1616 decoded=5098 presented=4880
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5200: config=false key=false size=3184 decoded=5198 presented=4965
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5300: config=false key=false size=3184 decoded=5298 presented=5064
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5400: config=false key=false size=3168 decoded=5398 presented=5162
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5500: config=false key=false size=752 decoded=5498 presented=5261
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5600: config=false key=false size=752 decoded=5598 presented=5360
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5700: config=false key=false size=752 decoded=5698 presented=5458
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5800: config=false key=false size=752 decoded=5798 presented=5554
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5900: config=false key=false size=752 decoded=5898 presented=5653
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6000: config=false key=false size=752 decoded=5998 presented=5753
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6100: config=false key=false size=1104 decoded=6098 presented=5850
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6200: config=false key=false size=720 decoded=6198 presented=5949
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6300: config=false key=false size=720 decoded=6298 presented=6049
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6400: config=false key=false size=720 decoded=6398 presented=6144
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6500: config=false key=false size=720 decoded=6498 presented=6242
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6600: config=false key=false size=896 decoded=6598 presented=6342
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6700: config=false key=false size=512 decoded=6693 presented=6418
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6800: config=false key=false size=2144 decoded=6786 presented=6489
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+native packet 6900: config=false key=false size=1200 decoded=6898 presented=6593
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+native packet 7000: config=false key=false size=1200 decoded=6998 presented=6692
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+native packet 7100: config=false key=false size=1200 decoded=7098 presented=6791
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+native packet 7200: config=false key=false size=1536 decoded=7198 presented=6889
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+native packet 7300: config=false key=false size=1344 decoded=7295 presented=6986
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=authorizing
+native packet 7400: config=false key=false size=2032 decoded=7398 presented=7077
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 7500: config=false key=false size=3216 decoded=7495 presented=7164
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 7600: config=false key=false size=8496 decoded=7583 presented=7240
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 7700: config=false key=false size=6528 decoded=7690 presented=7330
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 7800: config=false key=false size=11952 decoded=7746 presented=7385
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 7900: config=false key=false size=2272 decoded=7898 presented=7526
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8000: config=false key=false size=11392 decoded=7989 presented=7604
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8100: config=false key=false size=1008 decoded=8098 presented=7706
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8200: config=false key=false size=864 decoded=8156 presented=7754
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8300: config=false key=false size=1376 decoded=8298 presented=7867
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8400: config=false key=false size=1376 decoded=8398 presented=7966
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8500: config=false key=false size=6496 decoded=8490 presented=8054
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8600: config=false key=false size=2144 decoded=8597 presented=8135
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8700: config=false key=false size=656 decoded=8698 presented=8220
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8800: config=false key=false size=1232 decoded=8798 presented=8319
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 8900: config=false key=false size=1248 decoded=8898 presented=8416
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9000: config=false key=false size=1232 decoded=8998 presented=8516
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9100: config=false key=false size=1120 decoded=9098 presented=8616
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9200: config=false key=false size=1120 decoded=9198 presented=8716
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9300: config=false key=false size=1120 decoded=9298 presented=8816
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9400: config=false key=false size=1120 decoded=9398 presented=8916
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9500: config=false key=false size=1120 decoded=9498 presented=9013
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9600: config=false key=false size=1120 decoded=9598 presented=9111
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9700: config=false key=false size=1120 decoded=9698 presented=9210
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9800: config=false key=false size=1120 decoded=9798 presented=9310
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 9900: config=false key=false size=1120 decoded=9898 presented=9409
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10000: config=false key=false size=1120 decoded=9997 presented=9507
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10100: config=false key=false size=2304 decoded=10067 presented=9574
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10200: config=false key=false size=1808 decoded=10198 presented=9696
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10300: config=false key=false size=10352 decoded=10289 presented=9770
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10400: config=false key=false size=768 decoded=10397 presented=9851
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10500: config=false key=false size=1552 decoded=10498 presented=9929
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10600: config=false key=false size=1360 decoded=10597 presented=10010
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10700: config=false key=false size=1280 decoded=10698 presented=10081
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10800: config=false key=false size=832 decoded=10798 presented=10174
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 10900: config=false key=false size=1104 decoded=10898 presented=10273
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 11000: config=false key=false size=1344 decoded=10998 presented=10370
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 11100: config=false key=false size=1280 decoded=11096 presented=10467
+native packet 11200: config=false key=false size=12064 decoded=11191 presented=10550
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+native packet 11300: config=false key=false size=1696 decoded=11298 presented=10654
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 11400: config=false key=false size=1568 decoded=11398 presented=10754
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 11500: config=false key=false size=2080 decoded=11498 presented=10854
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 11600: config=false key=false size=2080 decoded=11598 presented=10954
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 11700: config=false key=false size=2080 decoded=11698 presented=11054
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 11800: config=false key=false size=736 decoded=11798 presented=11154
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 11900: config=false key=false size=2720 decoded=11898 presented=11242
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683073] CTRL TX type=2 len=32 ok
+[1795683073] CTRL TX type=2 len=32 ok
+native packet 12000: config=false key=false size=4672 decoded=11998 presented=11340
+[1795683076] CTRL TX type=2 len=32 ok
+[1795683076] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683076] CTRL TX type=2 len=32 ok
+[1795683076] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683077] CTRL TX type=2 len=32 ok
+[1795683078] CTRL TX type=2 len=32 ok
+[1795683078] CTRL TX type=2 len=32 ok
+[1795683078] CTRL TX type=2 len=32 ok
+native packet 12100: config=false key=false size=1728 decoded=12098 presented=11440
+[1795683078] CTRL TX type=2 len=32 ok
+[1795683078] CTRL TX type=2 len=32 ok
+[1795683078] CTRL TX type=2 len=32 ok
+[1795683079] CTRL TX type=2 len=32 ok
+[1795683079] CTRL TX type=2 len=32 ok
+[1795683079] CTRL TX type=2 len=32 ok
+[1795683079] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683079] CTRL TX type=2 len=32 ok
+[1795683079] CTRL TX type=2 len=32 ok
+[1795683079] CTRL TX type=2 len=32 ok
+[1795683081] CTRL TX type=2 len=32 ok
+[1795683081] CTRL TX type=2 len=32 ok
+[1795683081] CTRL TX type=2 len=32 ok
+[1795683081] CTRL TX type=2 len=32 ok
+[1795683081] CTRL TX type=2 len=32 ok
+[1795683082] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683083] CTRL TX type=2 len=32 ok
+[1795683083] CTRL TX type=2 len=32 ok
+[1795683083] CTRL TX type=2 len=32 ok
+[1795683083] CTRL TX type=2 len=32 ok
+[1795683084] CTRL TX type=2 len=32 ok
+native packet 12200: config=false key=false size=1328 decoded=12198 presented=11540
+[1795683084] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683086] CTRL TX type=2 len=32 ok
+[1795683086] CTRL TX type=2 len=32 ok
+native packet 12300: config=false key=false size=1744 decoded=12297 presented=11639
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683089] CTRL TX type=2 len=32 ok
+[1795683089] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683092] CTRL TX type=2 len=32 ok
+[1795683092] CTRL TX type=2 len=32 ok
+[1795683093] CTRL TX type=2 len=32 ok
+[1795683093] CTRL TX type=2 len=32 ok
+native packet 12400: config=false key=false size=512 decoded=12398 presented=11740
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+[1795683095] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683098] CTRL TX type=2 len=32 ok
+[1795683099] CTRL TX type=2 len=32 ok
+[1795683099] CTRL TX type=2 len=32 ok
+native packet 12500: config=false key=false size=352 decoded=12498 presented=11840
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683101] CTRL TX type=2 len=32 ok
+[1795683101] CTRL TX type=2 len=32 ok
+[1795683101] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683107] CTRL TX type=2 len=32 ok
+[1795683107] CTRL TX type=2 len=32 ok
+[1795683108] CTRL TX type=2 len=32 ok
+native packet 12600: config=false key=false size=384 decoded=12596 presented=11938
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 12700: config=false key=false size=560 decoded=12698 presented=12040
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 12800: config=false key=false size=560 decoded=12798 presented=12140
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 12900: config=false key=false size=560 decoded=12898 presented=12240
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 13000: config=false key=false size=51888 decoded=12998 presented=12338
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683181] CTRL TX type=2 len=32 ok
+[1795683182] CTRL TX type=2 len=32 ok
+native packet 13100: config=false key=false size=432 decoded=13098 presented=12436
+native packet 13200: config=false key=false size=1632 decoded=13198 presented=12536
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683193] CTRL TX type=2 len=32 ok
+[1795683193] CTRL TX type=2 len=32 ok
+[1795683193] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683194] CTRL TX type=2 len=32 ok
+[1795683194] CTRL TX type=2 len=32 ok
+[1795683194] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+native packet 13300: config=false key=false size=1248 decoded=13298 presented=12636
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683198] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+[1795683199] CTRL TX type=2 len=32 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795683205] CTRL TX type=2 len=32 ok
+[1795683205] CTRL TX type=2 len=32 ok
+[1795683206] CTRL TX type=2 len=32 ok
+[1795683206] CTRL TX type=2 len=32 ok
+native packet 13400: config=false key=false size=1168 decoded=13398 presented=12736
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 13500: config=false key=false size=1392 decoded=13498 presented=12836
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=offline
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 13600: config=false key=false size=1392 decoded=13598 presented=12936
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683251] CTRL TX type=2 len=32 ok
+[1795683251] CTRL TX type=2 len=32 ok
+[1795683253] CTRL TX type=2 len=32 ok
+[1795683253] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683254] CTRL TX type=2 len=32 ok
+[1795683254] CTRL TX type=2 len=32 ok
+[1795683254] CTRL TX type=2 len=32 ok
+native packet 13700: config=false key=false size=34128 decoded=13698 presented=13036
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+[1795683255] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683257] CTRL TX type=2 len=32 ok
+[1795683257] CTRL TX type=2 len=32 ok
+native packet 13800: config=false key=false size=928 decoded=13798 presented=13136
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683260] CTRL TX type=2 len=32 ok
+[1795683260] CTRL TX type=2 len=32 ok
+native packet 13900: config=false key=false size=960 decoded=13898 presented=13235
+[1795683261] CTRL TX type=2 len=32 ok
+[1795683261] CTRL TX type=2 len=32 ok
+[1795683261] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683263] CTRL TX type=2 len=32 ok
+[1795683264] CTRL TX type=2 len=32 ok
+[1795683264] CTRL TX type=2 len=32 ok
+[1795683264] CTRL TX type=2 len=32 ok
+native packet 14000: config=false key=false size=1152 decoded=13998 presented=13335
+[1795683264] CTRL TX type=2 len=32 ok
+[1795683264] CTRL TX type=2 len=32 ok
+[1795683265] CTRL TX type=2 len=32 ok
+[1795683265] CTRL TX type=2 len=32 ok
+[1795683265] CTRL TX type=2 len=32 ok
+[1795683265] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683265] CTRL TX type=2 len=32 ok
+[1795683265] CTRL TX type=2 len=32 ok
+[1795683265] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683266] CTRL TX type=2 len=32 ok
+[1795683267] CTRL TX type=2 len=32 ok
+[1795683268] CTRL TX type=2 len=32 ok
+[1795683268] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683269] CTRL TX type=2 len=32 ok
+[1795683269] CTRL TX type=2 len=32 ok
+native packet 14100: config=false key=false size=7248 decoded=14098 presented=13435
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 14200: config=false key=false size=1008 decoded=14198 presented=13535
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 14300: config=false key=false size=2000 decoded=14297 presented=13629
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 14400: config=false key=false size=1488 decoded=14398 presented=13731
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683330] CTRL TX type=2 len=32 ok
+[1795683330] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683332] CTRL TX type=2 len=32 ok
+[1795683332] CTRL TX type=2 len=32 ok
+[1795683332] CTRL TX type=2 len=32 ok
+[1795683332] CTRL TX type=2 len=32 ok
+[1795683332] CTRL TX type=2 len=32 ok
+[1795683332] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+[1795683333] CTRL TX type=2 len=32 ok
+native packet 14500: config=false key=false size=15216 decoded=14498 presented=13831
+[1795683334] CTRL TX type=2 len=32 ok
+[1795683334] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683336] CTRL TX type=2 len=32 ok
+[1795683336] CTRL TX type=2 len=32 ok
+native packet 14600: config=false key=false size=5920 decoded=14598 presented=13931
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683338] CTRL TX type=2 len=32 ok
+[1795683338] CTRL TX type=2 len=32 ok
+[1795683340] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683340] CTRL TX type=2 len=32 ok
+[1795683340] CTRL TX type=2 len=32 ok
+[1795683341] CTRL TX type=2 len=32 ok
+[1795683341] CTRL TX type=2 len=32 ok
+native packet 14700: config=false key=false size=1088 decoded=14698 presented=14031
+[1795683341] CTRL TX type=2 len=32 ok
+[1795683341] CTRL TX type=2 len=32 ok
+[1795683341] CTRL TX type=2 len=32 ok
+[1795683341] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683342] CTRL TX type=2 len=32 ok
+[1795683343] CTRL TX type=2 len=32 ok
+[1795683343] CTRL TX type=2 len=32 ok
+[1795683343] CTRL TX type=2 len=32 ok
+[1795683343] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683343] CTRL TX type=2 len=32 ok
+[1795683343] CTRL TX type=2 len=32 ok
+[1795683344] CTRL TX type=2 len=32 ok
+[1795683344] CTRL TX type=2 len=32 ok
+[1795683345] CTRL TX type=2 len=32 ok
+[1795683345] CTRL TX type=2 len=32 ok
+native packet 14800: config=false key=false size=800 decoded=14798 presented=14131
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+[1795683346] CTRL TX type=2 len=32 ok
+[1795683346] CTRL TX type=2 len=32 ok
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 14900: config=false key=false size=544 decoded=14898 presented=14231
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15000: config=false key=false size=1712 decoded=14998 presented=14331
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15100: config=false key=false size=1312 decoded=15098 presented=14431
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15200: config=false key=false size=1280 decoded=15198 presented=14531
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15300: config=false key=false size=1280 decoded=15298 presented=14631
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15400: config=false key=false size=1280 decoded=15398 presented=14731
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15500: config=false key=false size=1280 decoded=15498 presented=14830
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15600: config=false key=false size=1280 decoded=15598 presented=14930
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15700: config=false key=false size=880 decoded=15698 presented=15030
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+native packet 15800: config=false key=false size=3312 decoded=15798 presented=15130
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized
+device discovery: 2 device(s) -> AN2FUT1B24002507=device, emulator-5554=unauthorized

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
 import type { ConsoleAction, ConsoleState } from "../../consoleState";
 import { listDevices, type DiscoveredDeviceView } from "../../hooks/useDevices";
-import { listAvds, startAvd, stopAvd, type AvdInfo } from "../../hooks/useAvd";
+import { listAvds, startAvd, stopAvd, stopEmulator, type AvdInfo } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 import { deviceTransport, repairHintForState } from "./transport";
 
@@ -114,6 +114,33 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
     }
   };
 
+  // 关闭已连接列表里的模拟器：不论是谁启动的（外部工具/命令行也行），
+  // 走 adb emu kill 让它自己退出。模拟器要先优雅关闭，实测约 17 秒，
+  // 期间按钮置忙，「正在关闭」的提示先显示出来。
+  const handleStopEmulator = async (serial: string) => {
+    if (avdBusy) return;
+    setAvdBusy(serial);
+    try {
+      dispatch({ type: "feedback", value: `正在关闭模拟器 ${serial} …` });
+      // 后端返回即代表实例已从 adb 消失，不用再慢慢等。
+      await stopEmulator(serial);
+      dispatch({ type: "feedback", value: `已关闭模拟器 ${serial}` });
+    } catch (error) {
+      // 到点还没退：模拟器可能卡死，或仍处于冷启动、控制台端口还没就绪。
+      // 注意与 USB 授权无关——实测 unauthorized 状态下 emu kill 照样生效。
+      const reason = String(error);
+      dispatch({
+        type: "feedback",
+        value: reason.includes("did not exit")
+          ? `关闭模拟器未生效 · ${serial} 无响应（可能仍在启动或已卡死，可稍后重试）`
+          : `关闭模拟器失败 · ${reason}`
+      });
+    } finally {
+      setAvdBusy(null);
+      void refresh(true);
+    }
+  };
+
   // 点击运行中的 AVD：选中对应的 emulator-* 设备。
   const handleSelectAvd = (avd: AvdInfo) => {
     const online = devices.filter(device => isEmulatorSerial(device.serial));
@@ -167,33 +194,45 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
             </div>
           ) : (
             devices.map(device => (
-              <button
-                key={device.serial}
-                type="button"
-                className="dc-device"
-                aria-pressed={state.selectedSerial === device.serial}
-                onClick={() => dispatch({ type: "select-device", value: device.serial })}
-              >
-                <span className="dc-device-symbol">
-                  <Icon name={isEmulatorSerial(device.serial) ? "monitor" : "phone"} />
-                  <i className={`dc-led${device.usable ? "" : " muted"}`} aria-hidden="true" />
-                </span>
-                <span className="dc-device-id">
-                  <strong>{device.serial}</strong>
-                  <small>
-                    {device.state}
-                    {isEmulatorSerial(device.serial)
-                      ? " · 模拟器"
-                      : ` · ${deviceTransport(device.serial)}`}
-                    {!device.usable && repairHintForState(device.state)
-                      ? ` · ${repairHintForState(device.state)}`
-                      : ""}
-                  </small>
-                </span>
-                <span className={`dc-device-version${device.usable ? "" : " muted"}`}>
-                  {device.usable ? "可用" : "受限"}
-                </span>
-              </button>
+              <div key={device.serial} className="dc-device-row">
+                <button
+                  type="button"
+                  className="dc-device"
+                  aria-pressed={state.selectedSerial === device.serial}
+                  onClick={() => dispatch({ type: "select-device", value: device.serial })}
+                >
+                  <span className="dc-device-symbol">
+                    <Icon name={isEmulatorSerial(device.serial) ? "monitor" : "phone"} />
+                    <i className={`dc-led${device.usable ? "" : " muted"}`} aria-hidden="true" />
+                  </span>
+                  <span className="dc-device-id">
+                    <strong>{device.serial}</strong>
+                    <small>
+                      {device.state}
+                      {isEmulatorSerial(device.serial)
+                        ? " · 模拟器"
+                        : ` · ${deviceTransport(device.serial)}`}
+                      {!device.usable && repairHintForState(device.state)
+                        ? ` · ${repairHintForState(device.state)}`
+                        : ""}
+                    </small>
+                  </span>
+                  <span className={`dc-device-version${device.usable ? "" : " muted"}`}>
+                    {device.usable ? "可用" : "受限"}
+                  </span>
+                </button>
+                {isEmulatorSerial(device.serial) ? (
+                  <button
+                    type="button"
+                    className="dc-small-button danger"
+                    disabled={avdBusy !== null}
+                    title="关闭此模拟器（adb emu kill）"
+                    onClick={() => void handleStopEmulator(device.serial)}
+                  >
+                    {avdBusy === device.serial ? "关闭中…" : "关闭"}
+                  </button>
+                ) : null}
+              </div>
             ))
           )}
         </div>

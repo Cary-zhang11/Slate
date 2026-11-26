@@ -23,6 +23,11 @@ export async function stopAvd(name: string): Promise<boolean> {
   return invoke<boolean>("device_console_stop_avd", { name });
 }
 
+/** 关闭任意来源的模拟器实例（adb emu kill）；仅接受 emulator-* 序列号。 */
+export async function stopEmulator(serial: string): Promise<boolean> {
+  return invoke<boolean>("device_console_stop_emulator", { serial });
+}
+
 export async function virtualizationStatus(): Promise<string> {
   return invoke<string>("device_console_virtualization_status");
 }

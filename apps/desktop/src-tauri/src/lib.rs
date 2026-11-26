@@ -257,6 +257,7 @@ pub fn run() {
             avd_manager::device_console_list_avds,
             avd_manager::device_console_start_avd,
             avd_manager::device_console_stop_avd,
+            avd_manager::device_console_stop_emulator,
             avd_manager::device_console_virtualization_status,
             device_logs::device_console_device_logs,
             project_build::device_console_inspect_project,

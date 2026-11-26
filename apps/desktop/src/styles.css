@@ -760,6 +760,11 @@ body {
 .dc-device-avd:hover { background: transparent; }
 .dc-device-avd .dc-small-button { padding: 3px 7px; }
 
+/* 已连接设备行：设备按钮占满，模拟器行右侧带"关闭"。 */
+.dc-device-row { display: flex; align-items: center; gap: 4px; }
+.dc-device-row > .dc-device { flex: 1; min-width: 0; width: auto; }
+.dc-device-row > .dc-small-button { padding: 3px 7px; }
+
 .dc-head-device { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .dc-head-device h2 {
   margin: 0;

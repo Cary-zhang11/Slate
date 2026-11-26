@@ -1,0 +1,1691 @@
+
+> device-console-desktop@0.1.0 tauri
+> tauri dev
+
+     Running BeforeDevCommand (`npm run dev`)
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching D:\Slate\apps\desktop\src-tauri for changes...
+        Info Watching D:\Slate\crates\android for changes...
+        Info Watching D:\Slate\crates\domain for changes...
+        Info Watching D:\Slate\crates\mcp-bridge for changes...
+        Info Watching D:\Slate\crates\projects for changes...
+        Info Watching D:\Slate\crates\session for changes...
+        Info Watching D:\Slate\crates\host-macos for changes...
+        Info Watching D:\Slate\crates\host-windows for changes...
+
+> device-console-desktop@0.1.0 dev
+> vite
+
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 1.27s
+[1m[92m     Running[0m `D:\Slate\target\debug\device-console-app.exe`
+
+  [32m[1mVITE[22m v6.4.6[39m  [2mready in [0m[1m1469[22m[2m[0m ms[22m
+
+  [32m➜[39m  [1mLocal[22m:   [36mhttp://localhost:[1m1420[22m/[39m
+[2m  [32m➜[39m  [1mNetwork[22m[2m: use [22m[1m--host[22m[2m to expose[22m
+[1795665881] native surface created (owned popup): hwnd=0x19204d8 owner=0x57c28ae ex_style=0x80000a0 client_rect=(420, 60, 360, 760) screen=(532, 165)
+[1795665881] native presenter initialized: hwnd=0x19204d8 360x760
+[1795665881] SURFACE fallback_reason=None
+gate surface: Ok(NativeSurfaceView { hwnd: 26346712, parent_hwnd: 92022958, width: 360, height: 760 })
+[1795665881] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+auto native stream: scid=62d598ac port=50094
+[1795665881] === NEW STREAM scid=62d598ac port=50094 serial=AN2FUT1B24002507 ===
+[1795665881] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=62d598ac log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795665881] SERVER spawned pid=43112
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+[1795665882] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+[1795665882] CTRL reader thread started
+native packet 2: config=false key=true size=55856 decoded=0 presented=0
+[1795665883] native decoded frame 1: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[bb, ad, 9b, ff, bb, ad, 9b, ff]
+[1795665883] native presented frame 1
+native packet 3: config=false key=false size=2096 decoded=1 presented=1
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device apps: serial=AN2FUT1B24002507 packages=36
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795665887] CTRL TX type=9 len=42 ok
+input probe text="原生中文输入探针2026" result=Ok(true)
+[1795665887] CTRL RX 33 bytes total=33 first_type=0
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 100: config=false key=false size=1456 decoded=98 presented=98
+[1795665907] native decoded frame 100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[bb, ad, 9b, ff, bb, ad, 9b, ff]
+[1795665907] native presented frame 100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 200: config=false key=false size=1408 decoded=198 presented=198
+[1795665929] native decoded frame 200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[bb, ad, 9b, ff, bb, ad, 9b, ff]
+[1795665929] native presented frame 200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 300: config=false key=false size=1424 decoded=298 presented=298
+[1795665977] native decoded frame 300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[bb, ad, 9b, ff, bb, ad, 9b, ff]
+[1795665977] native presented frame 300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 400: config=false key=false size=1424 decoded=398 presented=398
+[1795666014] native decoded frame 400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[bb, ad, 9b, ff, bb, ad, 9b, ff]
+[1795666017] native presented frame 400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 500: config=false key=false size=7824 decoded=498 presented=498
+[1795666062] native decoded frame 500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[bb, ad, 9b, ff, bb, ad, 9b, ff]
+[1795666062] native presented frame 500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 600: config=false key=false size=1888 decoded=598 presented=598
+[1795666067] native decoded frame 600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[0e, 10, 10, ff, 0e, 10, 10, ff]
+[1795666067] native presented frame 600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 700: config=false key=false size=880 decoded=698 presented=698
+[1795666076] native decoded frame 700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666076] native presented frame 700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 800: config=false key=false size=752 decoded=798 presented=798
+[1795666084] native decoded frame 800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666084] native presented frame 800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 900: config=false key=false size=896 decoded=898 presented=898
+[1795666093] native decoded frame 900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666093] native presented frame 900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1000: config=false key=false size=752 decoded=998 presented=998
+[1795666102] native decoded frame 1000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666102] native presented frame 1000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1100: config=false key=false size=752 decoded=1098 presented=1098
+[1795666110] native decoded frame 1100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666110] native presented frame 1100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1200: config=false key=false size=832 decoded=1198 presented=1198
+[1795666119] native decoded frame 1200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666119] native presented frame 1200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1300: config=false key=false size=816 decoded=1298 presented=1298
+[1795666127] native decoded frame 1300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666128] native presented frame 1300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1400: config=false key=false size=816 decoded=1398 presented=1398
+[1795666136] native decoded frame 1400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666136] native presented frame 1400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1500: config=false key=false size=816 decoded=1498 presented=1498
+[1795666144] native decoded frame 1500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666144] native presented frame 1500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1600: config=false key=false size=816 decoded=1598 presented=1598
+[1795666153] native decoded frame 1600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666153] native presented frame 1600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1700: config=false key=false size=816 decoded=1698 presented=1698
+[1795666161] native decoded frame 1700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666161] native presented frame 1700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1800: config=false key=false size=816 decoded=1798 presented=1798
+[1795666170] native decoded frame 1800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666170] native presented frame 1800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1900: config=false key=false size=752 decoded=1898 presented=1898
+[1795666179] native decoded frame 1900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666179] native presented frame 1900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2000: config=false key=false size=752 decoded=1998 presented=1998
+[1795666187] native decoded frame 2000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666188] native presented frame 2000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2100: config=false key=false size=752 decoded=2098 presented=2098
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666196] native decoded frame 2100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666196] native presented frame 2100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2200: config=false key=false size=752 decoded=2198 presented=2198
+[1795666205] native decoded frame 2200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666205] native presented frame 2200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2300: config=false key=false size=752 decoded=2298 presented=2298
+[1795666213] native decoded frame 2300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666213] native presented frame 2300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2400: config=false key=false size=752 decoded=2398 presented=2398
+[1795666222] native decoded frame 2400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666222] native presented frame 2400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2500: config=false key=false size=752 decoded=2498 presented=2498
+[1795666231] native decoded frame 2500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666231] native presented frame 2500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2600: config=false key=false size=768 decoded=2598 presented=2598
+[1795666239] native decoded frame 2600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666239] native presented frame 2600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2700: config=false key=false size=752 decoded=2698 presented=2698
+[1795666248] native decoded frame 2700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666248] native presented frame 2700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2800: config=false key=false size=752 decoded=2798 presented=2798
+[1795666257] native decoded frame 2800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666257] native presented frame 2800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2900: config=false key=false size=768 decoded=2898 presented=2898
+[1795666265] native decoded frame 2900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666265] native presented frame 2900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3000: config=false key=false size=752 decoded=2998 presented=2998
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666274] native decoded frame 3000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666274] native presented frame 3000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3100: config=false key=false size=752 decoded=3098 presented=3098
+[1795666283] native decoded frame 3100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666283] native presented frame 3100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3200: config=false key=false size=752 decoded=3198 presented=3198
+[1795666291] native decoded frame 3200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666291] native presented frame 3200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3300: config=false key=false size=752 decoded=3298 presented=3298
+[1795666300] native decoded frame 3300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666300] native presented frame 3300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3400: config=false key=false size=752 decoded=3398 presented=3398
+[1795666308] native decoded frame 3400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666308] native presented frame 3400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3500: config=false key=false size=752 decoded=3498 presented=3498
+[1795666317] native decoded frame 3500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666317] native presented frame 3500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3600: config=false key=false size=752 decoded=3598 presented=3598
+[1795666325] native decoded frame 3600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666325] native presented frame 3600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3700: config=false key=false size=752 decoded=3698 presented=3698
+[1795666334] native decoded frame 3700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666334] native presented frame 3700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3800: config=false key=false size=752 decoded=3798 presented=3798
+[1795666342] native decoded frame 3800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666342] native presented frame 3800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3900: config=false key=false size=752 decoded=3898 presented=3898
+[1795666351] native decoded frame 3900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666351] native presented frame 3900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4000: config=false key=false size=752 decoded=3998 presented=3998
+[1795666359] native decoded frame 4000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666359] native presented frame 4000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4100: config=false key=false size=752 decoded=4098 presented=4098
+[1795666368] native decoded frame 4100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666368] native presented frame 4100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4200: config=false key=false size=752 decoded=4198 presented=4198
+[1795666376] native decoded frame 4200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666376] native presented frame 4200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4300: config=false key=false size=752 decoded=4298 presented=4298
+[1795666385] native decoded frame 4300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666385] native presented frame 4300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4400: config=false key=false size=752 decoded=4398 presented=4398
+[1795666393] native decoded frame 4400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666393] native presented frame 4400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4500: config=false key=false size=752 decoded=4498 presented=4498
+[1795666402] native decoded frame 4500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666402] native presented frame 4500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4600: config=false key=false size=752 decoded=4598 presented=4598
+[1795666411] native decoded frame 4600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666411] native presented frame 4600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4700: config=false key=false size=752 decoded=4698 presented=4698
+[1795666419] native decoded frame 4700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666419] native presented frame 4700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4800: config=false key=false size=1520 decoded=4798 presented=4798
+[1795666427] native decoded frame 4800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666427] native presented frame 4800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4900: config=false key=false size=800 decoded=4898 presented=4898
+[1795666440] native decoded frame 4900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666440] native presented frame 4900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5000: config=false key=false size=800 decoded=4998 presented=4998
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666472] native decoded frame 5000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666472] native presented frame 5000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5100: config=false key=false size=880 decoded=5098 presented=5098
+[1795666479] native decoded frame 5100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666479] native presented frame 5100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5200: config=false key=false size=1424 decoded=5198 presented=5198
+[1795666488] native decoded frame 5200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666488] native presented frame 5200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5300: config=false key=false size=3056 decoded=5298 presented=5298
+[1795666497] native decoded frame 5300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666497] native presented frame 5300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5400: config=false key=false size=1568 decoded=5398 presented=5398
+[1795666504] native decoded frame 5400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666504] native presented frame 5400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5500: config=false key=false size=688 decoded=5498 presented=5498
+[1795666512] native decoded frame 5500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666512] native presented frame 5500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666520] STREAM END (video loop exited) packets=5593 cancel=true
+[1795666520] CLEANUP enter server_status=Ok(None)
+[1795666520] native surface created (owned popup): hwnd=0x19304d8 owner=0x57c28ae ex_style=0x80000a0 client_rect=(533, 126, 293, 649) screen=(645, 231)
+[1795666520] native presenter initialized: hwnd=0x19304d8 293x649
+[1795666520] SURFACE fallback_reason=None
+[1795666520] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+[1795666520] === NEW STREAM scid=5cb05404 port=54565 serial=AN2FUT1B24002507 ===
+[1795666520] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=5cb05404 log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+[1795666521] CTRL EOF after 638204ms total_rx=33 cancel=true server_alive=[]
+[1795666521] SERVER spawned pid=12628
+[1795666522] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+[1795666522] CTRL reader thread started
+native packet 2: config=false key=true size=36832 decoded=0 presented=0
+[1795666522] native decoded frame 1: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666522] native presented frame 1
+native packet 3: config=false key=false size=1232 decoded=1 presented=1
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 100: config=false key=false size=1088 decoded=98 presented=98
+[1795666530] native decoded frame 100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666530] native presented frame 100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 200: config=false key=false size=1072 decoded=198 presented=198
+[1795666539] native decoded frame 200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666539] native presented frame 200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 300: config=false key=false size=1072 decoded=298 presented=298
+[1795666547] native decoded frame 300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666547] native presented frame 300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 400: config=false key=false size=1072 decoded=398 presented=398
+[1795666556] native decoded frame 400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666556] native presented frame 400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 500: config=false key=false size=1072 decoded=498 presented=498
+[1795666564] native decoded frame 500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666564] native presented frame 500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 600: config=false key=false size=1088 decoded=598 presented=598
+[1795666573] native decoded frame 600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666573] native presented frame 600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 700: config=false key=false size=832 decoded=698 presented=698
+[1795666581] native decoded frame 700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666581] native presented frame 700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 800: config=false key=false size=832 decoded=798 presented=798
+[1795666590] native decoded frame 800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666590] native presented frame 800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 900: config=false key=false size=832 decoded=898 presented=898
+[1795666599] native decoded frame 900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666599] native presented frame 900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1000: config=false key=false size=976 decoded=998 presented=998
+[1795666608] native decoded frame 1000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666608] native presented frame 1000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1100: config=false key=false size=832 decoded=1098 presented=1098
+[1795666617] native decoded frame 1100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666617] native presented frame 1100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666619] CTRL TX type=9 len=42 ok
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1200: config=false key=false size=880 decoded=1198 presented=1198
+[1795666622] native decoded frame 1200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666622] native presented frame 1200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1300: config=false key=false size=704 decoded=1298 presented=1298
+[1795666631] native decoded frame 1300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666631] native presented frame 1300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1400: config=false key=false size=704 decoded=1398 presented=1398
+[1795666640] native decoded frame 1400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666640] native presented frame 1400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1500: config=false key=false size=704 decoded=1498 presented=1498
+[1795666649] native decoded frame 1500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666649] native presented frame 1500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1600: config=false key=false size=720 decoded=1598 presented=1598
+[1795666657] native decoded frame 1600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666657] native presented frame 1600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1700: config=false key=false size=704 decoded=1698 presented=1698
+[1795666666] native decoded frame 1700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666666] native presented frame 1700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1800: config=false key=false size=704 decoded=1798 presented=1798
+[1795666674] native decoded frame 1800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666674] native presented frame 1800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 1900: config=false key=false size=544 decoded=1898 presented=1898
+[1795666683] native decoded frame 1900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666683] native presented frame 1900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2000: config=false key=false size=800 decoded=1998 presented=1998
+[1795666687] native decoded frame 2000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666687] native presented frame 2000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2100: config=false key=false size=944 decoded=2098 presented=2098
+[1795666712] native decoded frame 2100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666712] native presented frame 2100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2200: config=false key=false size=944 decoded=2198 presented=2198
+[1795666748] native decoded frame 2200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666748] native presented frame 2200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2300: config=false key=false size=944 decoded=2298 presented=2298
+[1795666781] native decoded frame 2300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666781] native presented frame 2300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2400: config=false key=false size=944 decoded=2398 presented=2398
+[1795666812] native decoded frame 2400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666812] native presented frame 2400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2500: config=false key=false size=432 decoded=2498 presented=2498
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666865] native decoded frame 2500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666865] native presented frame 2500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2600: config=false key=false size=432 decoded=2598 presented=2598
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795666901] native decoded frame 2600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666901] native presented frame 2600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2700: config=false key=false size=2896 decoded=2698 presented=2698
+[1795666942] native decoded frame 2700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666942] native presented frame 2700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2800: config=false key=false size=2912 decoded=2798 presented=2798
+[1795666981] native decoded frame 2800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795666981] native presented frame 2800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 2900: config=false key=false size=3024 decoded=2898 presented=2898
+[1795667016] native decoded frame 2900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667016] native presented frame 2900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3000: config=false key=false size=2896 decoded=2998 presented=2998
+[1795667042] native decoded frame 3000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667042] native presented frame 3000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3100: config=false key=false size=2512 decoded=3098 presented=3098
+[1795667089] native decoded frame 3100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667089] native presented frame 3100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3200: config=false key=false size=528 decoded=3198 presented=3198
+[1795667128] native decoded frame 3200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795667129] native presented frame 3200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3300: config=false key=false size=2032 decoded=3298 presented=3298
+[1795667177] native decoded frame 3300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667177] native presented frame 3300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3400: config=false key=false size=2512 decoded=3398 presented=3398
+[1795667207] native decoded frame 3400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795667207] native presented frame 3400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3500: config=false key=false size=528 decoded=3498 presented=3498
+[1795667243] native decoded frame 3500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667243] native presented frame 3500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3600: config=false key=false size=2016 decoded=3598 presented=3598
+[1795667278] native decoded frame 3600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667278] native presented frame 3600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3700: config=false key=false size=2544 decoded=3698 presented=3698
+[1795667306] native decoded frame 3700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667307] native presented frame 3700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3800: config=false key=false size=2432 decoded=3798 presented=3798
+[1795667339] native decoded frame 3800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667339] native presented frame 3800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 3900: config=false key=false size=2432 decoded=3898 presented=3898
+[1795667376] native decoded frame 3900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667377] native presented frame 3900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4000: config=false key=false size=2432 decoded=3998 presented=3998
+[1795667422] native decoded frame 4000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667422] native presented frame 4000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4100: config=false key=false size=2432 decoded=4098 presented=4098
+[1795667461] native decoded frame 4100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667461] native presented frame 4100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4200: config=false key=false size=2432 decoded=4198 presented=4198
+[1795667516] native decoded frame 4200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667516] native presented frame 4200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4300: config=false key=false size=2688 decoded=4298 presented=4298
+[1795667555] native decoded frame 4300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667556] native presented frame 4300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4400: config=false key=false size=2688 decoded=4398 presented=4398
+[1795667588] native decoded frame 4400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667588] native presented frame 4400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4500: config=false key=false size=2688 decoded=4498 presented=4498
+[1795667622] native decoded frame 4500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667622] native presented frame 4500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4600: config=false key=false size=2688 decoded=4598 presented=4598
+[1795667652] native decoded frame 4600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667652] native presented frame 4600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4700: config=false key=false size=2688 decoded=4698 presented=4698
+[1795667692] native decoded frame 4700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667692] native presented frame 4700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4800: config=false key=false size=2688 decoded=4798 presented=4798
+[1795667721] native decoded frame 4800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667721] native presented frame 4800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 4900: config=false key=false size=2496 decoded=4898 presented=4898
+[1795667763] native decoded frame 4900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667764] native presented frame 4900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5000: config=false key=false size=2624 decoded=4998 presented=4998
+[1795667790] native decoded frame 5000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667790] native presented frame 5000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5100: config=false key=false size=2496 decoded=5098 presented=5098
+[1795667833] native decoded frame 5100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667833] native presented frame 5100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5200: config=false key=false size=2608 decoded=5198 presented=5198
+[1795667872] native decoded frame 5200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667872] native presented frame 5200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5300: config=false key=false size=2496 decoded=5298 presented=5298
+[1795667896] native decoded frame 5300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667896] native presented frame 5300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5400: config=false key=false size=2496 decoded=5398 presented=5398
+[1795667924] native decoded frame 5400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667924] native presented frame 5400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5500: config=false key=false size=2688 decoded=5498 presented=5498
+[1795667954] native decoded frame 5500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795667954] native presented frame 5500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5600: config=false key=false size=2688 decoded=5598 presented=5598
+[1795668003] native decoded frame 5600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668003] native presented frame 5600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5700: config=false key=false size=2688 decoded=5698 presented=5698
+[1795668036] native decoded frame 5700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668036] native presented frame 5700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5800: config=false key=false size=2688 decoded=5798 presented=5798
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668095] native decoded frame 5800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668095] native presented frame 5800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 5900: config=false key=false size=2688 decoded=5898 presented=5898
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668129] native decoded frame 5900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668129] native presented frame 5900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6000: config=false key=false size=2688 decoded=5998 presented=5998
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668174] native decoded frame 6000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668174] native presented frame 6000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6100: config=false key=false size=2496 decoded=6098 presented=6098
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668213] native decoded frame 6100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668213] native presented frame 6100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6200: config=false key=false size=528 decoded=6198 presented=6198
+[1795668250] native decoded frame 6200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668250] native presented frame 6200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6300: config=false key=false size=2016 decoded=6298 presented=6298
+[1795668274] native decoded frame 6300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668274] native presented frame 6300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6400: config=false key=false size=2928 decoded=6398 presented=6398
+[1795668298] native decoded frame 6400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668298] native presented frame 6400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6500: config=false key=false size=144 decoded=6498 presented=6498
+[1795668310] native decoded frame 6500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668310] native presented frame 6500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6600: config=false key=false size=144 decoded=6598 presented=6598
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668337] native decoded frame 6600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668337] native presented frame 6600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6700: config=false key=false size=1040 decoded=6698 presented=6698
+[1795668365] native decoded frame 6700: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668365] native presented frame 6700
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6800: config=false key=false size=1040 decoded=6798 presented=6798
+[1795668398] native decoded frame 6800: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668398] native presented frame 6800
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 6900: config=false key=false size=1040 decoded=6898 presented=6898
+[1795668444] native decoded frame 6900: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668444] native presented frame 6900
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7000: config=false key=false size=1040 decoded=6998 presented=6998
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668485] native decoded frame 7000: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668485] native presented frame 7000
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7100: config=false key=false size=1152 decoded=7098 presented=7098
+[1795668515] native decoded frame 7100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668515] native presented frame 7100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7200: config=false key=false size=1040 decoded=7198 presented=7198
+[1795668552] native decoded frame 7200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668552] native presented frame 7200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7300: config=false key=false size=464 decoded=7298 presented=7298
+[1795668585] native decoded frame 7300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668585] native presented frame 7300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7400: config=false key=false size=464 decoded=7398 presented=7398
+[1795668616] native decoded frame 7400: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668616] native presented frame 7400
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7500: config=false key=false size=464 decoded=7498 presented=7498
+[1795668660] native decoded frame 7500: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668660] native presented frame 7500
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 7600: config=false key=false size=544 decoded=7598 presented=7598
+[1795668724] native decoded frame 7600: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668724] native presented frame 7600
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+        Info File src-tauri\src\media.rs changed. Rebuilding application...
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m    Blocking[0m waiting for file lock on package cache
+[1m[92m    Blocking[0m waiting for file lock on package cache
+[1m[92m    Blocking[0m waiting for file lock on package cache
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 347/349: device-…[1m[96m    Building[0m [=======================> ] 348/349: device-…                                                            [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 8.44s
+[1m[92m     Running[0m `D:\Slate\target\debug\device-console-app.exe`
+[1795668748] native surface created (owned popup): hwnd=0x35f28ba owner=0x32d2b14 ex_style=0x80000a0 client_rect=(420, 60, 360, 760) screen=(584, 217)
+[1795668748] native presenter initialized: hwnd=0x35f28ba 360x760
+[1795668748] SURFACE fallback_reason=None
+gate surface: Ok(NativeSurfaceView { hwnd: 56567994, parent_hwnd: 53291796, width: 360, height: 760 })
+[1795668748] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+auto native stream: scid=08ac488c port=63318
+[1795668748] === NEW STREAM scid=08ac488c port=63318 serial=AN2FUT1B24002507 ===
+[1795668748] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=08ac488c log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668749] SERVER spawned pid=53068
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+[1795668750] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+[1795668750] CTRL reader thread started
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+native packet 2: config=false key=true size=31264 decoded=0 presented=0
+[1795668750] native decoded frame 1: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+device apps: serial=AN2FUT1B24002507 packages=36
+[1795668750] native presented frame 1
+native packet 3: config=false key=false size=592 decoded=1 presented=1
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668754] CTRL TX type=9 len=42 ok
+input probe text="原生中文输入探针2026" result=Ok(true)
+[1795668754] CTRL RX 33 bytes total=33 first_type=0
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 100: config=false key=false size=752 decoded=98 presented=98
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668775] native decoded frame 100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668775] native presented frame 100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 200: config=false key=false size=752 decoded=198 presented=198
+[1795668839] native decoded frame 200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668839] native presented frame 200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 300: config=false key=false size=752 decoded=298 presented=298
+[1795668872] native decoded frame 300: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668872] native presented frame 300
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+        Info File src-tauri\src\recording.rs changed. Rebuilding application...
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[E0603][0m[1m[97m: function `diag_log` is private[0m
+   [1m[96m--> [0mapps\desktop\src-tauri\src\recording.rs:207:45
+    [1m[96m|[0m
+[1m[96m207[0m [1m[96m|[0m         Err(error) => crate::video_surface::diag_log(&format!(
+    [1m[96m|[0m                                             [1m[91m^^^^^^^^[0m [1m[91mprivate function[0m
+    [1m[96m|[0m
+[1m[92mnote[0m: the function `diag_log` is defined here
+   [1m[96m--> [0mapps\desktop\src-tauri\src\video_surface.rs:390:1
+    [1m[96m|[0m
+[1m[96m390[0m [1m[96m|[0m fn diag_log(message: &str) {
+    [1m[96m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[E0063][0m[1m[97m: missing field `probe` in initializer of `RecordingSegment`[0m
+   [1m[96m--> [0mapps\desktop\src-tauri\src\recording.rs:490:23
+    [1m[96m|[0m
+[1m[96m490[0m [1m[96m|[0m         segments.push(RecordingSegment {
+    [1m[96m|[0m                       [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mmissing `probe`[0m
+
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[E0063][0m[1m[97m: missing field `probe` in initializer of `RecordingSegment`[0m
+   [1m[96m--> [0mapps\desktop\src-tauri\src\recording.rs:576:24
+    [1m[96m|[0m
+[1m[96m576[0m [1m[96m|[0m         segments: vec![RecordingSegment {
+    [1m[96m|[0m                        [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mmissing `probe`[0m
+
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[97mSome errors have detailed explanations: E0063, E0603.[0m
+[1m[97mFor more information about an error, try `rustc --explain E0063`.[0m
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[0m: could not compile `device-console-app` (lib) due to 3 previous errors
+        Info File src-tauri\src\recording.rs changed. Rebuilding application...
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[E0063][0m[1m[97m: missing field `probe` in initializer of `RecordingSegment`[0m
+   [1m[96m--> [0mapps\desktop\src-tauri\src\recording.rs:484:23
+    [1m[96m|[0m
+[1m[96m484[0m [1m[96m|[0m         segments.push(RecordingSegment {
+    [1m[96m|[0m                       [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mmissing `probe`[0m
+
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[E0063][0m[1m[97m: missing field `probe` in initializer of `RecordingSegment`[0m
+   [1m[96m--> [0mapps\desktop\src-tauri\src\recording.rs:570:24
+    [1m[96m|[0m
+[1m[96m570[0m [1m[96m|[0m         segments: vec![RecordingSegment {
+    [1m[96m|[0m                        [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mmissing `probe`[0m
+
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[97mFor more information about this error, try `rustc --explain E0063`.[0m
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[0m: could not compile `device-console-app` (lib) due to 2 previous errors
+        Info File src-tauri\src\recording.rs changed. Rebuilding application...
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[E0063][0m[1m[97m: missing field `probe` in initializer of `RecordingSegment`[0m
+   [1m[96m--> [0mapps\desktop\src-tauri\src\recording.rs:571:24
+    [1m[96m|[0m
+[1m[96m571[0m [1m[96m|[0m         segments: vec![RecordingSegment {
+    [1m[96m|[0m                        [1m[91m^^^^^^^^^^^^^^^^[0m [1m[91mmissing `probe`[0m
+
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[97mFor more information about this error, try `rustc --explain E0063`.[0m
+[1m[96m    Building[0m [=======================> ] 347/349: device-…                                                            [1m[91merror[0m: could not compile `device-console-app` (lib) due to 1 previous error
+        Info File src-tauri\src\recording.rs changed. Rebuilding application...
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 347/349: device-…[1m[96m    Building[0m [=======================> ] 348/349: device-…                                                            [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 15.03s
+[1m[92m     Running[0m `D:\Slate\target\debug\device-console-app.exe`
+[1795668944] native surface created (owned popup): hwnd=0x6471282 owner=0x7a9186a ex_style=0x80000a0 client_rect=(420, 60, 360, 760) screen=(662, 232)
+[1795668944] native presenter initialized: hwnd=0x6471282 360x760
+[1795668944] SURFACE fallback_reason=None
+gate surface: Ok(NativeSurfaceView { hwnd: 105321090, parent_hwnd: 128522346, width: 360, height: 760 })
+[1795668944] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+auto native stream: scid=33fbbb64 port=54121
+[1795668944] === NEW STREAM scid=33fbbb64 port=54121 serial=AN2FUT1B24002507 ===
+[1795668944] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=33fbbb64 log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668945] SERVER spawned pid=51416
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device apps: serial=AN2FUT1B24002507 packages=36
+[1795668946] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+[1795668946] CTRL reader thread started
+native packet 2: config=false key=true size=31264 decoded=0 presented=0
+[1795668946] native decoded frame 1: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668946] native presented frame 1
+native packet 3: config=false key=false size=576 decoded=1 presented=1
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668950] CTRL TX type=9 len=42 ok
+input probe text="原生中文输入探针2026" result=Ok(true)
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 100: config=false key=false size=752 decoded=98 presented=98
+[1795668969] native decoded frame 100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668969] native presented frame 100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+        Info File src-tauri\src\recording.rs changed. Rebuilding application...
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m    Blocking[0m waiting for file lock on build directory
+[1m[92m   Compiling[0m device-console-app v0.1.0 (D:\Slate\apps\desktop\src-tauri)
+[1m[96m    Building[0m [=======================> ] 347/349: device-…[1m[96m    Building[0m [=======================> ] 348/349: device-…                                                            [1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 6.52s
+[1m[92m     Running[0m `D:\Slate\target\debug\device-console-app.exe`
+[1795668986] native surface created (owned popup): hwnd=0x292b7a owner=0x3302b14 ex_style=0x80000a0 client_rect=(420, 60, 360, 760) screen=(532, 165)
+[1795668986] native presenter initialized: hwnd=0x292b7a 360x760
+[1795668986] SURFACE fallback_reason=None
+gate surface: Ok(NativeSurfaceView { hwnd: 2698106, parent_hwnd: 53488404, width: 360, height: 760 })
+[1795668986] RENDERER configured=NativePrimary has_presenter=true -> stream_mode=NativePrimary fallback_reason=None
+auto native stream: scid=6c2d59b4 port=52471
+[1795668986] === NEW STREAM scid=6c2d59b4 port=52471 serial=AN2FUT1B24002507 ===
+[1795668986] SERVER CMD CLASSPATH=/data/local/tmp/scrcpy-server-v5.0.1.jar app_process / com.genymobile.scrcpy.Server 5.0.1 scid=6c2d59b4 log_level=debug video=true video_bit_rate=12000000 max_size=1280 max_fps=60 stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668987] SERVER spawned pid=5876
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+[1795668988] POWER stayon=true previous="7"
+native video stream connected: h264 590x1280
+native packet 1: config=true key=false size=32 decoded=0 presented=0
+[1795668988] CTRL reader thread started
+device apps: serial=AN2FUT1B24002507 packages=36
+native packet 2: config=false key=true size=31280 decoded=0 presented=0
+[1795668988] native decoded frame 1: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795668988] native presented frame 1
+native packet 3: config=false key=false size=576 decoded=1 presented=1
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+[1795668992] CTRL TX type=9 len=42 ok
+input probe text="原生中文输入探针2026" result=Ok(true)
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 100: config=false key=false size=816 decoded=98 presented=98
+[1795669017] native decoded frame 100: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795669017] native presented frame 100
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device apps: serial=AN2FUT1B24002507 packages=36
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device apps: serial=AN2FUT1B24002507 packages=36
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device info: serial=AN2FUT1B24002507 model=Some("NTH-AN00") api=Some("31") release=Some("12") density=Some("480") size=Some(1080)xSome(2340) battery=Some(100) rotation=Some("0° (竖屏)")
+device apps: serial=AN2FUT1B24002507 packages=36
+device apps detailed: serial=AN2FUT1B24002507 third_party=36 labeled=78
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+native packet 200: config=false key=false size=736 decoded=198 presented=198
+[1795669060] native decoded frame 200: 590x1280 stride=592 nv12_len=1136640 bgra_prefix=[10, 10, 10, ff, 10, 10, 10, ff]
+[1795669060] native presented frame 200
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+device discovery: 1 device(s) -> AN2FUT1B24002507=device
+
+[1m[91merror[0m: process didn't exit successfully: `D:\Slate\target\debug\device-console-app.exe` (exit code: 0xffffffff)

@@ -43,6 +43,35 @@ fn command_no_window(command: &mut Command) {
     command.creation_flags(0x0800_0000);
 }
 
+/// 轮询 `adb devices` 直到指定序列号消失（或超时）。返回是否已消失。
+fn wait_emulator_gone(serial: &str, timeout: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let mut command = Command::new("adb");
+        command.arg("devices");
+        command_no_window(&mut command);
+        let gone = match command.output() {
+            Ok(output) => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                !stdout
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| line.split_whitespace().next())
+                    .any(|candidate| candidate == serial)
+            }
+            // adb 自己出错时不要把"没查到"误判成"已退出"。
+            Err(_) => false,
+        };
+        if gone {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
 /// Resolve the Android SDK root from environment variables or the standard
 /// user-local location.
 fn sdk_root() -> Result<PathBuf, String> {
@@ -184,6 +213,96 @@ pub fn device_console_stop_avd(
         }
         None => Err("AVD was not started by this app; refusing to stop it".to_string()),
     }
+}
+
+/// 关闭一个**任意来源**的模拟器实例（本产品的、Android Studio 的、命令行的）。
+///
+/// 与 `device_console_stop_avd` 的分工：那个只杀本产品自己 spawn 的子进程
+/// （安全限制：不终止其他工具的进程）。但用户看到的是「已连接设备」列表，
+/// 只要它是模拟器就该能关——这里走 adb 的 `emu kill`，由模拟器自己的控制台
+/// 优雅退出，不涉及跨工具的进程终止，因此对任何来源都成立。
+#[tauri::command]
+pub async fn device_console_stop_emulator(
+    state: tauri::State<'_, AvdState>,
+    serial: String,
+) -> Result<bool, String> {
+    let serial = serial.trim().to_string();
+    // 只接受 emulator-<port>：真机没有「关闭」语义（adb 关不掉手机），
+    // 白名单式字符校验同时挡掉把奇怪参数塞进 adb 命令行的可能。
+    if !serial.starts_with("emulator-")
+        || !serial
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    {
+        return Err("only emulator serials can be stopped this way".to_string());
+    }
+    // 全程可能阻塞数十秒，必须放到阻塞线程池，别占住同步命令线程
+    // （那会连带卡住界面其它 invoke）。
+    let target = serial.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        // 模拟器收到 `emu kill` 后先尝试优雅关闭，实测会先等约 20 秒再强杀，
+        // 期间实例仍留在 `adb devices` 里；冷启动阶段控制通道还可能没建立，
+        // 命令被直接丢弃。所以判据只能是"实例真的消失了没有"。
+        // 只要 kill 被接受就安心等到总时限，不重复发命令；只有命令本身
+        // 报错（控制台端口没就绪）才每轮重试。
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut last_error: Option<String> = None;
+        loop {
+            let mut command = Command::new("adb");
+            command.args(["-s", &target, "emu", "kill"]);
+            command_no_window(&mut command);
+            let accepted = match command.output() {
+                Ok(output) if output.status.success() => true,
+                // 记下来但不当场失败：可能是控制台端口还没就绪，下一轮会重试。
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    if !stderr.is_empty() {
+                        last_error = Some(stderr);
+                    }
+                    false
+                }
+                Err(e) => return Err(format!("failed to run adb emu kill: {e}")),
+            };
+            // 命令已被接受 → 一直等到实例消失或总时限用尽；否则单轮等 6 秒再重试。
+            let per_round = if accepted {
+                deadline.saturating_duration_since(std::time::Instant::now())
+            } else {
+                std::time::Duration::from_secs(6)
+            };
+            if wait_emulator_gone(&target, per_round) {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+        }
+        let detail = last_error
+            .map(|e| format!(" (last adb error: {e})"))
+            .unwrap_or_default();
+        // 实测 unauthorized 不影响 `emu kill`（走的是模拟器控制台端口，
+        // 与 adbd 授权状态无关），所以别再把它当原因，只报真实情况。
+        Err(format!(
+            "emulator {target} did not exit within 30s: it may be unresponsive or still booting{detail}"
+        ))
+    })
+    .await
+    .map_err(|e| format!("emulator stop task failed: {e}"))??;
+
+    // 若是本产品启动的子进程，顺手对账 owned，免得侧栏一直显示"运行中"
+    // 直到下一次 list_avds 才纠正。
+    if let Ok(mut owned) = state.owned.lock() {
+        let exited: Vec<String> = owned
+            .iter_mut()
+            .filter_map(|(name, child)| match child.try_wait() {
+                Ok(Some(_)) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        for name in exited {
+            owned.remove(&name);
+        }
+    }
+    Ok(true)
 }
 
 fn avdmanager_path() -> Result<PathBuf, String> {
