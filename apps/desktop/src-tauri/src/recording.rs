@@ -54,6 +54,156 @@ pub struct RecordingSegment {
     pub seconds: u64,
     /// `landscape` / `portrait` as observed when the segment started.
     pub orientation: String,
+    /// 离线品控结果（MP4 box 解析）。`None` = 解析失败，仅说明探针
+    /// 不认识这个文件，不代表录制内容不可用。
+    pub probe: Option<RecordingProbe>,
+}
+
+/// Offline QC of a finished recording: the MP4 box header fields that tell
+/// whether the take is actually playable, without needing ffprobe on the
+/// host. Duration comes from `mvhd`, geometry from the video track's `tkhd`
+/// (16.16 fixed point), codec from `stsd`, frame count from `stsz`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingProbe {
+    pub brand: String,
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub codec: String,
+    pub frames: u32,
+}
+
+struct BoxView<'a> {
+    kind: [u8; 4],
+    payload: &'a [u8],
+}
+
+/// Iterate ISO-BMFF boxes. Stops at the first malformed header instead of
+/// erroring so a truncated tail does not hide the boxes already read.
+fn mp4_children(mut data: &[u8]) -> Vec<BoxView<'_>> {
+    let mut out = Vec::new();
+    while data.len() >= 8 {
+        let size32 = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
+        let kind = [data[4], data[5], data[6], data[7]];
+        let (header, size) = match size32 {
+            1 => {
+                if data.len() < 16 {
+                    break;
+                }
+                let large = u64::from_be_bytes(data[8..16].try_into().unwrap()) as usize;
+                (16, large)
+            }
+            0 => (8, data.len()),
+            s => (8, s),
+        };
+        if size < header || size > data.len() {
+            break;
+        }
+        out.push(BoxView {
+            kind,
+            payload: &data[header..size],
+        });
+        data = &data[size..];
+    }
+    out
+}
+
+fn find_box<'a>(boxes: &[BoxView<'a>], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    boxes
+        .iter()
+        .find(|b| &b.kind == kind)
+        .map(|b| b.payload)
+}
+
+fn be_u32(data: &[u8], offset: usize) -> Option<u32> {
+    data.get(offset..offset + 4)
+        .map(|s| u32::from_be_bytes(s.try_into().unwrap()))
+}
+
+/// Parse the QC fields out of a finished mp4. Pure box-header reading: no
+/// frame data is touched, so this is safe on large files.
+pub(crate) fn probe_mp4(path: &Path) -> Result<RecordingProbe, String> {
+    let data = fs::read(path).map_err(|e| format!("read recording: {e}"))?;
+    let top = mp4_children(&data);
+    let ftyp = find_box(&top, b"ftyp").ok_or("missing ftyp box")?;
+    let brand = String::from_utf8_lossy(ftyp.get(..4).unwrap_or(b"????")).to_string();
+    let moov = find_box(&top, b"moov").ok_or("missing moov box")?;
+    let moov_children = mp4_children(moov);
+
+    // mvhd: version 0 → timescale@12 duration@16; version 1 → 20/24(u64).
+    let mvhd = find_box(&moov_children, b"mvhd").ok_or("missing mvhd box")?;
+    let duration_ms = match mvhd.first().copied() {
+        Some(1) => {
+            let timescale = be_u32(mvhd, 20).ok_or("mvhd timescale missing")? as u64;
+            let duration = mvhd
+                .get(24..32)
+                .map(|s| u64::from_be_bytes(s.try_into().unwrap()))
+                .ok_or("mvhd duration missing")?;
+            if timescale == 0 {
+                return Err("mvhd timescale is zero".to_string());
+            }
+            duration * 1000 / timescale
+        }
+        _ => {
+            let timescale = be_u32(mvhd, 12).ok_or("mvhd timescale missing")? as u64;
+            let duration = be_u32(mvhd, 16).ok_or("mvhd duration missing")? as u64;
+            if timescale == 0 {
+                return Err("mvhd timescale is zero".to_string());
+            }
+            duration * 1000 / timescale
+        }
+    };
+
+    // The video track: trak → mdia(hdlr='vide'), geometry in tkhd, codec in
+    // stsd, frame count in stsz.
+    for trak in moov_children.iter().filter(|b| &b.kind == b"trak") {
+        let trak_children = mp4_children(trak.payload);
+        let Some(mdia) = find_box(&trak_children, b"mdia") else {
+            continue;
+        };
+        let mdia_children = mp4_children(mdia);
+        let Some(hdlr) = find_box(&mdia_children, b"hdlr") else {
+            continue;
+        };
+        if hdlr.get(8..12) != Some(b"vide") {
+            continue;
+        }
+        let tkhd = find_box(&trak_children, b"tkhd").ok_or("missing tkhd box")?;
+        // tkhd v0 geometry @76/80, v1 @88/92 (16.16 fixed point).
+        let geometry_at = match tkhd.first().copied() {
+            Some(1) => 88,
+            _ => 76,
+        };
+        let width = be_u32(tkhd, geometry_at).ok_or("tkhd width missing")? >> 16;
+        let height = be_u32(tkhd, geometry_at + 4).ok_or("tkhd height missing")? >> 16;
+
+        let minf = find_box(&mdia_children, b"minf").ok_or("missing minf box")?;
+        let stbl = find_box(&mp4_children(minf), b"stbl").ok_or("missing stbl box")?;
+        let stbl_children = mp4_children(stbl);
+        let stsd = find_box(&stbl_children, b"stsd").ok_or("missing stsd box")?;
+        let codec = String::from_utf8_lossy(stsd.get(12..16).unwrap_or(b"????")).to_string();
+        let frames = find_box(&stbl_children, b"stsz")
+            .and_then(|stsz| be_u32(stsz, 8))
+            .unwrap_or(0);
+
+        return Ok(RecordingProbe {
+            brand,
+            duration_ms,
+            width,
+            height,
+            codec,
+            frames,
+        });
+    }
+    Err("no video track found".to_string())
+}
+
+/// Attach offline QC to a finished segment. Probe failures surface as
+/// `None` — a parser gap must never destroy a good take.
+fn probe_segment(mut segment: RecordingSegment) -> RecordingSegment {
+    segment.probe = probe_mp4(Path::new(&segment.path)).ok();
+    segment
 }
 
 /// Why a recording stopped early. Kept explicit so the UI can tell the user
@@ -331,12 +481,13 @@ async fn record_segmented_screenrecord(
             .args(["-s", serial, "shell", "rm", "-f", REMOTE_PATH])
             .output();
 
-        segments.push(RecordingSegment {
+        segments.push(probe_segment(RecordingSegment {
             path: local.to_string_lossy().to_string(),
             bytes,
             seconds: chunk,
             orientation,
-        });
+            probe: None,
+        }));
     }
 
     if segments.is_empty() {
@@ -417,12 +568,13 @@ async fn record_screen_via_scrcpy(
         channel: "scrcpy".to_string(),
         // scrcpy records one continuous file; rotation is handled by the
         // encoder restarting the video track, so there is a single segment.
-        segments: vec![RecordingSegment {
+        segments: vec![probe_segment(RecordingSegment {
             path,
             bytes,
             seconds,
             orientation: "unknown".to_string(),
-        }],
+            probe: None,
+        })],
     })
 }
 
@@ -487,5 +639,69 @@ mod tests {
     fn interrupt_messages_are_user_actionable() {
         assert!(InterruptReason::DiskFull.message().contains("disk is full"));
         assert!(InterruptReason::DeviceGone.message().contains("disconnected"));
+    }
+
+    /// Build a minimal but structurally valid mp4: ftyp + moov(mvhd + one
+    /// video trak(tkhd + mdia(hdlr vide + minf/stbl(stsd+stsz)))). Frame
+    /// payloads are not needed — the probe only reads box headers.
+    fn synthetic_mp4(timescale: u32, duration: u32, width: u32, height: u32, frames: u32) -> Vec<u8> {
+        fn boxed(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+            let mut out = Vec::with_capacity(payload.len() + 8);
+            out.extend_from_slice(&((payload.len() + 8) as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(payload);
+            out
+        }
+        let mut mvhd = vec![0u8; 20];
+        mvhd[12..16].copy_from_slice(&timescale.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&duration.to_be_bytes());
+
+        let mut tkhd = vec![0u8; 84];
+        tkhd[76..80].copy_from_slice(&(width << 16).to_be_bytes());
+        tkhd[80..84].copy_from_slice(&(height << 16).to_be_bytes());
+
+        let mut hdlr = vec![0u8; 12];
+        hdlr[8..12].copy_from_slice(b"vide");
+
+        let mut stsd = vec![0u8; 16];
+        stsd[4..8].copy_from_slice(&1u32.to_be_bytes()); // entry_count
+        stsd[12..16].copy_from_slice(b"avc1");
+
+        let mut stsz = vec![0u8; 12];
+        stsz[8..12].copy_from_slice(&frames.to_be_bytes());
+
+        let stbl = boxed(b"stbl", &[boxed(b"stsd", &stsd), boxed(b"stsz", &stsz)].concat());
+        let minf = boxed(b"minf", &stbl);
+        let mdia = boxed(b"mdia", &[boxed(b"hdlr", &hdlr), minf].concat());
+        let trak = boxed(b"trak", &[boxed(b"tkhd", &tkhd), mdia].concat());
+        let moov = boxed(b"moov", &[boxed(b"mvhd", &mvhd), trak].concat());
+        [boxed(b"ftyp", b"isom\0\0\0\0"), moov].concat()
+    }
+
+    #[test]
+    fn probe_reads_qc_fields_from_mp4_headers() {
+        let dir = std::env::temp_dir().join(format!("slate-probe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("probe.mp4");
+        // timescale 90000, duration 900000 → 10s; 1080x2400; 250 frames.
+        std::fs::write(&path, synthetic_mp4(90_000, 900_000, 1080, 2400, 250)).unwrap();
+
+        let probe = probe_mp4(&path).expect("synthetic mp4 should probe");
+        assert_eq!(probe.brand, "isom");
+        assert_eq!(probe.duration_ms, 10_000);
+        assert_eq!((probe.width, probe.height), (1080, 2400));
+        assert_eq!(probe.codec, "avc1");
+        assert_eq!(probe.frames, 250);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probe_rejects_garbage() {
+        let dir = std::env::temp_dir().join(format!("slate-probe-test-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("garbage.mp4");
+        std::fs::write(&path, b"not an mp4 at all").unwrap();
+        assert!(probe_mp4(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

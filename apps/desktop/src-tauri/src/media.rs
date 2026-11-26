@@ -62,10 +62,26 @@ pub(crate) fn scrcpy_exe() -> Result<PathBuf, String> {
         return Err("DEVICE_CONSOLE_SCRCPY does not point to a file".to_string());
     }
 
-    let path =
-        PathBuf::from("evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy.exe");
-    if path.is_file() {
-        return Ok(path);
+    // 开发期回退：仓库内 evidence/local 的解包产物（git-ignored）。
+    // 不能只按 CWD 相对解析——`npm run tauri dev` 的 CWD 是 apps/desktop，
+    // 会静默落空成“录制不可用”。先 CWD，再沿可执行文件目录向上找。
+    const RELATIVE: &str = "evidence/local/scrcpy-v5.0.1/unpacked/scrcpy-win64-v5.0.1/scrcpy.exe";
+    let cwd_path = PathBuf::from(RELATIVE);
+    if cwd_path.is_file() {
+        return Ok(cwd_path);
+    }
+    if let Ok(exe) = env::current_exe() {
+        // target/debug/device-console-app.exe → 向上 4 级到仓库根，
+        // 逐级试凑 RELATIVE，容纳 target/debug 与 target/release 两种深度。
+        let mut dir = exe.parent();
+        for _ in 0..6 {
+            let Some(base) = dir else { break };
+            let candidate = base.join(RELATIVE);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+            dir = base.parent();
+        }
     }
 
     Err("scrcpy executable not found; set DEVICE_CONSOLE_SCRCPY".to_string())

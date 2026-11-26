@@ -1,11 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 
+/** 离线品控：MP4 box 头解析结果。null = 探针不认识该文件（不等于内容不可用）。 */
+export interface RecordingProbe {
+  brand: string;
+  durationMs: number;
+  width: number;
+  height: number;
+  codec: string;
+  frames: number;
+}
+
 export interface RecordingSegment {
   path: string;
   bytes: number;
   seconds: number;
   /** `landscape` / `portrait` / `unknown` as observed when the segment began. */
   orientation: string;
+  probe?: RecordingProbe | null;
 }
 
 export interface RecordingView {
