@@ -181,7 +181,17 @@ export async function attachNativeVideo(
   let framesSinceTick = 0;
   const intervals: number[] = [];
 
-  const onDecoded = (frame: any) => {
+  // 只画最新帧：解码回调只登记帧（过期帧立即 close），rAF 按显示周期取最新
+  // 帧绘制。解码器照常解每一帧（H.264 参考链不断），但渲染永不积压——
+  // 机器偶发卡顿时延迟以 1 个显示周期为上界，不会越拖越后。
+  let pendingFrame: any = null;
+  let rafPending = false;
+
+  const drawLatest = () => {
+    rafPending = false;
+    const frame = pendingFrame;
+    pendingFrame = null;
+    if (!frame) return;
     if (disposed) {
       frame.close?.();
       return;
@@ -192,7 +202,7 @@ export async function attachNativeVideo(
     // 于是黑变 6% 灰、白变 92% 灰，整幅画面像蒙了一层灰。
     // 按 VideoFrame 的色彩范围自适应校正：out = (in-16/255)/(219/255)
     //   ≈ contrast(1.164)（截距差 <1%，肉眼不可见），只作用于本 canvas。
-    if (colorRange === "unknown" && decodedFrames < 30) {
+    if (colorRange === "unknown") {
       const cs = frame.colorSpace as { fullRange?: boolean } | undefined;
       if (cs?.fullRange === false) {
         colorRange = "limited→full";
@@ -200,20 +210,12 @@ export async function attachNativeVideo(
       } else if (cs?.fullRange === true) {
         colorRange = "full";
       }
-      // scrcpy 固定输出 limited；若解码器没填充 colorSpace，第 30 帧后按 limited 处理。
+      // scrcpy 固定输出 limited；若解码器没填充 colorSpace，30 帧后按 limited 处理。
       if (colorRange === "unknown" && decodedFrames >= 29) {
         colorRange = "limited→full(assumed)";
         canvas.style.filter = "contrast(1.164)";
       }
     }
-    decodedFrames += 1;
-    framesSinceTick += 1;
-    const arrivedAt = now();
-    if (lastFrameAt > 0) {
-      intervals.push(arrivedAt - lastFrameAt);
-      if (intervals.length > 240) intervals.shift();
-    }
-    lastFrameAt = arrivedAt;
     // backing 保持视频原生分辨率，drawImage 1:1 不失真；缩放交给 CSS
     // 合成器（GPU 双线性）一次完成。这是 Cove 的做法（screen.js:959-971）。
     // 之前把 backing 降到 CSS 尺寸（如 1080→375）等于在 JS 侧先做一次
@@ -231,6 +233,27 @@ export async function attachNativeVideo(
     context.drawImage(frame, 0, 0, targetWidth, targetHeight);
     drawMsTotal += now() - drawStart;
     frame.close?.();
+  };
+
+  const onDecoded = (frame: any) => {
+    if (disposed) {
+      frame.close?.();
+      return;
+    }
+    decodedFrames += 1;
+    framesSinceTick += 1;
+    const arrivedAt = now();
+    if (lastFrameAt > 0) {
+      intervals.push(arrivedAt - lastFrameAt);
+      if (intervals.length > 240) intervals.shift();
+    }
+    lastFrameAt = arrivedAt;
+    if (pendingFrame) pendingFrame.close?.();
+    pendingFrame = frame;
+    if (!rafPending) {
+      rafPending = true;
+      window.requestAnimationFrame(drawLatest);
+    }
   };
 
   const emitDiagnostics = (elapsedMs: number) => {
@@ -360,6 +383,10 @@ export async function attachNativeVideo(
   return () => {
     disposed = true;
     window.clearInterval(diagTimer);
+    if (pendingFrame) {
+      pendingFrame.close?.();
+      pendingFrame = null;
+    }
     unlistenPacket();
     unlistenSession();
     unlistenStats();

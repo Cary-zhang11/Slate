@@ -9,12 +9,12 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
-use device_console_host_windows::h264_decoder::H264Decoder;
+use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
 use device_console_host_windows::scrcpy_control::{
     collapse_panels, expand_notification_panel, expand_settings_panel, get_clipboard,
     inject_keycode, inject_scroll, inject_text, inject_touch, rotate_device, set_clipboard,
@@ -905,9 +905,149 @@ fn run_native_stream(
     let mut read_intervals_ms: Vec<f64> = Vec::new();
     let mut last_read_at: Option<Instant> = None;
     let mut window_reads: u64 = 0;
-    let mut decoder: Option<H264Decoder> = None;
-    let mut decoded_frames = 0u64;
-    let mut presented_frames = 0u64;
+    // 原生渲染管线：解码与呈递移出 socket 读循环。读循环只把包推进有界
+    // 队列；解码线程解每一包（保住 H.264 参考链），呈递线程只画最新帧。
+    // 否则 Present 的 vsync 阻塞 + CPU NV12→BGRA 转换会拖住 socket 读取，
+    // 形成 TCP 背压，延迟单调增长（可感的"越用越卡"），每帧纹理分配抖动
+    // 还会顶死 server。
+    let decoded_frames = Arc::new(AtomicU64::new(0));
+    let presented_frames = Arc::new(AtomicU64::new(0));
+    // 最新帧槽：seq 单调递增；呈递线程条件等待新帧，100ms 超时轮询退出信号。
+    let latest_frame: Arc<(Mutex<Option<(u64, DecodedFrame)>>, Condvar)> =
+        Arc::new((Mutex::new(None), Condvar::new()));
+    // 管线级错误槽：解码/呈递线程失败时由读循环下一轮取走并终止流。
+    let pipeline_fatal: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    // 管线退出信号：run_native_stream 任意路径返回时由 guard 置位（含早退）。
+    // 与用户停止的 cancel 严格分开——cancel=false 时前端才收到断开事件，
+    // 若误置 cancel 会让真实断流静默，破坏前端自动恢复。
+    let pipeline_stop = Arc::new(AtomicBool::new(false));
+    struct PipelineGuard {
+        stop: Arc<AtomicBool>,
+        latest: Arc<(Mutex<Option<(u64, DecodedFrame)>>, Condvar)>,
+    }
+    impl Drop for PipelineGuard {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.latest.1.notify_all();
+        }
+    }
+    let _pipeline_guard = PipelineGuard {
+        stop: pipeline_stop.clone(),
+        latest: latest_frame.clone(),
+    };
+    let (decode_tx, decode_rx) = sync_channel::<PacketMessage>(64);
+    if matches!(renderer_mode, RendererMode::NativePrimary) {
+        let present_latest = latest_frame.clone();
+        let present_presenter = presenter.clone();
+        let present_cancel = cancel.clone();
+        let present_stop = pipeline_stop.clone();
+        let present_fatal = pipeline_fatal.clone();
+        let present_presented = presented_frames.clone();
+        thread::spawn(move || {
+            let mut last_seq = 0u64;
+            loop {
+                let frame = {
+                    let (lock, cvar) = &*present_latest;
+                    let mut guard = match lock.lock() {
+                        Ok(value) => value,
+                        Err(_) => break,
+                    };
+                    loop {
+                        if present_cancel.load(Ordering::Relaxed)
+                            || present_stop.load(Ordering::Relaxed)
+                        {
+                            return;
+                        }
+                        if guard.as_ref().is_some_and(|(seq, _)| *seq != last_seq) {
+                            break;
+                        }
+                        guard = match cvar.wait_timeout(guard, Duration::from_millis(100)) {
+                            Ok((value, _)) => value,
+                            Err(_) => return,
+                        };
+                    }
+                    match guard.take() {
+                        Some((seq, frame)) => {
+                            last_seq = seq;
+                            frame
+                        }
+                        None => continue,
+                    }
+                };
+                // 只呈递最新帧：过期帧永不进 GPU，延迟以呈递周期为上界。
+                let bgra = frame.to_bgra();
+                let result = match present_presenter.lock() {
+                    Ok(mut guard) => match guard.as_mut() {
+                        Some(active) => active.present_bgra(&bgra, frame.width, frame.height),
+                        None => Ok(()),
+                    },
+                    Err(_) => Err("presenter lock failed".to_string()),
+                };
+                match result {
+                    Ok(()) => {
+                        present_presented.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Err(error) => {
+                        diag_log(&format!("PRESENT failed: {error}"));
+                        if let Ok(mut fatal) = present_fatal.lock() {
+                            *fatal = Some(format!("native present failed: {error}"));
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+        let decode_latest = latest_frame.clone();
+        let decode_stop = pipeline_stop.clone();
+        let decode_fatal = pipeline_fatal.clone();
+        let decode_decoded = decoded_frames.clone();
+        thread::spawn(move || {
+            let mut decoder: Option<H264Decoder> = None;
+            let mut seq = 0u64;
+            while let Ok(message) = decode_rx.recv() {
+                if decode_stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if message.config {
+                    if let Some(existing) = decoder.as_mut() {
+                        existing.queue_sequence_header(&message.data);
+                    } else {
+                        match H264Decoder::new(width, height, &message.data) {
+                            Ok(value) => decoder = Some(value),
+                            Err(error) => {
+                                if let Ok(mut fatal) = decode_fatal.lock() {
+                                    *fatal = Some(format!("native decoder init failed: {error}"));
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let Some(active) = decoder.as_mut() else {
+                    continue;
+                };
+                match active.decode(&message.data) {
+                    Ok(Some(frame)) => {
+                        decode_decoded.fetch_add(1, Ordering::Relaxed);
+                        seq += 1;
+                        let (lock, cvar) = &*decode_latest;
+                        if let Ok(mut guard) = lock.lock() {
+                            *guard = Some((seq, frame));
+                        }
+                        cvar.notify_one();
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        if let Ok(mut fatal) = decode_fatal.lock() {
+                            *fatal = Some(format!("native decode failed: {error}"));
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+    }
     let mut dumped_deltas = 0u64;
     let dump_dir = std::path::PathBuf::from("evidence/local/h264-dump");
     if std::env::var_os("SLATE_DUMP_H264").is_some() {
@@ -947,6 +1087,15 @@ fn run_native_stream(
     loop {
         if cancel.load(Ordering::Relaxed) {
             break;
+        }
+        // 解码/呈递线程的失败转为流错误，走统一清理与前端断开事件。
+        if let Some(fatal) = pipeline_fatal
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+        {
+            cleanup(&mut server);
+            return Err(fatal);
         }
         let mut header = [0u8; PACKET_HEADER_SIZE];
         let mut header_filled = 0usize;
@@ -1051,8 +1200,12 @@ fn run_native_stream(
         }
         if packet_count <= 3 || packet_count % 100 == 0 {
             eprintln!(
-                "native packet {packet_count}: config={} key={} size={} decoded={decoded_frames} presented={presented_frames}",
-                packet.config, packet.key_frame, packet.size
+                "native packet {packet_count}: config={} key={} size={} decoded={} presented={}",
+                packet.config,
+                packet.key_frame,
+                packet.size,
+                decoded_frames.load(Ordering::Relaxed),
+                presented_frames.load(Ordering::Relaxed)
             );
         }
 
@@ -1076,89 +1229,60 @@ fn run_native_stream(
         }
 
         if matches!(renderer_mode, RendererMode::NativePrimary) {
-            if packet.config {
-                if let Some(existing) = decoder.as_mut() {
-                    existing.queue_sequence_header(&payload);
-                } else {
-                    match H264Decoder::new(width, height, &payload) {
-                        Ok(value) => decoder = Some(value),
-                        Err(error) => {
-                            cleanup(&mut server);
-                            return Err(format!("native decoder init failed: {error}"));
-                        }
+            // 原生模式：包进解码队列，不再送往 WebCodecs emit 通道。
+            let message = PacketMessage {
+                config: packet.config,
+                key: packet.key_frame,
+                pts: packet.pts as i64,
+                data: payload,
+            };
+            match decode_tx.try_send(message) {
+                Ok(()) => {}
+                Err(TrySendError::Full(message)) => {
+                    // 解码跟不上时的背压统计。不丢 delta（保参考链），短暂阻塞
+                    // 读取形成 TCP 背压；解码是纯 CPU 路径，正常远快于出帧率。
+                    dropped += 1;
+                    if decode_tx.send(message).is_err() {
+                        cleanup(&mut server);
+                        return Err("native decode worker stopped".to_string());
                     }
                 }
-            } else if let Some(decoder) = decoder.as_mut() {
-                match decoder.decode(&payload) {
-                    Ok(Some(frame)) => {
-                        decoded_frames += 1;
-                        let bgra = frame.to_bgra();
-                        if decoded_frames == 1 || decoded_frames % 100 == 0 {
-                            diag_log(&format!(
-                                "native decoded frame {decoded_frames}: {}x{} stride={} nv12_len={} bgra_prefix={:02x?}",
-                                frame.width,
-                                frame.height,
-                                frame.stride,
-                                frame.nv12.len(),
-                                &bgra[..bgra.len().min(8)]
-                            ));
-                        }
-                        let result = match presenter.lock() {
-                            Ok(mut guard) => match guard.as_mut() {
-                                Some(presenter) => {
-                                    presenter.present_bgra(&bgra, frame.width, frame.height)
-                                }
-                                None => Ok(()),
-                            },
-                            Err(_) => Err("presenter lock failed".to_string()),
-                        };
-                        if let Err(error) = result {
-                            cleanup(&mut server);
-                            return Err(format!("native present failed: {error}"));
-                        }
-                        presented_frames += 1;
-                        if presented_frames == 1 || presented_frames % 100 == 0 {
-                            diag_log(&format!("native presented frame {presented_frames}"));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        cleanup(&mut server);
-                        return Err(format!("native decode failed: {error}"));
-                    }
+                Err(TrySendError::Disconnected(_)) => {
+                    cleanup(&mut server);
+                    return Err("native decode worker stopped".to_string());
                 }
             }
-        }
-
-        let message = PacketMessage {
-            config: packet.config,
-            key: packet.key_frame,
-            pts: packet.pts as i64,
-            data: payload,
-        };
-        let Some(sender) = packet_tx
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().cloned())
-        else {
-            cleanup(&mut server);
-            return Err("video event queue closed".to_string());
-        };
-        match sender.try_send(message) {
-            Ok(()) => {}
-            Err(TrySendError::Full(message)) => {
-                // 永不丢帧：丢 delta 会破坏 H.264 参考链，解码器持续报错/输出坏帧
-                // 直到下一个关键帧，表现即"画面突然卡死"。改为短暂阻塞读取形成
-                // TCP 背压（与 scrcpy 客户端行为一致）。dropped 仅统计背压次数。
-                dropped += 1;
-                if sender.send(message).is_err() {
+        } else {
+            let message = PacketMessage {
+                config: packet.config,
+                key: packet.key_frame,
+                pts: packet.pts as i64,
+                data: payload,
+            };
+            let Some(sender) = packet_tx
+                .lock()
+                .ok()
+                .and_then(|guard| guard.as_ref().cloned())
+            else {
+                cleanup(&mut server);
+                return Err("video event queue closed".to_string());
+            };
+            match sender.try_send(message) {
+                Ok(()) => {}
+                Err(TrySendError::Full(message)) => {
+                    // 永不丢帧：丢 delta 会破坏 H.264 参考链，解码器持续报错/输出坏帧
+                    // 直到下一个关键帧，表现即"画面突然卡死"。改为短暂阻塞读取形成
+                    // TCP 背压（与 scrcpy 客户端行为一致）。dropped 仅统计背压次数。
+                    dropped += 1;
+                    if sender.send(message).is_err() {
+                        cleanup(&mut server);
+                        return Err("video event worker stopped".to_string());
+                    }
+                }
+                Err(TrySendError::Disconnected(_)) => {
                     cleanup(&mut server);
                     return Err("video event worker stopped".to_string());
                 }
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                cleanup(&mut server);
-                return Err("video event worker stopped".to_string());
             }
         }
 

@@ -38,16 +38,16 @@ import {
   type WebCodecsDiagnostics
 } from "../../hooks/useNativeVideo";
 
-// 原生 D3D11 是产品主线（用户 2026-11-19 决策），WebCodecs Canvas 降级为
-// fallback。此前的黑屏根因：WS_CHILD 交换链窗口被 WebView2 的
-// DirectComposition 层盖住（airspace 问题）。现覆盖层已改为 owned 顶层
-// popup（Z 序恒高于主窗，由 DWM 合成），不再是 WS_CHILD。
-// 需要回退 WebCodecs 时在控制台执行 localStorage.setItem("slate.native","0")。
+// 渲染路径默认 WebCodecs Canvas（页面内绘制）：对齐与指针输入由浏览器天然
+// 保证，无 airspace 问题。原生 D3D11 顶层 popup 覆盖层保留为实验项
+// （localStorage.setItem("slate.native","1") 开启）——它绕过了 WebView2
+// DirectComposition 盖住 WS_CHILD 的黑屏问题，但覆盖层与页面元素是两棵
+// 窗口树，布局变化（滚动/缩放/侧栏折叠）会错位，且输入依赖命中测试穿透。
 const USE_NATIVE_RENDERER = (() => {
   try {
-    return window.localStorage.getItem("slate.native") !== "0";
+    return window.localStorage.getItem("slate.native") === "1";
   } catch {
-    return true;
+    return false;
   }
 })();
 
@@ -85,6 +85,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
   const serialRef = useRef<string | null>(null);
+  // 断流自动重连：attempts 计数（流存活 8s 后重置），embedRef 指向最新
+  // embedRealDevice，避免事件监听闭包捕获旧渲染的函数。
+  const reconnectRef = useRef({ attempts: 0, timer: 0, resetTimer: 0 });
+  const embedRef = useRef<() => Promise<void>>(async () => {});
   const [embedded, setEmbedded] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
@@ -202,7 +206,13 @@ export function MirrorPanel({ state, dispatch }: Props) {
     setEmbedded(true);
     pushEvent("start_mirror", `${serial} · ${renderer}`, "实时");
     feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port} · 键盘/鼠标可直接操作`);
+    // 流存活 8 秒视为稳定，重置自动重连计数；若 8 秒内再次断开则消耗重连额度。
+    window.clearTimeout(reconnectRef.current.resetTimer);
+    reconnectRef.current.resetTimer = window.setTimeout(() => {
+      reconnectRef.current.attempts = 0;
+    }, 8000);
   };
+  embedRef.current = embedRealDevice;
 
   const stopRealDevice = async () => {
     detachVideoRef.current?.();
@@ -455,24 +465,34 @@ export function MirrorPanel({ state, dispatch }: Props) {
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 
-  // 投屏流在后端意外结束（server 退出 / 控制通道断开）时立即提示并回到未投屏态，
-  // 避免界面停留在"看似投屏中"但每次操作都报错的死流状态。
+  // 投屏流在后端意外结束（server 退出 / 控制通道断开）时自动重连（最多 2 次，
+  // 流存活 8s 后重置计数）。重连前必须真正停掉后端流：否则旧会话的 adb
+  // reverse 隧道和 server 残留，下一次投屏会连到旧连接上，表现为反复自动断开。
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("native-video-error", ({ payload }) => {
-      // 必须真正停掉后端流：否则旧会话的 adb reverse 隧道和 server 残留，
-      // 下一次投屏会连到旧连接上，表现为反复自动断开。
       void stopNativeScrcpy();
       setEmbedded(false);
       setVideoSession(null);
       setVideoStats(null);
       setDiag(null);
-      feedback(`投屏流已中断 · ${payload} · 请重新启动投屏`);
+      const reconnect = reconnectRef.current;
+      window.clearTimeout(reconnect.resetTimer);
+      if (reconnect.attempts < 2) {
+        reconnect.attempts += 1;
+        feedback(`投屏流中断 · ${payload} · 自动重连（${reconnect.attempts}/2）…`);
+        window.clearTimeout(reconnect.timer);
+        reconnect.timer = window.setTimeout(() => void embedRef.current(), 800);
+      } else {
+        feedback(`投屏流中断 · ${payload} · 自动重连未成功，请手动重启投屏`);
+      }
     }).then(fn => {
       unlisten = fn;
     });
     return () => {
       unlisten?.();
+      window.clearTimeout(reconnectRef.current.timer);
+      window.clearTimeout(reconnectRef.current.resetTimer);
     };
   }, []);
 

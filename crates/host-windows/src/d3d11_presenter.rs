@@ -24,6 +24,9 @@ pub struct D3d11Presenter {
     swap_chain: IDXGISwapChain,
     width: u32,
     height: u32,
+    /// 缓存的 staging 纹理：每帧 CreateTexture2D 是原生路径最大的单帧开销，
+    /// 只有尺寸变化才重建。
+    staging: Option<ID3D11Texture2D>,
 }
 
 impl D3d11Presenter {
@@ -89,6 +92,7 @@ impl D3d11Presenter {
             swap_chain,
             width,
             height,
+            staging: None,
         })
     }
 
@@ -112,6 +116,8 @@ impl D3d11Presenter {
         }
         self.width = width;
         self.height = height;
+        // 尺寸变化后旧 staging 纹理作废，下一帧按需重建。
+        self.staging = None;
         Ok(())
     }
 
@@ -125,28 +131,31 @@ impl D3d11Presenter {
             scale_bgra(bgra, width, height, self.width, self.height)
         };
 
-        let desc = D3D11_TEXTURE2D_DESC {
-            Width: self.width,
-            Height: self.height,
-            MipLevels: 1,
-            ArraySize: 1,
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Usage: D3D11_USAGE_STAGING,
-            BindFlags: 0,
-            CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-            MiscFlags: 0,
-        };
-        let mut staging: Option<ID3D11Texture2D> = None;
-        unsafe {
-            self.device
-                .CreateTexture2D(&desc, None, Some(&mut staging))
-                .map_err(|error| format!("CreateTexture2D failed: {error}"))?;
+        if self.staging.is_none() {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: self.width,
+                Height: self.height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut staging: Option<ID3D11Texture2D> = None;
+            unsafe {
+                self.device
+                    .CreateTexture2D(&desc, None, Some(&mut staging))
+                    .map_err(|error| format!("CreateTexture2D failed: {error}"))?;
+            }
+            self.staging = Some(staging.ok_or_else(|| "staging texture missing".to_string())?);
         }
-        let staging = staging.ok_or_else(|| "staging texture missing".to_string())?;
+        let staging = self.staging.as_ref().unwrap().clone();
         let dst_width = self.width;
         let dst_height = self.height;
 
