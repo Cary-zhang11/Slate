@@ -8,7 +8,8 @@ import {
   type InspectorTab
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
-import { listDeviceApps, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
+import { listDeviceAppsDetailed, readDeviceInfo, type DeviceAppEntry, type DeviceInfoView } from "../../hooks/useDevices";
+import { NATIVE_SCRCPY_SERVER } from "../../hooks/useMedia";
 import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../hooks/useAppControl";
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
@@ -27,7 +28,7 @@ export function Inspector({ state, dispatch }: Props) {
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
   const [tools, setTools] = useState<ToolManifestView | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
-  const [deviceApps, setDeviceApps] = useState<string[] | null>(null);
+  const [deviceApps, setDeviceApps] = useState<DeviceAppEntry[] | null>(null);
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState<string | null>(null);
   const [apkPath, setApkPath] = useState("");
@@ -43,6 +44,7 @@ export function Inspector({ state, dispatch }: Props) {
   const [logView, setLogView] = useState<DeviceLogView | null>(null);
   const [logFilter, setLogFilter] = useState("");
   const [logBusy, setLogBusy] = useState(false);
+  const [crashOnly, setCrashOnly] = useState(false);
   const [projectPath, setProjectPath] = useState("");
   const [projectPlan, setProjectPlan] = useState<ProjectPlanView | null>(null);
   const [projectTrusted, setProjectTrusted] = useState(false);
@@ -74,7 +76,7 @@ export function Inspector({ state, dispatch }: Props) {
     void readDeviceInfo(serial).then(info => {
       if (!cancelled) setDeviceInfo(info);
     });
-    void listDeviceApps(serial).then(
+    void listDeviceAppsDetailed(serial, NATIVE_SCRCPY_SERVER).then(
       apps => {
         if (!cancelled) setDeviceApps(apps);
       },
@@ -179,7 +181,7 @@ export function Inspector({ state, dispatch }: Props) {
       await uninstallApp(realSerial, packageName);
       pushEvent("uninstall_app", packageName);
       feedback(`已卸载 ${packageName}`);
-      setDeviceApps(prev => (prev ? prev.filter(name => name !== packageName) : prev));
+      setDeviceApps(prev => (prev ? prev.filter(entry => entry.package !== packageName) : prev));
     } catch (error) {
       feedback(`卸载失败 · ${String(error)}`);
     } finally {
@@ -190,7 +192,7 @@ export function Inspector({ state, dispatch }: Props) {
   const refreshApps = async (quiet = false) => {
     if (!realSerial) return;
     try {
-      const apps = await listDeviceApps(realSerial);
+      const apps = await listDeviceAppsDetailed(realSerial, NATIVE_SCRCPY_SERVER);
       setDeviceApps(apps);
       setAppsError(null);
       if (!quiet) feedback(`应用列表已刷新 · ${apps.length} 个第三方应用`);
@@ -448,7 +450,7 @@ export function Inspector({ state, dispatch }: Props) {
         <div className="dc-empty">
           <span aria-hidden="true">◌</span>
           <span>正在读取应用…</span>
-          <span className="dc-runtime">{realSerial} · 读取第三方应用列表中</span>
+          <span className="dc-runtime">首次读取需在设备上解析应用名，可能要几秒钟</span>
         </div>
       );
     }
@@ -491,37 +493,39 @@ export function Inspector({ state, dispatch }: Props) {
           </div>
         ) : (
           <div className="dc-app-list">
-            {deviceApps.map(packageName => (
-              <div key={packageName} className="dc-app-row">
-                <span className="dc-app-tile" aria-hidden="true">
-                  {packageName.split(".").pop()?.slice(0, 1).toUpperCase() || "应"}
-                </span>
-                <span className="dc-app-row-name">
-                  <strong>{packageName.split(".").pop() || packageName}</strong>
-                  <small>{packageName}</small>
-                </span>
-                <span className="dc-app-actions">
-                  <button
-                    type="button"
-                    className="dc-small-button"
-                    disabled={appBusy !== null}
-                    onClick={() => void handleLaunch(packageName)}
-                  >启动</button>
-                  <button
-                    type="button"
-                    className="dc-small-button"
-                    disabled={appBusy !== null}
-                    onClick={() => void handleStop(packageName)}
-                  >结束</button>
-                  <button
-                    type="button"
-                    className="dc-small-button danger"
-                    disabled={appBusy !== null}
-                    onClick={() => void handleUninstall(packageName)}
-                  >卸载</button>
-                </span>
-              </div>
-            ))}
+            {deviceApps.map(app => {
+              const title = app.label?.trim() || app.package.split(".").pop() || app.package;
+              return (
+                <div key={app.package} className="dc-app-row">
+                  <span className="dc-app-tile" aria-hidden="true">{title.slice(0, 1)}</span>
+                  <span className="dc-app-row-name">
+                    <strong title={title}>{title}</strong>
+                    <small title={app.package}>{app.package}</small>
+                  </span>
+                  <span className="dc-app-actions">
+                    <button
+                      type="button"
+                      className="dc-small-button"
+                      disabled={appBusy !== null || !app.launchable}
+                      title={app.launchable ? undefined : "该应用没有可启动的入口"}
+                      onClick={() => void handleLaunch(app.package)}
+                    >启动</button>
+                    <button
+                      type="button"
+                      className="dc-small-button"
+                      disabled={appBusy !== null}
+                      onClick={() => void handleStop(app.package)}
+                    >结束</button>
+                    <button
+                      type="button"
+                      className="dc-small-button danger"
+                      disabled={appBusy !== null}
+                      onClick={() => void handleUninstall(app.package)}
+                    >卸载</button>
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </>
@@ -582,6 +586,15 @@ export function Inspector({ state, dispatch }: Props) {
                 }}
               />
             </div>
+            <div className="dc-row">
+              <label htmlFor="dc-crash-only">仅看崩溃线索</label>
+              <input
+                id="dc-crash-only"
+                type="checkbox"
+                checked={crashOnly}
+                onChange={event => setCrashOnly(event.target.checked)}
+              />
+            </div>
           </div>
           {!logView && !logBusy && (
             <div className="dc-empty">
@@ -598,11 +611,16 @@ export function Inspector({ state, dispatch }: Props) {
                 {logView.crashCount === 0 ? " · 本窗口未采集到 ≠ 没有崩溃" : ""}
               </div>
               <div className="dc-log-preview">
-                {logView.lines.map((line, index) => (
-                  <div key={index} className={`dc-log-row${line.crashSource ? " crash" : ""}`} title={line.text}>
-                    {line.crashSource && <strong>{line.crashSource} </strong>}{line.text}
-                  </div>
-                ))}
+                {logView.lines
+                  .filter(line => !crashOnly || line.crashSource)
+                  .map((line, index) => (
+                    <div key={index} className={`dc-log-row${line.crashSource ? " crash" : ""}`} title={line.text}>
+                      {line.crashSource && <strong>{line.crashSource} </strong>}{line.text}
+                    </div>
+                  ))}
+                {crashOnly && logView.crashCount === 0 && (
+                  <div className="dc-log-row">本窗口没有崩溃线索</div>
+                )}
               </div>
             </>
           )}
@@ -711,8 +729,11 @@ export function Inspector({ state, dispatch }: Props) {
         {!projectPlan && (
           <div className="dc-empty">
             <span aria-hidden="true">◌</span>
-            <span>输入 Android 项目目录后点「静态检查」</span>
-            <span className="dc-runtime">只读取标记文件识别项目类型 · 不执行任何脚本</span>
+            <span>开发自测闭环：构建本机项目 → 装到设备 → 投屏验证</span>
+            <span className="dc-runtime">
+              输入本机 Android 项目目录后点「静态检查」。识别出 Gradle 项目后，可一键执行构建任务并把产物 APK 安装到当前选中设备，无需离开本窗口。
+            </span>
+            <span className="dc-runtime">静态检查只读取标记文件 · 执行构建前需显式勾选信任</span>
           </div>
         )}
 

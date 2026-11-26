@@ -25,6 +25,23 @@ export default function App() {
   const [state, dispatch] = useReducer(consoleReducer, initialState);
   const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+
+  // 跟随系统：监听系统深浅色切换。
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  // 外观映射为 CSS 消费的属性值：深色 → dark，浅色 → light，跟随系统 → 当前系统偏好。
+  const resolvedAppearance =
+    state.appearance === "跟随系统" ? (systemDark ? "dark" : "light")
+      : state.appearance === "深色" ? "dark"
+        : "light";
 
   const handleResizeStart = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -63,9 +80,10 @@ export default function App() {
     <div
       className="dc-demo dc-polished"
       data-platform={state.platform}
-      data-appearance={state.appearance}
+      data-appearance={resolvedAppearance}
       data-contrast={state.contrast ? "true" : "false"}
       data-motion={state.motion ? "reduce" : "normal"}
+      style={{ zoom: state.scale / 100 }}
     >
       <div className="dc-systembar" onMouseDown={startTitlebarDrag}>
         <div className="dc-brand">

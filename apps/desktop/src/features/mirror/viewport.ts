@@ -25,6 +25,9 @@ export function mapViewportPoint(
   video: VideoSize,
   generation: number,
   expectedGeneration: number,
+  // 夹取模式：指针拖出画面（含黑边）时把点拉回视频区域内最近位置，
+  // 而不是返回 null。用于 move/up —— 否则滑出投影区松手时设备收不到 UP，手势卡死。
+  clampOutside = false,
 ): Point | null {
   if (generation !== expectedGeneration) {
     throw new Error(`STALE_VIEWPORT_GENERATION: ${generation} vs ${expectedGeneration}`);
@@ -43,13 +46,20 @@ export function mapViewportPoint(
   }
   const left = viewport.x + (viewport.width - width) / 2;
   const top = viewport.y + (viewport.height - height) / 2;
+  let x = point.x;
+  let y = point.y;
   const outside =
-    point.x < viewport.x || point.x > viewport.x + viewport.width ||
-    point.y < viewport.y || point.y > viewport.y + viewport.height ||
-    point.x < left || point.x > left + width ||
-    point.y < top || point.y > top + height;
-  if (outside) return null;
-  const x = Math.max(0, Math.min(video.width - 1, Math.floor((point.x - left) * video.width / width)));
-  const y = Math.max(0, Math.min(video.height - 1, Math.floor((point.y - top) * video.height / height)));
-  return { x, y };
+    x < viewport.x || x > viewport.x + viewport.width ||
+    y < viewport.y || y > viewport.y + viewport.height ||
+    x < left || x > left + width ||
+    y < top || y > top + height;
+  if (outside) {
+    if (!clampOutside) return null;
+    x = Math.max(left, Math.min(left + width, x));
+    y = Math.max(top, Math.min(top + height, y));
+  }
+  return {
+    x: Math.max(0, Math.min(video.width - 1, Math.floor((x - left) * video.width / width))),
+    y: Math.max(0, Math.min(video.height - 1, Math.floor((y - top) * video.height / height))),
+  };
 }

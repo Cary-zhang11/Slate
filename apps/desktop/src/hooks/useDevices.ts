@@ -29,3 +29,18 @@ export async function readDeviceInfo(serial: string): Promise<DeviceInfoView> {
 export async function listDeviceApps(serial: string): Promise<string[]> {
   return invoke<string[]>("device_console_list_apps", { serial });
 }
+
+export interface DeviceAppEntry {
+  package: string;
+  /** 设备上的展示名（跟随系统语言，中文机即中文）；未取到为 null。 */
+  label: string | null;
+  launchable: boolean;
+}
+
+/** 带展示名的应用列表；首次调用需推送 scrcpy server，可能耗时数秒。 */
+export async function listDeviceAppsDetailed(
+  serial: string,
+  serverPath: string
+): Promise<DeviceAppEntry[]> {
+  return invoke<DeviceAppEntry[]>("device_console_list_apps_detailed", { serial, serverPath });
+}

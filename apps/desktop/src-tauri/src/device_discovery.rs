@@ -193,6 +193,118 @@ pub fn device_console_list_apps(serial: String) -> Result<Vec<String>, String> {
     Ok(packages)
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppEntryView {
+    package: String,
+    /// 设备上的展示名（中文机等跟随系统语言）；list_apps 未覆盖到时为 None。
+    label: Option<String>,
+    launchable: bool,
+}
+
+/// 与 video_surface.rs 保持一致的内置 scrcpy server 位置/版本。
+const SCRCPY_REMOTE_JAR: &str = "/data/local/tmp/scrcpy-server-v5.0.1.jar";
+const SCRCPY_SERVER_VERSION: &str = "5.0.1";
+
+fn ensure_server_pushed(serial: &str, server_path: &str) -> Result<(), String> {
+    let check = adb_command()
+        .args(["-s", serial, "shell", "ls", SCRCPY_REMOTE_JAR])
+        .output()
+        .map_err(|error| format!("failed to check remote scrcpy server: {error}"))?;
+    if check.status.success() {
+        return Ok(());
+    }
+    let push = adb_command()
+        .args(["-s", serial, "push", server_path, SCRCPY_REMOTE_JAR])
+        .output()
+        .map_err(|error| format!("failed to push scrcpy server: {error}"))?;
+    if !push.status.success() {
+        let stderr = String::from_utf8_lossy(&push.stderr);
+        return Err(format!("adb push scrcpy-server failed: {}", stderr.trim()));
+    }
+    Ok(())
+}
+
+/// 解析 scrcpy `list_apps=true` 的一行：" * <label…>  <package>"（* 可启动，- 不可）。
+/// 展示名自身可能含空格（如 "SIM 卡应用"），包名不含空格，故按最后一个空白段切分。
+fn parse_app_listing_line(line: &str) -> Option<(String, String, bool)> {
+    let trimmed = line.trim_end();
+    let launchable = trimmed.starts_with(" * ");
+    if !launchable && !trimmed.starts_with(" - ") {
+        return None;
+    }
+    let payload = trimmed[3..].trim_end();
+    let package = payload.split_whitespace().last()?;
+    if !package.contains('.') {
+        return None;
+    }
+    let label = payload[..payload.len() - package.len()].trim();
+    Some((
+        package.to_string(),
+        if label.is_empty() { package.to_string() } else { label.to_string() },
+        launchable,
+    ))
+}
+
+/// 带展示名的第三方应用列表：集合仍以 `pm -3` 为准，名称借内置 scrcpy server
+/// 的 list_apps 模式（以 shell 身份调 PackageManager）补齐。只读；首次调用需要
+/// 推送 server jar，且 list_apps 冷启动需要数秒，调用方需给出加载态。
+#[tauri::command]
+pub fn device_console_list_apps_detailed(
+    serial: String,
+    server_path: String,
+) -> Result<Vec<AppEntryView>, String> {
+    if serial.trim().is_empty() {
+        return Err("serial must not be empty".to_string());
+    }
+    let third_party = device_console_list_apps(serial.clone())?;
+    ensure_server_pushed(&serial, &server_path)?;
+    let shell_cmd = format!(
+        "CLASSPATH={SCRCPY_REMOTE_JAR} app_process / com.genymobile.scrcpy.Server {SCRCPY_SERVER_VERSION} list_apps=true"
+    );
+    let output = adb_command()
+        .args(["-s", &serial, "shell", &shell_cmd])
+        .output()
+        .map_err(|error| format!("failed to run scrcpy list_apps: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "scrcpy list_apps exited with {}: {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut labels: std::collections::HashMap<String, (String, bool)> = std::collections::HashMap::new();
+    for line in stdout.lines() {
+        if let Some((package, label, launchable)) = parse_app_listing_line(line) {
+            labels.insert(package, (label, launchable));
+        }
+    }
+    eprintln!(
+        "device apps detailed: serial={serial} third_party={} labeled={}",
+        third_party.len(),
+        labels.len()
+    );
+    Ok(third_party
+        .into_iter()
+        .map(|package| {
+            match labels.get(&package) {
+                Some((label, launchable)) => AppEntryView {
+                    label: Some(label.clone()),
+                    launchable: *launchable,
+                    package,
+                },
+                None => AppEntryView {
+                    label: None,
+                    launchable: true,
+                    package,
+                },
+            }
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +330,27 @@ mod tests {
         assert_eq!(views[1].serial, "serial-2");
         assert_eq!(views[1].state, "unauthorized");
         assert!(!views[1].usable);
+    }
+
+    #[test]
+    fn parses_scrcpy_list_apps_lines() {
+        // 真实输出形态：标记 + 展示名（可含空格）+ 对齐填充空格 + 包名。
+        let (package, label, launchable) =
+            parse_app_listing_line(" * SIM 卡应用                        com.android.stk").unwrap();
+        assert_eq!(package, "com.android.stk");
+        assert_eq!(label, "SIM 卡应用");
+        assert!(launchable);
+
+        let (package, label, launchable) =
+            parse_app_listing_line(" - 淘宝                             com.taobao.taobao").unwrap();
+        assert_eq!(package, "com.taobao.taobao");
+        assert_eq!(label, "淘宝");
+        assert!(!launchable);
+
+        // [server] INFO 日志行与空行不参与解析。
+        assert!(parse_app_listing_line("[server] INFO: List of apps:").is_none());
+        assert!(parse_app_listing_line("").is_none());
+        // 无点号的行尾不是包名，拒绝。
+        assert!(parse_app_listing_line(" * 标签    notapackage").is_none());
     }
 }

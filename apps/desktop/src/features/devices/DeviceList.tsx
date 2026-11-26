@@ -65,9 +65,10 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
     if (!watch) return;
     if (Date.now() > watch.deadline) {
       bootWatch.current = null;
+      setAvdBusy(null);
       dispatch({
         type: "feedback",
-        value: `模拟器 ${watch.name} 尚未上线 · 首次启动较慢，可在模拟器窗口观察开机进度`
+        value: `模拟器 ${watch.name} 尚未上线 · 首次冷启动较慢，可稍后点刷新重试`
       });
       return;
     }
@@ -76,7 +77,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
       bootWatch.current = null;
       setAvdBusy(null);
       dispatch({ type: "select-device", value: online.serial });
-      dispatch({ type: "feedback", value: `模拟器已上线 · ${online.serial} · 已自动选中，可直接投屏` });
+      dispatch({ type: "feedback", value: `模拟器已上线 · ${online.serial} · 已自动选中，点投屏即可在窗口内查看` });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [devices]);
@@ -86,11 +87,11 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
     setAvdBusy(name);
     try {
       const result = await startAvd(name);
-      // 模拟器以独立窗口打开；同时启动守望，等它进入 adb 设备列表后自动选中。
+      // 无窗口后台启动：画面经 adb 投屏内嵌显示。启动守望等它进入 adb 设备列表后自动选中。
       bootWatch.current = { name, deadline: Date.now() + 90_000 };
       dispatch({
         type: "feedback",
-        value: result.reason ?? `已启动模拟器 ${name} · 独立窗口打开中，等待上线…`
+        value: result.reason ?? `已后台启动模拟器 ${name}（无独立窗口）· 等待上线后自动选中…`
       });
     } catch (error) {
       setAvdBusy(null);
@@ -222,7 +223,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
                       {avd.ownedByUs
                         ? runningOnline
                           ? "运行中 · 点击选中"
-                          : "启动中 · 独立窗口"
+                          : "启动中 · 无窗口后台运行"
                         : "本机虚拟设备 · 未运行"}
                     </small>
                   </span>

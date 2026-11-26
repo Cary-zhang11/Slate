@@ -238,21 +238,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.selectedSerial, embedded]);
 
-  const nativePoint = (event: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
+  // clampOutside：move/up 时指针可能已拖出画面（含黑边），把点夹回视频区域边缘，
+  // 保证手势收尾的 UP 一定送达设备，避免"滑出一半卡死"。down 仍要求点必须在画面内。
+  const nativePoint = (
+    event: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number },
+    clampOutside = false
+  ) => {
     const width = videoSession?.width ?? videoStats?.width ?? 1080;
     const height = videoSession?.height ?? videoStats?.height ?? 2340;
     const rect = event.currentTarget.getBoundingClientRect();
     try {
-      const mapped = mapViewportPoint(
+      return mapViewportPoint(
         { x: event.clientX, y: event.clientY },
         { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
         { width, height },
         layoutGeneration.current,
-        layoutGeneration.current
+        layoutGeneration.current,
+        clampOutside
       );
-      // Points in letterbox bars are ignored instead of being clamped to an edge.
-      if (!mapped) return null;
-      return mapped;
     } catch {
       return null;
     }
@@ -309,7 +312,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!embedded) return;
     event.preventDefault();
-    const point = nativePoint(event);
+    // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
+    const point = nativePoint(event, action !== "down");
     if (!point) return;
     const ok = await nativeTouch(action, point.x, point.y, 0);
     if (!ok) {

@@ -243,6 +243,7 @@ pub fn run() {
             device_discovery::device_console_list_devices,
             device_discovery::device_console_device_info,
             device_discovery::device_console_list_apps,
+            device_discovery::device_console_list_apps_detailed,
             diagnostics::device_console_export_diagnostics,
             app_control::device_console_resolve_app,
             app_control::device_console_launch_app,

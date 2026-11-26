@@ -102,7 +102,19 @@ pub fn device_console_list_avds(
         return Err(format!("emulator -list-avds failed: {}", stderr.trim()));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let owned = state.owned.lock().map_err(|_| "avd state poisoned".to_string())?;
+    // 对账：本产品启动的子进程可能已被外部关闭（如直接关模拟器窗口），
+    // 用 try_wait 探测退出并移除，避免侧栏把已停止的实例误报为"运行中"。
+    let mut owned = state.owned.lock().map_err(|_| "avd state poisoned".to_string())?;
+    let exited: Vec<String> = owned
+        .iter_mut()
+        .filter_map(|(name, child)| match child.try_wait() {
+            Ok(Some(_)) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    for name in exited {
+        owned.remove(&name);
+    }
     Ok(parse_avd_list(&stdout)
         .into_iter()
         .map(|name| AvdInfo {
@@ -131,7 +143,14 @@ pub fn device_console_start_avd(
         }
     }
     let mut command = Command::new(emulator_path()?);
-    command.arg("-avd").arg(&name).stdout(Stdio::null()).stderr(Stdio::null());
+    // 无窗口模式：不弹出独立的模拟器窗口，画面经由 adb 投屏内嵌到本产品内
+    // （与 Device MCP 的嵌入式一致）；CREATE_NO_WINDOW 只压制宿主控制台。
+    command
+        .arg("-avd")
+        .arg(&name)
+        .arg("-no-window")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     command_no_window(&mut command);
     let child = command
         .spawn()
