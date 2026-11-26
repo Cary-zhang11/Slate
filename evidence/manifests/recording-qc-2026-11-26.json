@@ -1,0 +1,33 @@
+{
+  "gate": "recording-offline-qc",
+  "date": "2026-11-26",
+  "device": {
+    "serial": "AN2FUT1B24002507",
+    "model": "HONOR NTH-AN00",
+    "note": "该设备无 screenrecord 二进制，走 scrcpy 宿主侧回退通道"
+  },
+  "request": { "seconds": 10, "channel": "scrcpy (--record, --time-limit)" },
+  "artifact": {
+    "path": "%APPDATA%/com.local.deviceconsole/recordings/recording-1795669124-10s.mp4",
+    "bytes": 139495
+  },
+  "probe": {
+    "tool": "recording.rs::probe_mp4（MP4 box 头解析，无 ffprobe 依赖）",
+    "brand": "isom",
+    "codec": "avc1",
+    "width": 1080,
+    "height": 2340,
+    "durationMs": 4790,
+    "frames": 30,
+    "fpsEffective": 6.3
+  },
+  "verdict": {
+    "playable": true,
+    "notes": [
+      "请求 10s 实录 4.79s：scrcpy --time-limit 计时含启动（本机启动约 5s，与 SCRCPY_MIN_SECONDS 注释一致），且录制时原生投屏流并发运行，编码器存在争用",
+      "静态设置页 30 帧/~6.3fps 符合虚屏按内容变化出帧的行为（参见 scrcpy-scenario-matrix-2026-11-20：静态 0 FPS 不能单独判定卡顿）",
+      "QC 价值已实证：品控行直接暴露 时长缺口 与 有效帧率，不再以『文件非空+魔数对』充当可播放证据"
+    ]
+  },
+  "reproduce": "SLATE_PROBE_FILE=<mp4> cargo test -p device-console-app probe_real -- --ignored --nocapture"
+}

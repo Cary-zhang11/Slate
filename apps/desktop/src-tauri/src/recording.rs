@@ -695,6 +695,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 对真机录制产物做品控：`SLATE_PROBE_FILE=<mp4> cargo test -p
+    /// device-console-app probe_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "requires a real recording file; run manually"]
+    fn probe_real_recording_artifact() {
+        let path = std::env::var("SLATE_PROBE_FILE").expect("SLATE_PROBE_FILE not set");
+        let probe = probe_mp4(Path::new(&path)).expect("real recording should probe");
+        eprintln!("PROBE {probe:?}");
+        assert!(probe.frames > 0, "recording carries zero frames");
+        assert!(probe.duration_ms >= 1000, "recording shorter than 1s");
+        assert!(probe.width > 0 && probe.height > 0, "zero geometry");
+    }
+
     #[test]
     fn probe_rejects_garbage() {
         let dir = std::env::temp_dir().join(format!("slate-probe-test-bad-{}", std::process::id()));
