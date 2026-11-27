@@ -43,6 +43,26 @@ pub trait VideoPresenter: Send {
     fn kind(&self) -> PresenterKind;
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String>;
     fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String>;
+
+    /// 把呈现内容挂到宿主（合成模式：`SetContent` 交换链到视频 visual）。
+    /// popup 的绑定在窗口创建时完成，默认空实现。
+    fn attach(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 解除呈现内容挂载（合成模式：`SetContent(None)`，断连后不留残影）。
+    fn detach(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 把画面定位到主窗客户区 (x, y, width, height)。
+    ///
+    /// 坐标单位沿用前端既有契约：物理像素（前端 `dprScale` 已乘
+    /// `devicePixelRatio`）。CSS/DIP 语义切换在 Task 12 统一处理。
+    /// popup 由窗口 tracker 跟随，默认空实现；调用方负责随后 `Commit`。
+    fn set_rect(&mut self, _x: i32, _y: i32, _width: u32, _height: u32) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -107,5 +127,60 @@ mod tests {
     fn presenter_kind_has_stable_labels() {
         assert_eq!(PresenterKind::Popup.label(), "popup");
         assert_eq!(PresenterKind::Composition.label(), "composition");
+    }
+
+    struct FullRecorder {
+        rects: Vec<(i32, i32, u32, u32)>,
+        attached: usize,
+        detached: usize,
+    }
+
+    impl VideoPresenter for FullRecorder {
+        fn kind(&self) -> PresenterKind {
+            PresenterKind::Composition
+        }
+        fn resize(&mut self, _width: u32, _height: u32) -> Result<(), String> {
+            Ok(())
+        }
+        fn present_nv12(&mut self, _frame: Nv12Frame<'_>) -> Result<(), String> {
+            Ok(())
+        }
+        fn attach(&mut self) -> Result<(), String> {
+            self.attached += 1;
+            Ok(())
+        }
+        fn detach(&mut self) -> Result<(), String> {
+            self.detached += 1;
+            Ok(())
+        }
+        fn set_rect(&mut self, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+            self.rects.push((x, y, width, height));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn trait_object_dispatches_attach_detach_set_rect() {
+        let mut boxed: Box<dyn VideoPresenter> = Box::new(FullRecorder {
+            rects: vec![],
+            attached: 0,
+            detached: 0,
+        });
+        boxed.attach().unwrap();
+        boxed.set_rect(10, 20, 640, 480).unwrap();
+        boxed.detach().unwrap();
+        assert_eq!(boxed.kind(), PresenterKind::Composition);
+    }
+
+    #[test]
+    fn default_attach_detach_set_rect_are_noops() {
+        // popup 等不覆写这些方法：经 trait 对象调用必须为空操作而非报错。
+        let mut boxed: Box<dyn VideoPresenter> = Box::new(Recorder {
+            resized: vec![],
+            presented: 0,
+        });
+        boxed.attach().unwrap();
+        boxed.set_rect(0, 0, 1, 1).unwrap();
+        boxed.detach().unwrap();
     }
 }

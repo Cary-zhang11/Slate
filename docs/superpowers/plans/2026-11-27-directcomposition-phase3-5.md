@@ -92,25 +92,19 @@
 
 ## Task 10: D3d11Presenter 拆分交换链创建
 
-**Files:** `crates/host-windows/src/d3d11_presenter.rs`、`crates/host-windows/Cargo.toml`
-
-- [ ] **Step 1:** Cargo.toml 增 `Win32_Graphics_DirectComposition` feature 与对 `composition-shared` 的依赖（Windows）。
-- [ ] **Step 2: 失败测试。** `from_parts` 构造的 presenter 报告 kind 为传入值；`D3d11Presenter::kind()` 随模式返回 Popup 或 Composition。
-- [ ] **Step 3: 重构。** 抽出 `from_parts(device, context, swap_chain, width, height, kind)`；`new(hwnd,...)` 改为调用它，行为不变。新增 `new_composition(width,height)`：沿用自建 D3D11 device（DComp 的渲染 device 只用于 DComp surface，交换链可来自任意 device；presenter 保持自包含、线程独立。此点未实测，Task 11 Step 6 首帧验证；不成立则改用共享 device），`IDXGIFactory2::CreateSwapChainForComposition`，flip model，`ALPHA_MODE_IGNORE`（视频不透明；若 Step 6 验证显示异常再评估 PREMULTIPLIED）。`kind` 字段化，替换 `:399` 硬编码。
-- [ ] **Step 4:** 渲染核心（pipeline、planes、RTV、`present_nv12`、`resize`）一行不改。`cargo test -p device-console-host-windows` 全绿。
-- [ ] **Step 5:** 提交 `refactor(host-windows): 拆分交换链创建，支持合成交换链`。
+- [x] **已完成**（提交 babbe2a）。`from_parts`/`new_composition`/`kind` 字段化落地；真实 GPU 测试 `composition_presenter_renders_nv12_frame` 通过，「合成交换链可来自任意 device」假设验证成立。Step 1 的依赖与 feature 顺延到 Task 11 首次使用时引入（`IDCompositionRectangleClip`）。
 
 ## Task 11: CompositionPresenter 与 video_surface 接入
 
-**Files:** `crates/host-windows/src/presenter.rs`、`apps/desktop/src-tauri/src/video_surface.rs`、`apps/desktop/src-tauri/src/lib.rs`
+**Files:** `crates/host-windows/src/presenter.rs`、`crates/host-windows/src/d3d11_presenter.rs`、`apps/desktop/src-tauri/src/video_surface.rs`、`apps/desktop/src/hooks/useMedia.ts`、`apps/desktop/src/features/mirror/MirrorPanel.tsx`
 
-- [ ] **Step 1:** 在 `presenter.rs` 补 `attach/detach/set_rect` 能力：`set_rect(x_dip, y_dip, w_dip, h_dip)` 设 `video_visual` 偏移与裁剪（`IDCompositionRectangleClip`），再经 UI 线程 `Commit`。方法加默认实现，popup 实现不受影响。先写 trait 对象调度测试。
-- [ ] **Step 2: 新增创建路径。** 在 `video_surface.rs` 的 `create_surface_under`（`:1544`）旁新增 `create_composition_surface`：不建 popup 窗口、不装 parent tracker（`install_parent_tracker` 在 `:400`）、不 arm `SURFACE_INPUT`；`D3d11Presenter::new_composition` → `video_visual.SetContent(swap_chain)` → `Commit`；presenter 装箱进 `state.presenter`。
-- [ ] **Step 3: 回退链。** 模式为 composition 时：合成失败 → `set_fallback_reason("composition: <原因>")` → 走 popup；popup 失败 → 走 WebCodecs。原因字符串使用 `PresenterKind::label()`，状态栏显示当前渲染器。
-- [ ] **Step 4: 销毁与 resize。** `destroy_current`（`:1625`）合成分支：停流、清 presenter、`video_visual.SetContent(None)`、`Commit`，不 `DestroyWindow`。两处 resize 调用点（`:1694`、`:1780`）合成分支：`ResizeBuffers` + `set_rect`。
-- [ ] **Step 5: 渲染模式。** `RendererMode` 增 `NativeComposition`；`renderer_mode_from_env`（`:55`）识别 `composition`；`get/set_renderer_mode` 命令同步。
-- [ ] **Step 6: 自动测试。** 真实 HWND 端到端测试：`CompositionContext::init` + `new_composition` + 一帧 2x2 NV12 `present_nv12` 成功。回归 `cargo test -p device-console-app`。
-- [ ] **Step 7: 人工冒烟。** 真机连接后：画面显示、页面菜单/弹层盖住视频（Gate 2）、拖动缩放视频跟随不滞后（Gate 3）、断连后无残影。
+- [x] **Step 1:** `VideoPresenter` 增 `attach/detach/set_rect` 默认空实现；trait 对象调度测试两个（覆写/默认）通过。坐标单位沿用前端既有契约（物理像素），CSS/DIP 切换仍在 Task 12。
+- [x] **Step 2:** `create_composition_surface`：不建窗口、不装 tracker、不 arm `SURFACE_INPUT`；`new_composition` → `attach`（`SetContent`）→ `set_rect`（偏移 + `IDCompositionRectangleClip`）→ `commit`。clip 因 COM 指针非 `Send` 改为 `set_rect` 内瞬时创建（原设计字段化不可行）。
+- [x] **Step 3: 回退链。** composition 失败 → `set_fallback_reason("composition: <原因>")` → 继续走 popup；popup 失败 → 前端落 WebCodecs。状态栏区分 `D3D11-DComp` / `D3D11-popup`（读 `getFallbackReason`）。
+- [x] **Step 4:** `destroy_current` 合成分支：停流、detach（`SetContent(None)`）、`Commit`，不 `DestroyWindow`。创建复用与 resize 命令两处调用点走 `composition_place`（`ResizeBuffers` + `set_rect` + UI 线程 `Commit`）。
+- [x] **Step 5:** `RendererMode::NativeComposition`（serde `nativeComposition`）；env `composition` 映射；`uses_native_pipeline` 统一替换三处 `NativePrimary` 判断（decode 队列、包分发、stream_mode）；前端 `setRendererMode` 前保留 env 初始化模式。
+- [x] **Step 6:** 真实 HWND 端到端测试在 host-windows（`composition_presenter_attach_present_detach_on_real_hwnd`）通过：建树 + attach + set_rect + 2x2 NV12 present + resize + detach。`cargo test -p device-console-host-windows`（35）与 `composition-shared`（2）全绿；`device-console-app --lib` 仍为既有 `STATUS_ENTRYPOINT_NOT_FOUND`，其内新测试（env 解析、缺树/错树拒绝、`create_composition_surface` 端到端）待该问题解决后运行。
+- [ ] **Step 7: 人工冒烟（待做）。** `DEVICE_CONSOLE_RENDERER=composition` + `localStorage slate.native=1` 真机连接：画面显示、页面菜单/弹层盖住视频（Gate 2）、拖动缩放视频跟随不滞后（Gate 3）、断连后无残影。
 - [ ] **Step 8:** 提交。
 
 **阶段 3 完成判据：** Gate 2、3 通过，默认模式零行为变化，回退链可触发。

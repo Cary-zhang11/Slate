@@ -19,6 +19,8 @@ import {
   nativeText,
   nativeTouch,
   NATIVE_SCRCPY_SERVER,
+  getRendererMode,
+  getFallbackReason,
   resizeNativeSurface,
   rotateDevice,
   setRendererMode,
@@ -172,8 +174,17 @@ export function MirrorPanel({ state, dispatch }: Props) {
         const y = dprScale(rect.top);
         const width = dprScale(rect.width);
         const height = dprScale(rect.height);
-        await setRendererMode("nativePrimary");
+        // 环境变量已指定合成模式时保留（后端按 DEVICE_CONSOLE_RENDERER 初始化），
+        // 否则显式走原生 popup。
+        const currentMode = await getRendererMode();
+        const composition = currentMode === "nativeComposition";
+        await setRendererMode(composition ? currentMode : "nativePrimary");
+        if (composition) renderer = "D3D11-DComp";
         const surface = await createNativeSurface(x, y, width, height);
+        // 合成失败回落到 popup 时状态栏如实显示（回退原因已写入后端）。
+        if (surface && composition && (await getFallbackReason())) {
+          renderer = "D3D11-popup";
+        }
         if (surface) {
           await resizeNativeSurface(x, y, width, height);
           stream = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER);

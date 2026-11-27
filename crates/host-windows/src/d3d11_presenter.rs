@@ -420,6 +420,73 @@ impl crate::presenter::VideoPresenter for D3d11Presenter {
     fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String> {
         D3d11Presenter::present_nv12(self, frame)
     }
+
+    fn attach(&mut self) -> Result<(), String> {
+        if self.kind != PresenterKind::Composition {
+            return Ok(());
+        }
+        let context = composition_shared::get()
+            .ok_or_else(|| "合成树未建立（composition context missing）".to_string())?;
+        let visual = context.video_visual();
+        unsafe {
+            visual
+                .SetContent(self.swap_chain())
+                .map_err(|error| format!("video visual SetContent failed: {error}"))?;
+        }
+        Ok(())
+    }
+
+    fn detach(&mut self) -> Result<(), String> {
+        if self.kind != PresenterKind::Composition {
+            return Ok(());
+        }
+        if let Some(context) = composition_shared::get() {
+            unsafe {
+                context
+                    .video_visual()
+                    .SetContent(None::<&windows::core::IUnknown>)
+                    .map_err(|error| format!("video visual SetContent(None) failed: {error}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_rect(&mut self, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+        if self.kind != PresenterKind::Composition {
+            return Ok(());
+        }
+        let context = composition_shared::get()
+            .ok_or_else(|| "合成树未建立（composition context missing）".to_string())?;
+        let visual = context.video_visual();
+        unsafe {
+            visual
+                .SetOffsetX2(x as f32)
+                .map_err(|error| format!("SetOffsetX failed: {error}"))?;
+            visual
+                .SetOffsetY2(y as f32)
+                .map_err(|error| format!("SetOffsetY failed: {error}"))?;
+        }
+        // 矩形裁剪把画面限定在目标区域内：交换链 ResizeBuffers 完成前，
+        // 旧尺寸内容不得溢出到新矩形之外。IDCompositionRectangleClip 不是
+        // Send，无法存进 presenter（VideoPresenter: Send），故每次瞬时创建；
+        // SetClip 后 DComp 自持引用，句柄随作用域释放。
+        let clip = unsafe { context.dcomp_device().CreateRectangleClip() }
+            .map_err(|error| format!("CreateRectangleClip failed: {error}"))?;
+        unsafe {
+            clip.SetLeft2(0.0)
+                .map_err(|error| format!("clip left: {error}"))?;
+            clip.SetTop2(0.0)
+                .map_err(|error| format!("clip top: {error}"))?;
+            clip.SetRight2(width as f32)
+                .map_err(|error| format!("clip right: {error}"))?;
+            clip.SetBottom2(height as f32)
+                .map_err(|error| format!("clip bottom: {error}"))?;
+            visual
+                .SetClip(&clip)
+                .map_err(|error| format!("video visual SetClip failed: {error}"))?;
+        }
+        Ok(())
+    }
 }
 
 /// NV12 → RGB 着色器。BT.601 limited，系数与 DecodedFrame::to_bgra 一致，
@@ -756,6 +823,67 @@ mod tests {
     fn composition_presenter_rejects_zero_size() {
         assert!(D3d11Presenter::new_composition(0, 480).is_err());
         assert!(D3d11Presenter::new_composition(640, 0).is_err());
+    }
+
+    /// 端到端：真实 HWND 建树 + attach/set_rect/present/detach 全流程，
+    /// 与 `video_surface.rs::create_composition_surface` 的步骤一一对应。
+    #[test]
+    fn composition_presenter_attach_present_detach_on_real_hwnd() {
+        use crate::presenter::VideoPresenter as _;
+        use windows::core::w;
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+
+        let module = unsafe { GetModuleHandleW(None) }.expect("module handle");
+        let parent = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("host-windows composition e2e"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                320,
+                240,
+                None,
+                None,
+                Some(module.into()),
+                None,
+            )
+        }
+        .expect("parent window creation failed");
+
+        let result = (|| -> Result<(), String> {
+            composition_shared::enable();
+            // 全局合成树只绑第一个窗口；本测试是进程内唯一建树者。
+            let context = composition_shared::get_or_init(parent.0 as isize)?
+                .ok_or_else(|| "enable 后未建树".to_string())?;
+            let mut presenter = D3d11Presenter::new_composition(64, 64)?;
+            presenter.attach()?;
+            presenter.set_rect(8, 8, 64, 64)?;
+            context.commit()?;
+            let data = [0x10u8, 0x10, 0x10, 0x10, 0x80, 0x80];
+            presenter.present_nv12(Nv12Frame {
+                width: 2,
+                height: 2,
+                stride: 2,
+                plane_height: 2,
+                data: &data,
+            })?;
+            presenter.resize(32, 32)?;
+            presenter.set_rect(4, 4, 32, 32)?;
+            context.commit()?;
+            presenter.detach()?;
+            context.commit()?;
+            Ok(())
+        })();
+
+        unsafe {
+            let _ = DestroyWindow(parent);
+        }
+        result.expect("composition attach/present/detach should succeed on a real hwnd");
     }
 
     #[test]

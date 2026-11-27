@@ -207,7 +207,10 @@ export async function nativeReleaseInputs(): Promise<number> {
   }
 }
 
-export type RendererMode = "nativePrimary" | "webCodecsFallback";
+export type RendererMode =
+  | "nativePrimary"
+  | "nativeComposition"
+  | "webCodecsFallback";
 
 export async function getRendererMode(): Promise<RendererMode> {
   try {

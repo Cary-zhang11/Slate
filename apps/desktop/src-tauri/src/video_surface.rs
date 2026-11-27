@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
 use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
-use device_console_host_windows::presenter::VideoPresenter;
+use device_console_host_windows::presenter::{PresenterKind, VideoPresenter};
 use device_console_host_windows::scrcpy_control::{
     collapse_panels, expand_notification_panel, expand_settings_panel, get_clipboard,
     inject_keycode, inject_scroll, inject_text, inject_touch, rotate_device, set_clipboard,
@@ -49,14 +49,26 @@ const SURFACE_SUBCLASS_ID: usize = 0x534C4154; // "SLAT"
 pub enum RendererMode {
     #[default]
     NativePrimary,
+    /// 原生视频挂进主窗 DirectComposition 合成树（ADR 0004）。
+    /// 由 `DEVICE_CONSOLE_RENDERER=composition` 显式开启，失败回落 popup。
+    NativeComposition,
     WebCodecsFallback,
 }
 
 fn renderer_mode_from_env(value: Option<String>) -> RendererMode {
     match value.as_deref() {
+        Some("composition") => RendererMode::NativeComposition,
         Some("webcodecs") | Some("webcodecs-fallback") => RendererMode::WebCodecsFallback,
         _ => RendererMode::NativePrimary,
     }
+}
+
+/// 原生视频管线（H.264 解码 + presenter 直呈）：popup 与合成两种落点共用。
+fn uses_native_pipeline(mode: RendererMode) -> bool {
+    matches!(
+        mode,
+        RendererMode::NativePrimary | RendererMode::NativeComposition
+    )
 }
 
 /// `DEVICE_CONSOLE_RENDERER=composition`：主窗 WebView2 走 DirectComposition 合成
@@ -1100,7 +1112,7 @@ fn run_native_stream(
         latest: latest_frame.clone(),
     };
     let (decode_tx, decode_rx) = sync_channel::<PacketMessage>(64);
-    if matches!(renderer_mode, RendererMode::NativePrimary) {
+    if uses_native_pipeline(renderer_mode) {
         let present_latest = latest_frame.clone();
         let present_presenter = presenter.clone();
         let present_cancel = cancel.clone();
@@ -1392,7 +1404,7 @@ fn run_native_stream(
             }
         }
 
-        if matches!(renderer_mode, RendererMode::NativePrimary) {
+        if uses_native_pipeline(renderer_mode) {
             // 原生模式：包进解码队列，不再送往 WebCodecs emit 通道。
             let message = PacketMessage {
                 config: packet.config,
@@ -1637,10 +1649,105 @@ fn create_surface_under(
     }
 }
 
+/// 当前存活 surface 的呈现方式；无 surface 时为 `None`。
+/// 合成路径没有窗口，`state.hwnd` 恒为 None，存活标记只能用 presenter。
+fn current_presenter_kind(state: &NativeSurfaceState) -> Option<PresenterKind> {
+    state
+        .presenter
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|presenter| presenter.kind()))
+}
+
+/// 合成创建路径（须跑在 UI 线程）：不建 popup 窗口、不装 parent tracker、
+/// 不 arm SURFACE_INPUT——视频在主窗合成树的 video_visual 上，页面输入经
+/// DOM 路径注入（spec 第 7 节），窗口跟随由 DWM 合成天然完成。
+fn create_composition_surface(
+    parent: isize,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<D3d11Presenter, String> {
+    let context = composition_shared::get()
+        .ok_or_else(|| "合成树未建立（主窗未走 DirectComposition）".to_string())?;
+    if context.parent_hwnd() != parent {
+        return Err(format!(
+            "合成树绑定在其他窗口: tree={:#x} parent={parent:#x}",
+            context.parent_hwnd()
+        ));
+    }
+    let mut presenter = D3d11Presenter::new_composition(width, height)?;
+    presenter.attach()?;
+    presenter.set_rect(x, y, width, height)?;
+    context.commit()?;
+    diag_log(&format!(
+        "composition surface created: parent={parent:#x} rect=({x}, {y}, {width}, {height})"
+    ));
+    Ok(presenter)
+}
+
+/// 合成路径的移动/缩放：presenter 换尺寸，video_visual 换偏移与裁剪，
+/// 统一在 UI 线程提交（合成树规则见 composition-shared crate 文档）。
+fn composition_place(
+    app: &AppHandle,
+    state: &NativeSurfaceState,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let presenter_slot = state.presenter.clone();
+    run_on_ui_thread(app, move || {
+        {
+            let mut guard = presenter_slot
+                .lock()
+                .map_err(|_| "presenter state lock failed".to_string())?;
+            let presenter = guard
+                .as_mut()
+                .ok_or_else(|| "composition presenter missing".to_string())?;
+            presenter.resize(width, height)?;
+            presenter.set_rect(x, y, width, height)?;
+        }
+        composition_shared::commit()
+    })
+    .and_then(|inner| inner)
+}
+
 fn destroy_current(state: &NativeSurfaceState) -> bool {
     // stop_stream 会 join 读线程（可能等 socket 超时），放在调用线程执行，
     // 避免卡住主线程消息泵。
     stop_stream(state);
+    if current_presenter_kind(state) == Some(PresenterKind::Composition) {
+        // 合成分支：没有窗口，不 DestroyWindow、不卸 tracker。detach 摘掉
+        // 交换链内容并提交，断连后即无残影。
+        let presenter_slot = state.presenter.clone();
+        let detach = move || {
+            if let Ok(mut guard) = presenter_slot.lock() {
+                if let Some(mut presenter) = guard.take() {
+                    if let Err(error) = presenter.detach() {
+                        diag_log(&format!("composition detach failed: {error}"));
+                    }
+                }
+            }
+            if let Err(error) = composition_shared::commit() {
+                diag_log(&format!("composition detach commit failed: {error}"));
+            }
+        };
+        let app = state.app.lock().ok().and_then(|guard| guard.clone());
+        match app {
+            Some(app) => {
+                if let Err(error) = run_on_ui_thread(&app, detach) {
+                    diag_log(&format!("composition detach dispatch failed: {error}"));
+                }
+            }
+            None => detach(),
+        }
+        if let Ok(mut input) = SURFACE_INPUT.lock() {
+            *input = None;
+        }
+        return true;
+    }
     let value = {
         let mut guard = match state.hwnd.lock() {
             Ok(guard) => guard,
@@ -1694,30 +1801,92 @@ pub fn device_console_create_video_surface(
         *app_slot = Some(window.app_handle().clone());
     }
 
+    let app = window.app_handle().clone();
+
     // 覆盖层复用：建窗 + D3D11 设备初始化是百毫秒级的重操作，投屏重启/断流
     // 重连时销毁重建会让整个应用卡顿。已有 surface 只更新位置尺寸，窗口与
     // presenter 全部保留。
-    if let Some(existing) = state.hwnd.lock().ok().and_then(|guard| *guard) {
-        update_tracker_rect(x, y, width, height);
-        if let Ok(guard) = TRACKER.lock() {
-            if let Some(tracker) = guard.as_ref() {
-                tracker.reposition();
+    match current_presenter_kind(&state) {
+        Some(PresenterKind::Composition) => {
+            composition_place(&app, &state, x, y, width, height)?;
+            set_fallback_reason(&state, None);
+            let parent = parent_hwnd(&window).map(|value| value as isize).unwrap_or(0);
+            return Ok(NativeSurfaceView {
+                hwnd: 0,
+                parent_hwnd: parent,
+                width,
+                height,
+            });
+        }
+        Some(PresenterKind::Popup) => {
+            if let Some(existing) = state.hwnd.lock().ok().and_then(|guard| *guard) {
+                update_tracker_rect(x, y, width, height);
+                if let Ok(guard) = TRACKER.lock() {
+                    if let Some(tracker) = guard.as_ref() {
+                        tracker.reposition();
+                    }
+                }
+                if let Ok(mut presenter_guard) = state.presenter.lock() {
+                    if let Some(presenter) = presenter_guard.as_mut() {
+                        presenter.resize(width, height)?;
+                    }
+                }
+                set_fallback_reason(&state, None);
+                arm_surface_input(&state);
+                let parent = parent_hwnd(&window).map(|value| value as isize).unwrap_or(0);
+                return Ok(NativeSurfaceView {
+                    hwnd: existing,
+                    parent_hwnd: parent,
+                    width,
+                    height,
+                });
             }
         }
-        if let Ok(mut presenter_guard) = state.presenter.lock() {
-            if let Some(presenter) = presenter_guard.as_mut() {
-                presenter.resize(width, height)?;
+        None => {}
+    }
+
+    let mode = state
+        .renderer_mode
+        .lock()
+        .map(|guard| *guard)
+        .unwrap_or_default();
+
+    // 回退链第一级（spec 第 4 节）：composition 模式下先试合成呈现，
+    // 失败记录原因并继续走 popup；popup 再失败由前端落到 WebCodecs。
+    if mode == RendererMode::NativeComposition {
+        let create_window = window.clone();
+        let created = run_on_ui_thread(&app, move || {
+            let parent = parent_hwnd(&create_window)?;
+            let presenter = create_composition_surface(parent as isize, x, y, width, height)?;
+            Ok::<(isize, D3d11Presenter), String>((parent as isize, presenter))
+        })
+        .and_then(|inner| inner);
+        match created {
+            Ok((parent, presenter)) => {
+                let mut guard = state
+                    .presenter
+                    .lock()
+                    .map_err(|_| "presenter state lock failed".to_string())?;
+                *guard = Some(Box::new(presenter));
+                drop(guard);
+                set_fallback_reason(&state, None);
+                return Ok(NativeSurfaceView {
+                    hwnd: 0,
+                    parent_hwnd: parent,
+                    width,
+                    height,
+                });
+            }
+            Err(error) => {
+                diag_log(&format!(
+                    "composition surface failed, falling back to popup: {error}"
+                ));
+                set_fallback_reason(
+                    &state,
+                    Some(&format!("{}: {error}", PresenterKind::Composition.label())),
+                );
             }
         }
-        set_fallback_reason(&state, None);
-        arm_surface_input(&state);
-        let parent = parent_hwnd(&window).map(|value| value as isize).unwrap_or(0);
-        return Ok(NativeSurfaceView {
-            hwnd: existing,
-            parent_hwnd: parent,
-            width,
-            height,
-        });
     }
 
     if let Err(error) = ensure_class() {
@@ -1726,7 +1895,6 @@ pub fn device_console_create_video_surface(
     }
     // 窗口必须建在主线程：HTTRANSPARENT 的输入穿透只对同线程窗口生效，
     // 且 tokio 工作线程没有消息泵，命中测试应答会拖住桌面输入路由。
-    let app = window.app_handle().clone();
     let create_window = window.clone();
     let created = run_on_ui_thread(&app, move || {
         let parent = parent_hwnd(&create_window)?;
@@ -1771,6 +1939,18 @@ pub fn device_console_resize_video_surface(
 ) -> Result<bool, String> {
     if width == 0 || height == 0 {
         return Err("surface size must be positive".to_string());
+    }
+    // 合成分支：无窗口可移动，`ResizeBuffers` + `set_rect` + UI 线程提交即可，
+    // 跟随主窗移动由 DWM 合成天然完成。
+    if current_presenter_kind(&state) == Some(PresenterKind::Composition) {
+        let app = state
+            .app
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .ok_or_else(|| "app handle unavailable".to_string())?;
+        composition_place(&app, &state, x, y, width, height)?;
+        return Ok(true);
     }
     // 顶层覆盖层用屏幕坐标：x/y 是主窗客户区坐标，由 tracker 换算并定位；
     // 同时更新 tracker rect，主窗后续移动时按新位置跟随。
@@ -1844,7 +2024,7 @@ pub fn device_console_start_native_scrcpy(
         .lock()
         .map(|guard| guard.is_some())
         .unwrap_or(false);
-    let stream_mode = if configured_mode == RendererMode::NativePrimary && !has_presenter {
+    let stream_mode = if uses_native_pipeline(configured_mode) && !has_presenter {
         if let Ok(mut reason) = state.fallback_reason.lock() {
             *reason = Some("native surface missing".to_string());
         }
@@ -2295,6 +2475,111 @@ mod tests {
             renderer_mode_from_env(Some("native".to_string())),
             RendererMode::NativePrimary
         );
+        assert_eq!(
+            renderer_mode_from_env(Some("composition".to_string())),
+            RendererMode::NativeComposition
+        );
+    }
+
+    #[test]
+    fn native_pipeline_covers_popup_and_composition() {
+        assert!(uses_native_pipeline(RendererMode::NativePrimary));
+        assert!(uses_native_pipeline(RendererMode::NativeComposition));
+        assert!(!uses_native_pipeline(RendererMode::WebCodecsFallback));
+    }
+
+    #[test]
+    fn composition_surface_rejects_mismatched_or_missing_tree() {
+        // 无树 → "合成树未建立"；有树 → parent=0 必与已绑主窗不匹配
+        // （建树拒绝空 HWND）。两种顺序下结果都必须是 Err——这是回退链
+        // 第一级（合成失败回落 popup）的触发条件。
+        assert!(create_composition_surface(0, 0, 0, 64, 64).is_err());
+    }
+
+    /// 端到端：真实 HWND 上建树 + 合成交换链 attach/set_rect/present/detach。
+    /// 覆盖 Task 10「交换链可来自任意 device」与 Task 11 的挂接路径；
+    /// 无 GPU 环境跳过。
+    #[test]
+    fn composition_surface_presents_frame_on_real_hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, ShowWindow, CS_HREDRAW,
+            CS_VREDRAW, SW_SHOW, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        };
+
+        unsafe extern "system" fn test_proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let class_name = wide("DeviceConsoleCompositionTestParent");
+        let instance: HINSTANCE = unsafe { GetModuleHandleW(std::ptr::null()) };
+        assert!(!instance.is_null(), "module handle unavailable");
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(test_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        unsafe {
+            RegisterClassW(&class);
+        }
+        let parent = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                std::ptr::null(),
+                WS_OVERLAPPEDWINDOW as u32,
+                0,
+                0,
+                320,
+                240,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            )
+        };
+        assert!(!parent.is_null(), "parent window creation failed");
+        unsafe {
+            ShowWindow(parent, SW_SHOW);
+        }
+
+        let result = (|| -> Result<(), String> {
+            // composition-shared 全局树只绑第一个窗口：本测试是进程内唯一建树者。
+            composition_shared::enable();
+            let context = composition_shared::get_or_init(parent as isize)?
+                .ok_or_else(|| "enable 后未建树".to_string())?;
+            let mut presenter = create_composition_surface(parent as isize, 8, 8, 64, 64)?;
+            // 2x2 NV12：Y 4 字节 + UV 2 字节，走完渲染管线即可。
+            let data = [0x10u8, 0x10, 0x10, 0x10, 0x80, 0x80];
+            let frame = device_console_host_windows::presenter::Nv12Frame {
+                width: 2,
+                height: 2,
+                stride: 2,
+                plane_height: 2,
+                data: &data,
+            };
+            presenter.present_nv12(frame)?;
+            context.commit()?;
+            presenter.detach()?;
+            context.commit()?;
+            Ok(())
+        })();
+
+        unsafe {
+            DestroyWindow(parent);
+        }
+        result.expect("composition surface should attach, present and detach on a real hwnd");
     }
 
     #[test]
