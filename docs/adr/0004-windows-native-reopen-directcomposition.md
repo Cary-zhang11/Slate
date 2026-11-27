@@ -1,6 +1,6 @@
 # ADR 0004: 重开 Windows 原生呈现 — DirectComposition 合成替代 owned popup
 
-- Status: `PROPOSED` / 设计已定，未实现，未通过任何 Gate
+- Status: `ACTIVE` / 止损点（空白页验证）已通过，进入第 3 步接入真实视频；完整 Gate 清单尚未全过
 - Date: 2026-11-26
 - Related:
   - [ADR 0001 Foundation Evidence Gates](0001-foundation-gates.md)
@@ -64,4 +64,4 @@ Decision 12 同时写明：「若未来重开原生实验，须另立 Gate，且
 
 ## Current State
 
-`PROPOSED`：设计文档已完成并提交（`docs/superpowers/specs/2026-11-26-directcomposition-video-design.md`），尚未编写任何实现代码。产品默认仍为 WebCodecs Canvas（ADR 0002 Decision 12 有效）。第 9 条 Gate 中的中键手势在 DOM 路径当前缺失 `onAuxClick`，已确认为在用操作，须在实现时补齐。
+`ACTIVE`（2026-11-27）：第 8 条止损点——空白页验证 8 项全部通过（证据 `evidence/local/dcomp-manual-verify.png`，记录于 `docs/superpowers/reviews/2026-11-26-dcomp-blank-verification.md`）。含最关键的 IME 三项：组字、候选框位置正确（紧跟输入框）、上屏 `compositionend` 正常。此前修复三个阻断 bug：DComp target/root 生命周期、WebView2 visual 后补 Commit、合成模式点击后 `MoveFocus` 打通键盘。产品默认仍为 WebCodecs Canvas（ADR 0002 Decision 12 有效）。阶段 1 `VideoPresenter` 抽象与阶段 2 fork wry 基线已完成。下一步接入真实视频，随后补齐剩余 Gate：DPI 多档（第 4 项）、UIA（第 5 项）、回退链（第 6 项）、坐标一致性独立验证（第 8 项），以及中键 `onAuxClick`（第 9 项）。
