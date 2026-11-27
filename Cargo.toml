@@ -9,6 +9,7 @@ members = [
   "crates/ios-simulator",
   "crates/projects",
   "crates/mcp-bridge",
+  "crates/composition-shared",
   "apps/desktop/src-tauri"
 ]
 resolver = "2"

@@ -1,0 +1,17 @@
+[package]
+name = "composition-shared"
+version = "0.1.0"
+edition = "2021"
+description = "主窗 DirectComposition 合成树的进程级共享上下文，供 wry fork 与视频呈现共用。"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_DirectComposition",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging"
+] }
