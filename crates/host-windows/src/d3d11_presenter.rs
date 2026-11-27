@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use crate::presenter::Nv12Frame;
+use crate::presenter::{Nv12Frame, PresenterKind};
 
 use windows::core::{Interface as _, PCSTR};
 use windows::Win32::Foundation::{HMODULE, HWND};
@@ -19,20 +19,21 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8_UNORM,
-    DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT_B8G8R8A8_UNORM,
+    DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIAdapter, IDXGIFactory2, IDXGIOutput, IDXGISwapChain,
-    DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FULLSCREEN_DESC, DXGI_SWAP_EFFECT_FLIP_DISCARD,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGISwapChain1, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FULLSCREEN_DESC,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 pub struct D3d11Presenter {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     swap_chain: IDXGISwapChain,
+    kind: PresenterKind,
     width: u32,
     height: u32,
     /// 缓存的 staging 纹理：每帧 CreateTexture2D 是原生路径最大的单帧开销，
@@ -50,45 +51,18 @@ pub struct D3d11Presenter {
 }
 
 impl D3d11Presenter {
+    /// popup 路径：交换链绑定到窗口。
     pub fn new(hwnd: isize, width: u32, height: u32) -> Result<Self, String> {
-        if width == 0 || height == 0 {
-            return Err("presenter dimensions must be positive".to_string());
-        }
+        check_dimensions(width, height)?;
         let target = HWND(hwnd as *mut c_void);
         if target.0.is_null() {
             return Err("presenter target HWND is null".to_string());
         }
-
-        let feature_levels = [D3D_FEATURE_LEVEL_11_0];
-        let mut device: Option<ID3D11Device> = None;
-        let mut context: Option<ID3D11DeviceContext> = None;
-        let mut selected = D3D_FEATURE_LEVEL_11_0;
-        unsafe {
-            D3D11CreateDevice(
-                None::<&IDXGIAdapter>,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&feature_levels),
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                Some(&mut selected),
-                Some(&mut context),
-            )
-            .map_err(|error| format!("D3D11CreateDevice failed: {error}"))?;
-        }
-        let device = device.ok_or_else(|| "D3D11 device missing".to_string())?;
-        let context = context.ok_or_else(|| "D3D11 context missing".to_string())?;
-        let _ = selected;
-
-        let factory: IDXGIFactory2 = unsafe {
-            CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))
-                .map_err(|error| format!("CreateDXGIFactory2 failed: {error}"))?
-        };
+        let (device, context) = create_device()?;
         let desc = swap_chain_desc1(width, height);
         let fullscreen = fullscreen_desc();
         let swap_chain1 = unsafe {
-            factory
+            create_factory()?
                 .CreateSwapChainForHwnd(
                     &device,
                     target,
@@ -102,14 +76,51 @@ impl D3d11Presenter {
                     )
                 })?
         };
+        Self::from_parts(device, context, swap_chain1, width, height, PresenterKind::Popup)
+    }
+
+    /// 合成路径：交换链不绑定窗口，由调用方 `SetContent` 到 DComp visual。
+    ///
+    /// 沿用自建 D3D11 device：DComp 的渲染 device 只服务 DComp surface，
+    /// 交换链可来自任意 device，presenter 因此保持自包含、可在视频线程使用。
+    pub fn new_composition(width: u32, height: u32) -> Result<Self, String> {
+        check_dimensions(width, height)?;
+        let (device, context) = create_device()?;
+        let desc = composition_swap_chain_desc1(width, height);
+        let swap_chain1 = unsafe {
+            create_factory()?
+                .CreateSwapChainForComposition(&device, &desc, None::<&IDXGIOutput>)
+                .map_err(|error| {
+                    format!("CreateSwapChainForComposition failed {width}x{height}: {error}")
+                })?
+        };
+        Self::from_parts(
+            device,
+            context,
+            swap_chain1,
+            width,
+            height,
+            PresenterKind::Composition,
+        )
+    }
+
+    /// 交换链之外的部分（渲染核心）与创建方式无关，两条路径共用。
+    fn from_parts(
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        swap_chain1: IDXGISwapChain1,
+        width: u32,
+        height: u32,
+        kind: PresenterKind,
+    ) -> Result<Self, String> {
         let swap_chain = swap_chain1
             .cast::<IDXGISwapChain>()
             .map_err(|error| format!("IDXGISwapChain cast failed: {error}"))?;
-
         Ok(Self {
             device,
             context,
             swap_chain,
+            kind,
             width,
             height,
             staging: None,
@@ -123,10 +134,13 @@ impl D3d11Presenter {
         })
     }
 
+    /// 合成路径用：调用方 `IDCompositionVisual::SetContent` 需要交换链本体。
+    pub fn swap_chain(&self) -> &IDXGISwapChain {
+        &self.swap_chain
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
-        if width == 0 || height == 0 {
-            return Err("presenter dimensions must be positive".to_string());
-        }
+        check_dimensions(width, height)?;
         if width == self.width && height == self.height {
             return Ok(());
         }
@@ -395,8 +409,8 @@ impl D3d11Presenter {
 }
 
 impl crate::presenter::VideoPresenter for D3d11Presenter {
-    fn kind(&self) -> crate::presenter::PresenterKind {
-        crate::presenter::PresenterKind::Popup
+    fn kind(&self) -> PresenterKind {
+        self.kind
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
@@ -576,6 +590,52 @@ fn fullscreen_desc() -> Option<DXGI_SWAP_CHAIN_FULLSCREEN_DESC> {
     None
 }
 
+/// 合成交换链：与 popup 相同的 flip model 与格式，但 DComp 要求 alpha 模式
+/// 显式指定（UNSPECIFIED 会被拒绝），视频不透明故取 IGNORE。
+fn composition_swap_chain_desc1(width: u32, height: u32) -> DXGI_SWAP_CHAIN_DESC1 {
+    DXGI_SWAP_CHAIN_DESC1 {
+        AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+        ..swap_chain_desc1(width, height)
+    }
+}
+
+fn check_dimensions(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err("presenter dimensions must be positive".to_string());
+    }
+    Ok(())
+}
+
+fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
+    let feature_levels = [D3D_FEATURE_LEVEL_11_0];
+    let mut device: Option<ID3D11Device> = None;
+    let mut context: Option<ID3D11DeviceContext> = None;
+    unsafe {
+        D3D11CreateDevice(
+            None::<&IDXGIAdapter>,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            Some(&feature_levels),
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            Some(&mut context),
+        )
+        .map_err(|error| format!("D3D11CreateDevice failed: {error}"))?;
+    }
+    let device = device.ok_or_else(|| "D3D11 device missing".to_string())?;
+    let context = context.ok_or_else(|| "D3D11 context missing".to_string())?;
+    Ok((device, context))
+}
+
+fn create_factory() -> Result<IDXGIFactory2, String> {
+    unsafe {
+        CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))
+            .map_err(|error| format!("CreateDXGIFactory2 failed: {error}"))
+    }
+}
+
 fn copy_rows(
     dst: &mut [u8],
     dst_stride: usize,
@@ -679,5 +739,53 @@ mod tests {
         // 类型层面验证：D3d11Presenter 可作为 trait 对象使用。
         fn assert_presenter<T: crate::presenter::VideoPresenter>() {}
         assert_presenter::<D3d11Presenter>();
+    }
+
+    #[test]
+    fn composition_desc_only_changes_alpha_mode() {
+        let hwnd_desc = swap_chain_desc1(640, 480);
+        let desc = composition_swap_chain_desc1(640, 480);
+        assert_eq!(desc.AlphaMode, DXGI_ALPHA_MODE_IGNORE);
+        assert_eq!(desc.SwapEffect, hwnd_desc.SwapEffect);
+        assert_eq!(desc.Format, hwnd_desc.Format);
+        assert_eq!(desc.BufferCount, hwnd_desc.BufferCount);
+        assert_eq!((desc.Width, desc.Height), (640, 480));
+    }
+
+    #[test]
+    fn composition_presenter_rejects_zero_size() {
+        assert!(D3d11Presenter::new_composition(0, 480).is_err());
+        assert!(D3d11Presenter::new_composition(640, 0).is_err());
+    }
+
+    #[test]
+    fn composition_presenter_renders_nv12_frame() {
+        use crate::presenter::VideoPresenter as _;
+        // 真实 GPU：合成交换链无需窗口即可创建并 Present，
+        // 这是 Task 10 Step 3「交换链可来自任意 device」假设的验证点。
+        let mut presenter = match D3d11Presenter::new_composition(64, 64) {
+            Ok(presenter) => presenter,
+            Err(error) => {
+                eprintln!("跳过（无 GPU 环境）: {error}");
+                return;
+            }
+        };
+        assert_eq!(presenter.kind(), crate::presenter::PresenterKind::Composition);
+        // 2x2 NV12：Y 4 字节 + UV 2 字节，颜色不重要，能走完渲染管线即可。
+        let data = [0x10u8, 0x10, 0x10, 0x10, 0x80, 0x80];
+        let frame = Nv12Frame {
+            width: 2,
+            height: 2,
+            stride: 2,
+            plane_height: 2,
+            data: &data,
+        };
+        presenter
+            .present_nv12(frame)
+            .expect("合成交换链 present 失败");
+        presenter.resize(32, 32).expect("合成交换链 resize 失败");
+        presenter
+            .present_nv12(frame)
+            .expect("resize 后 present 失败");
     }
 }

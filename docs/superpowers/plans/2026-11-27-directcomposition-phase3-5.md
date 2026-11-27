@@ -74,6 +74,8 @@
 
 ## Task 9: wry fork 合成分支（只做 UI，不接视频）
 
+- [x] **已完成**（提交 56827ab、b46b2a3、d3d179f）。2026-11-27 人工门禁通过：合成模式生效（无回落日志），按钮、英文输入、中文组字/候选位置/上屏、标题栏拖动、边缘缩放、最小化恢复、悬停光标全部正常。主窗无 `WS_EX_NOREDIRECTIONBITMAP` 时合成叠加正常。`cargo test -p device-console-app --lib` 仍为既有 `STATUS_ENTRYPOINT_NOT_FOUND`，其余全绿。
+
 **Files:** `vendor/wry/Cargo.toml`、`vendor/wry/src/webview2/mod.rs`、根 `Cargo.toml`、`apps/desktop/src-tauri/Cargo.toml`
 
 - [ ] **Step 1: 接线。** 根 `Cargo.toml` 加 `[patch.crates-io] wry = { path = vendor/wry }`；wry 加对 `composition-shared` 的 Windows 可选依赖，feature 名 `composition`。先单独提交接线，确认 `cargo build -p device-console-app` 仍通过且行为不变。
