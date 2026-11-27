@@ -173,7 +173,10 @@ fn create_app() -> WinResult<App> {
     }
     let render_target = render_target.unwrap();
 
-    let dcomp_device: IDCompositionDevice = unsafe { DCompositionCreateDevice2(None)? };
+    // 关联 D3D11 的 DXGI device：DComp 需要共享同一渲染设备才能呈现交换链。
+    let dxgi_device: windows::Win32::Graphics::Dxgi::IDXGIDevice = device.cast()?;
+    let dcomp_device: IDCompositionDevice =
+        unsafe { DCompositionCreateDevice2(&dxgi_device)? };
     let dcomp_target: IDCompositionTarget = unsafe { dcomp_device.CreateTargetForHwnd(hwnd, true)? };
     let root: IDCompositionVisual = unsafe { dcomp_device.CreateVisual()? };
     unsafe { dcomp_target.SetRoot(&root)? };
@@ -353,7 +356,7 @@ fn render_magenta() {
             app.context
                 .ClearRenderTargetView(rtv, &[1.0, 0.0, 1.0, 1.0]);
             let mut rect = RECT::default();
-            let _ = GetClientRect(app.hwnd, &mut rect);
+            GetClientRect(app.hwnd, &mut rect).ok();
             let viewport = D3D11_VIEWPORT {
                 TopLeftX: 0.0,
                 TopLeftY: 0.0,
@@ -364,7 +367,6 @@ fn render_magenta() {
             };
             app.context.RSSetViewports(Some(&[viewport]));
             let _ = app.swap_chain.Present(1, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0));
-            // 交换链内容更新后通知 DComp 重新合成，否则视觉可能停在空帧。
             let _ = app.dcomp_device.Commit();
         }
     });
