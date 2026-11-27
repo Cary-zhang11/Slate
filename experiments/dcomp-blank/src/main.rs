@@ -72,6 +72,9 @@ fn main() {
     let app = create_app().expect("create app");
     APP.with(|slot| *slot.borrow_mut() = Some(app));
 
+    // APP 就位后再画第一帧，确保窗口一出现就有洋红背景。
+    render_magenta();
+
     create_webview();
 
     let mut msg = MSG::default();
@@ -252,10 +255,11 @@ fn create_webview() {
 
                         let webview = unsafe { base.CoreWebView2()? };
                         let html = r#"<body style="margin:0;background:transparent;font:16px sans-serif">
-<div style="padding:12px;background:rgba(255,255,255,.92)">
+<div style="padding:12px;background:rgba(255,255,255,.96)">
 <input id="t" placeholder="在此输入中文" style="width:60%;font-size:18px">
-<button onclick="document.title='clicked '+Date.now()">点我</button>
-<div id="log"></div>
+<button onclick="click_out.textContent='已点击 '+Date.now()" style="font-size:16px">点我</button>
+<div id="click_out" style="font-size:22px;color:#c00;font-weight:bold">未点击</div>
+<div id="log" style="font-size:18px;min-height:24px"></div>
 </div>
 <script>
 const t=document.getElementById('t'), log=document.getElementById('log');
@@ -360,6 +364,8 @@ fn render_magenta() {
             };
             app.context.RSSetViewports(Some(&[viewport]));
             let _ = app.swap_chain.Present(1, windows::Win32::Graphics::Dxgi::DXGI_PRESENT(0));
+            // 交换链内容更新后通知 DComp 重新合成，否则视觉可能停在空帧。
+            let _ = app.dcomp_device.Commit();
         }
     });
 }
