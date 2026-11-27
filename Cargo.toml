@@ -13,3 +13,7 @@ members = [
   "apps/desktop/src-tauri"
 ]
 resolver = "2"
+
+# wry fork：主窗 WebView2 可切换为 DirectComposition 合成控制器（ADR 0004）。
+[patch.crates-io]
+wry = { path = "vendor/wry" }

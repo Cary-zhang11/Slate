@@ -299,6 +299,10 @@ default-features = false
 [target.'cfg(target_os = "windows")'.dependencies.dunce]
 version = "1"
 
+# Slate fork：主窗合成模式共享上下文，运行时由 composition_shared::enable() 开启。
+[target.'cfg(target_os = "windows")'.dependencies.composition-shared]
+path = "../../crates/composition-shared"
+
 [target.'cfg(target_os = "windows")'.dependencies.webview2-com]
 version = "0.39"
 
