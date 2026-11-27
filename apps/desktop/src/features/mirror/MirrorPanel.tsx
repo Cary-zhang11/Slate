@@ -237,18 +237,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
     detachVideoRef.current?.();
     detachVideoRef.current = null;
     const streamStopped = await stopNativeScrcpy();
-    const stopped = await destroyNativeSurface();
+    // 返回 false 只表示当前没有原生 surface（WebCodecs 模式恒为如此），不是失败。
+    await destroyNativeSurface();
     pushEvent("stop_mirror", serialRef.current ?? "已断开", "实时");
     setEmbedded(false);
     serialRef.current = null;
     setVideoSession(null);
     setVideoStats(null);
     setDiag(null);
-    feedback(
-      streamStopped && stopped
-        ? "原生视频流与 surface 已停止"
-        : "原生视频状态已清理"
-    );
+    feedback(streamStopped ? "投屏已停止" : "投屏已停止 · 视频流此前已断开");
   };
 
   // 投屏中切换左侧设备 → 自动把镜像切到新设备（停旧流、起新流）。
