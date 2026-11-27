@@ -609,6 +609,7 @@ name = "device-console-app"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "composition-shared",
  "device-console-android",
  "device-console-domain",
  "device-console-host-macos",

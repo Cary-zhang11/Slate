@@ -224,6 +224,12 @@ fn device_console_minimize_window(window: tauri::Window) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 必须早于配置窗口的 webview 创建（tauri 先建窗口后跑 setup）。
+    #[cfg(target_os = "windows")]
+    if video_surface::enable_composition_from_env() {
+        eprintln!("[renderer] DirectComposition 合成模式已开启");
+    }
+
     tauri::Builder::default()
         .manage(media::ScrcpyState::default())
         .manage(service::CommandServiceState::default())

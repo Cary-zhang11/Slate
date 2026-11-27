@@ -7,7 +7,7 @@ mod util;
 
 use std::{
   borrow::Cow,
-  cell::RefCell,
+  cell::{Cell, RefCell},
   collections::HashSet,
   fmt::Write,
   fs,
@@ -26,7 +26,13 @@ use windows::{
     Globalization::*,
     Graphics::Gdi::*,
     System::Com::*,
-    UI::{Input::KeyboardAndMouse::SetFocus, Shell::*, WindowsAndMessaging::*},
+    UI::{
+      Input::KeyboardAndMouse::{
+        ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+      },
+      Shell::*,
+      WindowsAndMessaging::*,
+    },
   },
   core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, s, w},
 };
@@ -44,6 +50,20 @@ type EventRegistrationToken = i64;
 const PARENT_SUBCLASS_ID: u32 = WM_USER + 0x64;
 const PARENT_DESTROY_MESSAGE: u32 = WM_USER + 0x65;
 const MAIN_THREAD_DISPATCHER_SUBCLASS_ID: u32 = WM_USER + 0x66;
+// Slate fork：合成模式下容器窗口的鼠标转发子类化。
+const COMPOSITION_INPUT_SUBCLASS_ID: u32 = WM_USER + 0x67;
+// MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2
+const MK_ANY_BUTTON: usize = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
+const HT_CLIENT: usize = 1;
+// windows crate 把它放在 UI::Controls（wry 未启用该 feature）。
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// 合成模式容器窗口子类化的状态。WebView2 合成控制器没有子窗口，
+/// 鼠标与光标须由宿主转交（ADR 0004，实验提交 09e8803）。
+struct CompositionInput {
+  controller: ICoreWebView2CompositionController,
+  tracking_leave: Cell<bool>,
+}
 static EXEC_MSG_ID: LazyLock<u32> =
   LazyLock::new(|| unsafe { RegisterWindowMessageA(s!("Wry::ExecMsg")) });
 
@@ -67,6 +87,9 @@ pub(crate) struct InnerWebView {
   pub controller: ICoreWebView2Controller,
   pub webview: ICoreWebView2,
   pub env: ICoreWebView2Environment,
+  // Slate fork：主窗合成模式下的合成控制器；`controller` 是它 cast 得到的基础接口。
+  #[allow(dead_code)]
+  composition_controller: Option<ICoreWebView2CompositionController>,
   // Store FileDropController in here to make sure it gets dropped when
   // the webview gets dropped, otherwise we'll have a memory leak
   #[allow(dead_code)]
@@ -76,6 +99,10 @@ pub(crate) struct InnerWebView {
 impl Drop for InnerWebView {
   fn drop(&mut self) {
     let _ = unsafe { self.controller.Close() };
+    if self.composition_controller.is_some() {
+      unsafe { Self::detach_composition_input(self.hwnd) };
+      let _ = composition_shared::commit();
+    }
     if self.is_child {
       let _ = unsafe { DestroyWindow(self.hwnd) };
     } else {
@@ -142,13 +169,44 @@ impl InnerWebView {
     } else {
       Self::create_environment(&attributes, pl_attrs.clone())?
     };
-    let controller = Self::create_controller(
-      hwnd,
-      &env,
-      attributes.incognito,
-      background_color,
-      pl_attrs.profile_name.as_deref(),
-    )?;
+
+    // Slate fork：主窗（非子 webview）在合成模式开启时改用合成控制器。
+    // HWND 模式控制器无法事后转换，只能在创建入口分叉（spec 第 5 节）。
+    let composition = if is_child {
+      None
+    } else {
+      match composition_shared::get_or_init(parent.0 as isize) {
+        Ok(context) => context,
+        Err(error) => {
+          eprintln!("[wry-composition] 合成树创建失败，回落 HWND 模式: {error}");
+          None
+        }
+      }
+    };
+    let composition_controller = composition.as_ref().and_then(|context| {
+      Self::create_composition_controller(
+        hwnd,
+        &env,
+        attributes.incognito,
+        background_color,
+        pl_attrs.profile_name.as_deref(),
+        context,
+      )
+      .map_err(|error| {
+        eprintln!("[wry-composition] 合成控制器创建失败，回落 HWND 模式: {error}");
+      })
+      .ok()
+    });
+    let controller = match &composition_controller {
+      Some(composition_controller) => composition_controller.cast::<ICoreWebView2Controller>()?,
+      None => Self::create_controller(
+        hwnd,
+        &env,
+        attributes.incognito,
+        background_color,
+        pl_attrs.profile_name.as_deref(),
+      )?,
+    };
     let webview = Self::init_webview(
       parent,
       hwnd,
@@ -160,6 +218,12 @@ impl InnerWebView {
       is_child,
     )?;
 
+    if let Some(composition_controller) = &composition_controller {
+      unsafe { Self::attach_composition_input(hwnd, composition_controller) };
+      // 导航后须提交，网页内容才会出现在合成树上（实验提交 528f70c）。
+      let _ = composition_shared::commit();
+    }
+
     let drag_drop_controller = drop_handler.map(|handler| {
       // Disable file drops, so our handler can capture it
       unsafe {
@@ -167,7 +231,12 @@ impl InnerWebView {
           .cast::<ICoreWebView2Controller4>()
           .and_then(|c| c.SetAllowExternalDrop(false));
       }
-      DragDropController::new(hwnd, handler)
+      if composition_controller.is_some() {
+        // 合成模式没有 WebView2 子窗口，拖放目标注册在容器窗口上。
+        DragDropController::new_on_window(hwnd, handler)
+      } else {
+        DragDropController::new(hwnd, handler)
+      }
     });
 
     let w = Self {
@@ -178,6 +247,7 @@ impl InnerWebView {
       is_child,
       webview,
       env,
+      composition_controller,
       drag_drop_controller,
     };
 
@@ -459,6 +529,251 @@ impl InnerWebView {
     }
 
     webview2_com::wait_with_pump(rx)?
+  }
+
+  /// Slate fork：创建合成控制器并挂到共享合成树的网页 visual 上。
+  #[inline]
+  fn create_composition_controller(
+    hwnd: HWND,
+    env: &ICoreWebView2Environment,
+    incognito: bool,
+    background_color: Option<(u8, u8, u8, u8)>,
+    profile_name: Option<&str>,
+    context: &composition_shared::CompositionContext,
+  ) -> Result<ICoreWebView2CompositionController> {
+    let (tx, rx) = mpsc::channel::<Result<ICoreWebView2CompositionController>>();
+    let handler = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(
+      move |error_code, controller| {
+        let result = (|| {
+          error_code?;
+          controller.ok_or_else(|| windows::core::Error::from(E_POINTER).into())
+        })();
+        tx.send(result)
+          .map_err(|_| windows::core::Error::from(E_UNEXPECTED))
+      },
+    ));
+
+    unsafe {
+      match env.cast::<ICoreWebView2Environment10>() {
+        Ok(env10) => {
+          let controller_opts = env10.CreateCoreWebView2ControllerOptions()?;
+          if let Some((r, g, b, mut a)) = background_color {
+            if let Ok(opts3) = controller_opts.cast::<ICoreWebView2ControllerOptions3>() {
+              if a != 0 {
+                a = 255;
+              }
+              opts3.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                R: r,
+                G: g,
+                B: b,
+                A: a,
+              })?;
+            }
+          }
+          controller_opts.SetIsInPrivateModeEnabled(incognito)?;
+          if let Some(name) = profile_name {
+            controller_opts.SetProfileName(&HSTRING::from(name))?;
+          }
+          env10.CreateCoreWebView2CompositionControllerWithOptions(
+            hwnd,
+            &controller_opts,
+            &handler,
+          )?;
+        }
+        _ => env
+          .cast::<ICoreWebView2Environment3>()?
+          .CreateCoreWebView2CompositionController(hwnd, &handler)?,
+      }
+    }
+
+    let controller: ICoreWebView2CompositionController = webview2_com::wait_with_pump(rx)??;
+    unsafe { controller.SetRootVisualTarget(context.web_visual())? };
+    // visual target 设置后须提交（约束 C2）。
+    let _ = context.commit();
+    Ok(controller)
+  }
+
+  /// Slate fork：给合成模式的容器窗口装鼠标/光标转发。
+  unsafe fn attach_composition_input(hwnd: HWND, controller: &ICoreWebView2CompositionController) {
+    let state = Box::new(CompositionInput {
+      controller: controller.clone(),
+      tracking_leave: Cell::new(false),
+    });
+    unsafe {
+      let _ = SetWindowSubclass(
+        hwnd,
+        Some(Self::composition_input_proc),
+        COMPOSITION_INPUT_SUBCLASS_ID as _,
+        Box::into_raw(state) as _,
+      );
+    }
+
+    // 光标在网页内变化时（如悬停链接）立即生效，不必等下一次 WM_SETCURSOR。
+    let mut token = EventRegistrationToken::default();
+    let _ = unsafe {
+      controller.add_CursorChanged(
+        &CursorChangedEventHandler::create(Box::new(move |sender, _| {
+          let Some(sender) = sender else { return Ok(()) };
+          let mut point = POINT::default();
+          let mut rect = RECT::default();
+          if GetCursorPos(&mut point).is_ok()
+            && GetWindowRect(hwnd, &mut rect).is_ok()
+            && point.x >= rect.left
+            && point.x < rect.right
+            && point.y >= rect.top
+            && point.y < rect.bottom
+          {
+            let mut cursor = HCURSOR::default();
+            if sender.Cursor(&mut cursor).is_ok() {
+              SetCursor(Some(cursor));
+            }
+          }
+          Ok(())
+        })),
+        &mut token,
+      )
+    };
+  }
+
+  unsafe fn detach_composition_input(hwnd: HWND) {
+    unsafe {
+      let mut data = 0usize;
+      if GetWindowSubclass(
+        hwnd,
+        Some(Self::composition_input_proc),
+        COMPOSITION_INPUT_SUBCLASS_ID as _,
+        Some(&mut data),
+      )
+      .as_bool()
+      {
+        let _ = RemoveWindowSubclass(
+          hwnd,
+          Some(Self::composition_input_proc),
+          COMPOSITION_INPUT_SUBCLASS_ID as _,
+        );
+        if data != 0 {
+          drop(Box::from_raw(data as *mut CompositionInput));
+        }
+      }
+    }
+  }
+
+  unsafe extern "system" fn composition_input_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _uidsubclass: usize,
+    dwrefdata: usize,
+  ) -> LRESULT {
+    unsafe {
+      let state = &*(dwrefdata as *const CompositionInput);
+      match msg {
+        WM_MOUSEMOVE
+        | WM_LBUTTONDOWN
+        | WM_LBUTTONUP
+        | WM_LBUTTONDBLCLK
+        | WM_RBUTTONDOWN
+        | WM_RBUTTONUP
+        | WM_RBUTTONDBLCLK
+        | WM_MBUTTONDOWN
+        | WM_MBUTTONUP
+        | WM_MBUTTONDBLCLK
+        | WM_XBUTTONDOWN
+        | WM_XBUTTONUP
+        | WM_XBUTTONDBLCLK
+        | WM_MOUSEWHEEL
+        | WM_MOUSEHWHEEL => {
+          let mut point = POINT {
+            x: (lparam.0 & 0xffff) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+          };
+          let high_word = ((wparam.0 >> 16) & 0xffff) as i16;
+          let mouse_data = match msg {
+            // 滚轮消息坐标是屏幕坐标，增量为有符号 HIWORD。
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+              let _ = ScreenToClient(hwnd, &mut point);
+              high_word as i32 as u32
+            }
+            WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK => high_word as u16 as u32,
+            _ => 0,
+          };
+
+          match msg {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
+              // 合成模式无子窗口，键盘焦点须显式转移（约束 C3）。
+              if let Ok(base) = state.controller.cast::<ICoreWebView2Controller>() {
+                let _ = base.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+              }
+              SetCapture(hwnd);
+            }
+            WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => {
+              if wparam.0 & MK_ANY_BUTTON == 0 {
+                let _ = ReleaseCapture();
+              }
+            }
+            WM_MOUSEMOVE if !state.tracking_leave.get() => {
+              let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+              };
+              if TrackMouseEvent(&mut track).is_ok() {
+                state.tracking_leave.set(true);
+              }
+            }
+            _ => {}
+          }
+
+          let _ = state.controller.SendMouseInput(
+            COREWEBVIEW2_MOUSE_EVENT_KIND(msg as i32),
+            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32),
+            mouse_data,
+            point,
+          );
+          return LRESULT(0);
+        }
+
+        WM_MOUSELEAVE => {
+          state.tracking_leave.set(false);
+          let _ = state.controller.SendMouseInput(
+            COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
+            COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
+            0,
+            POINT::default(),
+          );
+          return LRESULT(0);
+        }
+
+        WM_SETCURSOR if (lparam.0 as usize & 0xffff) == HT_CLIENT => {
+          let mut cursor = HCURSOR::default();
+          if state.controller.Cursor(&mut cursor).is_ok() && !cursor.is_invalid() {
+            SetCursor(Some(cursor));
+            return LRESULT(1);
+          }
+        }
+
+        WM_SETFOCUS => {
+          if let Ok(base) = state.controller.cast::<ICoreWebView2Controller>() {
+            let _ = base.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+          }
+        }
+
+        WM_NCDESTROY => {
+          let _ = RemoveWindowSubclass(
+            hwnd,
+            Some(Self::composition_input_proc),
+            COMPOSITION_INPUT_SUBCLASS_ID as _,
+          );
+          drop(Box::from_raw(dwrefdata as *mut CompositionInput));
+        }
+
+        _ => {}
+      }
+
+      DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
   }
 
   #[allow(clippy::too_many_arguments)]

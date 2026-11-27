@@ -68,6 +68,14 @@ impl DragDropController {
     controller
   }
 
+  /// Slate fork：合成模式没有 WebView2 子窗口，直接把拖放目标注册到容器窗口。
+  #[inline]
+  pub(crate) fn new_on_window(hwnd: HWND, handler: Box<dyn Fn(DragDropEvent) -> bool>) -> Self {
+    let mut controller = DragDropController::default();
+    controller.inject_in_hwnd(hwnd, Rc::new(handler));
+    controller
+  }
+
   #[inline]
   fn inject_in_hwnd(&mut self, hwnd: HWND, handler: Rc<dyn Fn(DragDropEvent) -> bool>) -> bool {
     let drag_drop_target: IDropTarget = DragDropTarget::new(hwnd, handler).into();

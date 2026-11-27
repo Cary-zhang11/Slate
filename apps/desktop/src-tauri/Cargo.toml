@@ -23,6 +23,7 @@ device-console-projects = { path = "../../../crates/projects" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 device-console-host-windows = { path = "../../../crates/host-windows" }
+composition-shared = { path = "../../../crates/composition-shared" }
 raw-window-handle = "0.6"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",

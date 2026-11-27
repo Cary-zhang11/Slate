@@ -59,6 +59,21 @@ fn renderer_mode_from_env(value: Option<String>) -> RendererMode {
     }
 }
 
+/// `DEVICE_CONSOLE_RENDERER=composition`：主窗 WebView2 走 DirectComposition 合成
+/// （ADR 0004）。只在进程启动时生效，必须早于任何 webview 创建。
+pub fn composition_requested(value: Option<&str>) -> bool {
+    value == Some("composition")
+}
+
+/// 在 `run()` 开头调用：按环境变量打开合成模式，wry 创建主窗 webview 时惰性建树。
+pub fn enable_composition_from_env() -> bool {
+    let requested = composition_requested(std::env::var("DEVICE_CONSOLE_RENDERER").ok().as_deref());
+    if requested {
+        composition_shared::enable();
+    }
+    requested
+}
+
 pub fn initialize_renderer_mode_from_env(state: &NativeSurfaceState) {
     let mode = renderer_mode_from_env(std::env::var("DEVICE_CONSOLE_RENDERER").ok());
     if let Ok(mut guard) = state.renderer_mode.lock() {
@@ -2280,6 +2295,14 @@ mod tests {
             renderer_mode_from_env(Some("native".to_string())),
             RendererMode::NativePrimary
         );
+    }
+
+    #[test]
+    fn composition_only_with_explicit_value() {
+        assert!(composition_requested(Some("composition")));
+        assert!(!composition_requested(None));
+        assert!(!composition_requested(Some("native")));
+        assert!(!composition_requested(Some("webcodecs")));
     }
 
     #[test]
