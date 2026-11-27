@@ -58,6 +58,9 @@ struct App {
     swap_chain: IDXGISwapChain1,
     render_target: ID3D11RenderTargetView,
     dcomp_device: IDCompositionDevice,
+    // 必须持有：IDCompositionTarget 一旦释放，合成树与窗口解绑，窗口变透明。
+    _dcomp_target: IDCompositionTarget,
+    _root: IDCompositionVisual,
     webview_visual: IDCompositionVisual,
     controller: Option<ICoreWebView2CompositionController>,
 }
@@ -202,6 +205,8 @@ fn create_app() -> WinResult<App> {
         swap_chain,
         render_target,
         dcomp_device,
+        _dcomp_target: dcomp_target,
+        _root: root,
         webview_visual,
         controller: None,
     })
