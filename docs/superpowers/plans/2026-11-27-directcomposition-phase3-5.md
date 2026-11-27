@@ -57,33 +57,31 @@
 
 **Files:** `docs/superpowers/reviews/2026-11-26-dcomp-blank-verification.md`、`docs/adr/0004-windows-native-reopen-directcomposition.md`
 
-- [ ] **Step 1:** 把第 4~8 项（英文、中文组字/候选/上屏、拖动缩放）的实测结果如实写入验证记录，失败项也要写。
-- [ ] **Step 2:** 按 phase1-2 Task 6 的裁决表更新 ADR 0004 的 Status 与 Current State。第 5~7 项任一失败则停止本计划。
-- [ ] **Step 3:** 提交 `docs: 记录空白页验证结论并更新 ADR 0004 状态`。
-
-**判据：** 中文输入三项通过，本计划才继续。
+- [x] **已完成**（提交 a8f64b7）：8 项全过，ADR 0004 转 ACTIVE。
 
 ## Task 8: 新建桥接 crate
 
 **Files:** 新建 `crates/composition-shared/{Cargo.toml,src/lib.rs}`；修改根 `Cargo.toml` members。
 
-- [ ] **Step 1: 写失败测试。** 测试 `CompositionContext::get()` 在未初始化时返回 `None`，`init()` 后返回 `Some`，重复 `init()` 返回同一实例。
-- [ ] **Step 2: 实现。** 内容：`OnceLock` 持有 `CompositionContext { d3d_device, dxgi_device, dcomp_device, target, root, video_visual, web_visual }`。`init(hwnd)` 复用实验程序顺序：D3D11 device（BGRA_SUPPORT）→ `DCompositionCreateDevice2(&dxgi_device)` → `CreateTargetForHwnd` → 根 visual → `video_visual` 与 `web_visual`（web 在上层）→ `SetRoot` → `Commit`。所有 COM 对象存进结构体（约束 C1）。
-- [ ] **Step 3:** windows 依赖 features 与实验 Cargo.toml 一致，另加 `Win32_Graphics_Dxgi`。非 Windows 目标整个 crate 用 `cfg(windows)` 隔离。
+**审核修正（初始化时机）：** tauri 2.12.7 `app.rs:2690-2698` 先按配置建窗口与 webview，再执行用户 `setup`，故不能在 `setup` 里初始化。改为两段式：应用在 `run()` 开头调 `enable()` 只打开开关；wry 创建 controller 时调 `get_or_init(parent_hwnd)` 以主窗 HWND 惰性建树。只绑定第一个调用的 HWND，其他窗口返回 `None` 回落 HWND 模式。
+
+- [ ] **Step 1: 写失败测试。** 未 `enable()` 时 `get_or_init` 返回 `None`；`enable()` 后对真实隐藏窗口返回 `Some`；对第二个 HWND 返回 `None`；`get()` 返回已建上下文。
+- [ ] **Step 2: 实现。** 全局 `Mutex<Option<CompositionContext>>`，结构体 `unsafe impl Send/Sync` 并写明线程规则。字段 `parent_hwnd, d3d_device, d3d_context, dcomp_device, target, root, video_visual, web_visual`。建树顺序复用实验程序：D3D11 device（BGRA_SUPPORT）→ `DCompositionCreateDevice2(&dxgi_device)` → `CreateTargetForHwnd(hwnd, true)` → 根 visual → `video_visual`、`web_visual`（web 在上）→ `Commit`。所有 COM 对象存进结构体（C1）。
+- [ ] **Step 3:** windows 依赖 features 与实验 Cargo.toml 一致。非 Windows 目标整个 crate 用 `cfg(windows)` 隔离。
 - [ ] **Step 4:** `cargo test -p composition-shared`，提交。
 
-**线程约束：** DComp device 与 target 按创建线程使用；`init` 必须在主 UI 线程调用，对外暴露 `commit()` 并要求同线程。视频线程只做 `Present`，不调 `Commit`，需要 `Commit` 时经 `run_on_ui_thread`（`video_surface.rs:82`）。
+**线程约束：** `get_or_init` 与 `commit()` 在主 UI 线程调用。视频线程只用 `d3d_device`/`d3d_context` 渲染与 `Present`，不调 `Commit`，需要时经 `run_on_ui_thread`（`video_surface.rs:82`）。
 
 ## Task 9: wry fork 合成分支（只做 UI，不接视频）
 
 **Files:** `vendor/wry/Cargo.toml`、`vendor/wry/src/webview2/mod.rs`、根 `Cargo.toml`、`apps/desktop/src-tauri/Cargo.toml`
 
 - [ ] **Step 1: 接线。** 根 `Cargo.toml` 加 `[patch.crates-io] wry = { path = vendor/wry }`；wry 加对 `composition-shared` 的 Windows 可选依赖，feature 名 `composition`。先单独提交接线，确认 `cargo build -p device-console-app` 仍通过且行为不变。
-- [ ] **Step 2: 合成分支。** 在 `create_controller`（`mod.rs:407`）旁新增 `create_composition_controller`，用 `ICoreWebView2Environment3::CreateCoreWebView2CompositionController`，背景色沿用现有 `background_color` 逻辑（透明时 alpha 0）。入口按 `composition_shared::CompositionContext::get().is_some()` 分叉；HWND 模式 controller 无法事后转换，必须在创建入口分叉（spec 第 5 节）。
-- [ ] **Step 3: 挂接。** 合成控制器 `SetRootVisualTarget(&ctx.web_visual)`，随后 `ctx.commit()`（约束 C2）。`InnerWebView.controller` 仍存基础 `ICoreWebView2Controller`（cast 得到），以免 `tauri-runtime-wry` 的 `add_GotFocus` 等调用失效；另存 `Option<ICoreWebView2CompositionController>`。
-- [ ] **Step 4: 容器窗口。** 合成模式不创建 `WS_CHILD` 容器窗口（`create_container_hwnd` 跳过）。`hwnd()` 返回主窗 HWND。`bounds`、`set_bounds_inner`、`set_visible`、`Drop` 中涉及 `self.hwnd` 子窗口的分支改为只操作 controller 与 web_visual（`SetOffsetX/Y`）。
-- [ ] **Step 5: 父窗子类化。** `parent_subclass_proc`（`mod.rs:1349`）在合成模式下额外处理：`WM_SIZE` → `SetBounds`；`WM_SETFOCUS` → `MoveFocus`；`WM_MOVE` → `NotifyParentWindowPositionChanged`；`WM_LBUTTONDOWN/UP/DBLCLK、WM_MBUTTON*、WM_RBUTTON*、WM_MOUSEMOVE、WM_MOUSEWHEEL、WM_MOUSELEAVE` → 转 `SendMouseInput`，按下时先 `MoveFocus`（约束 C3）；`WM_SETCURSOR` 用 composition controller 的 `Cursor` 属性设光标。
-- [ ] **Step 6: 初始化时机。** 在 `src-tauri` 的 `setup`（`lib.rs:315`）里、主窗口 webview 创建之前调用 `CompositionContext::init(主窗 HWND)`。核实主窗口由配置创建，webview 在 setup 前已建则需改为在 `tauri.conf.json` 中延迟创建窗口再手动建，此点先用只读检索确认，再决定写法；若不可行，记录并停止，回到决策。
+- [ ] **Step 2: 合成分支。** 在 `create_controller`（`mod.rs:407`）旁新增 `create_composition_controller(container_hwnd, ...)`，用 `ICoreWebView2Environment10::CreateCoreWebView2CompositionControllerWithOptions`（无 Env10 时退 `Environment3`），背景色、隐身、profile 选项照抄现有逻辑。仅非子 webview（`!is_child`）且 `claim_web_visual(parent)` 成功时走合成；HWND 模式 controller 无法事后转换，必须在创建入口分叉（spec 第 5 节）。
+- [ ] **Step 3: 挂接。** `SetRootVisualTarget(web_visual)` 后 `commit()`（C2）；`NavigateToString/Navigate` 后再 `commit()` 一次。`InnerWebView.controller` 存 cast 得到的基础 `ICoreWebView2Controller`，`tauri-runtime-wry` 的 `controller()`、`add_GotFocus` 不受影响。
+- [ ] **Step 4: 容器窗口保留（审核修正）。** 不删容器：`reparent`、`set_visible`、`bounds`、`Drop`、JS `window.close`（`mod.rs:722`）、主线程派发（`:1329`）都依赖它。合成树 `topmost=true` 盖在子窗口之上，容器不可见但仍是鼠标命中目标，坐标与 controller bounds 同为容器客户区物理像素。
+- [ ] **Step 5: 容器子类化转发输入。** 合成模式给容器 `SetWindowSubclass`，refdata 持有合成 controller。处理：`WM_MOUSEMOVE/L/M/R/XBUTTON*/DBLCLK/WHEEL/HWHEEL/MOUSELEAVE` → `SendMouseInput`（kind 数值即 WM 值，虚拟键取 `LOWORD(wparam)`，滚轮/X 键 mouseData 取 `HIWORD(wparam)`，滚轮坐标先 `ScreenToClient`），按下时 `MoveFocus`（C3）并 `SetCapture`，全部松开 `ReleaseCapture`，移动时 `TrackMouseEvent` 以获得 LEAVE；`WM_SETCURSOR`（HTCLIENT）取 controller `Cursor`；`WM_SETFOCUS` → `MoveFocus`；`WM_NCDESTROY` 释放 refdata。父窗子类化（`:1349`）不改。
+- [ ] **Step 6: 初始化时机（审核修正）。** tauri 2.12.7 先建配置窗口再跑 `setup`，故在 `run()` 开头按 `DEVICE_CONSOLE_RENDERER=composition` 调 `composition_shared::enable()`，wry 在创建主窗 webview 时惰性建树。
 - [ ] **Step 7: 自动验证。** `cargo build -p device-console-app` 通过；默认模式（不设环境变量）行为不变，`cargo test -p device-console-app` 全绿。
 - [ ] **Step 8: 人工验证（风险最高，独立门禁）。** 设置 `DEVICE_CONSOLE_RENDERER=composition` 启动：主 UI 完整显示、按钮可点、输入框可打字、中文输入候选框位置正确、窗口缩放无错位、最小化恢复正常。**此步不通过则不得进入 Task 10。**
 - [ ] **Step 9: 提交**，说明已做与未做的人工项。
@@ -96,7 +94,7 @@
 
 - [ ] **Step 1:** Cargo.toml 增 `Win32_Graphics_DirectComposition` feature 与对 `composition-shared` 的依赖（Windows）。
 - [ ] **Step 2: 失败测试。** `from_parts` 构造的 presenter 报告 kind 为传入值；`D3d11Presenter::kind()` 随模式返回 Popup 或 Composition。
-- [ ] **Step 3: 重构。** 抽出 `from_parts(device, context, swap_chain, width, height, kind)`；`new(hwnd,...)` 改为调用它，行为不变。新增 `new_composition(width,height)`：复用共享 D3D11 device，`IDXGIFactory2::CreateSwapChainForComposition`，flip model，`ALPHA_MODE_IGNORE`（视频不透明；若 Step 6 验证显示异常再评估 PREMULTIPLIED）。`kind` 字段化，替换 `:399` 硬编码。
+- [ ] **Step 3: 重构。** 抽出 `from_parts(device, context, swap_chain, width, height, kind)`；`new(hwnd,...)` 改为调用它，行为不变。新增 `new_composition(width,height)`：沿用自建 D3D11 device（DComp 的渲染 device 只用于 DComp surface，交换链可来自任意 device；presenter 保持自包含、线程独立。此点未实测，Task 11 Step 6 首帧验证；不成立则改用共享 device），`IDXGIFactory2::CreateSwapChainForComposition`，flip model，`ALPHA_MODE_IGNORE`（视频不透明；若 Step 6 验证显示异常再评估 PREMULTIPLIED）。`kind` 字段化，替换 `:399` 硬编码。
 - [ ] **Step 4:** 渲染核心（pipeline、planes、RTV、`present_nv12`、`resize`）一行不改。`cargo test -p device-console-host-windows` 全绿。
 - [ ] **Step 5:** 提交 `refactor(host-windows): 拆分交换链创建，支持合成交换链`。
 
@@ -189,7 +187,8 @@
 | 第 10 节 Gate 1~9 | Task 7、11、15~17 |
 
 **已知缺口与风险（如实记录）：**
-- Task 9 Step 6 的主窗创建时机未核实，是最大不确定项，须先检索 tauri 窗口创建流程。
+- 主窗创建时机已核实（tauri 先建窗口后跑 setup），已改为惰性建树。
+- 主窗未设 `WS_EX_NOREDIRECTIONBITMAP`（tauri 无此配置）。实验窗口有此样式；无此样式时合成树叠在 GDI 重定向表面之上，预期可用但未实测，Task 9 Step 8 验证。
 - Task 9 是 wry fork 深度改造，长期需跟进上游。
 - 多个步骤给出的是约束与判据而非完整代码，原因同 phase1-2：COM 胶水代码未编译验证就写死会产生不可验证的错误细节；任何一段连续 3 次编译失败即停下报告。
 - Task 11 Step 1 的 `IDCompositionRectangleClip` 用法与 Task 10 Step 3 的 alpha 模式选择，实现时以实测为准。
