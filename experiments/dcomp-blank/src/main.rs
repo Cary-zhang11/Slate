@@ -12,7 +12,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
     COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN,
     COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP, COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE,
-    COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL,
+    COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
 use webview2_com::{
     CreateCoreWebView2CompositionControllerCompletedHandler,
@@ -273,6 +273,8 @@ fn create_webview() {
 const t=document.getElementById('t'), log=document.getElementById('log');
 ['compositionstart','compositionupdate','compositionend','input']
   .forEach(e=>t.addEventListener(e,ev=>log.textContent=e+': '+(ev.data??t.value)));
+document.addEventListener('click',e=>click_out.textContent='已点击 '+e.clientX+','+e.clientY);
+document.addEventListener('pointerdown',e=>window.__pd=performance.now());
 </script>
 </body>"#;
                         let html_wide: Vec<u16> = html
@@ -339,6 +341,14 @@ unsafe extern "system" fn wnd_proc(
                 } else {
                     0
                 };
+                // 合成模式下 WebView2 无子窗口，键盘焦点须由宿主显式转移。
+                if message == WM_LBUTTONDOWN {
+                    if let Ok(base) = controller.cast::<ICoreWebView2Controller>() {
+                        let _ = unsafe {
+                            base.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+                        };
+                    }
+                }
                 let _ = unsafe {
                     controller.SendMouseInput(
                         kind,
