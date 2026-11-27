@@ -282,6 +282,11 @@ const t=document.getElementById('t'), log=document.getElementById('log');
                         unsafe {
                             webview.NavigateToString(windows::core::PCWSTR(html_wide.as_ptr()))?
                         };
+                        // WebView2 往 visual 写内容后需要 Commit 才能生效。
+                        let dcomp = APP.with(|slot| {
+                            slot.borrow().as_ref().unwrap().dcomp_device.clone()
+                        });
+                        let _ = unsafe { dcomp.Commit() };
 
                         APP.with(|slot| {
                             slot.borrow_mut().as_mut().unwrap().controller = Some(controller);
