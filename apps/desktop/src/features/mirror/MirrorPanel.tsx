@@ -104,22 +104,6 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
   const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
-  // pointermove 可能远超 60Hz，逐事件发 IPC+TCP 会堆积。按帧合并、去重，
-  // 只在每帧发最后一个点；UP/DOWN 前冲刷，保证手势顺序完整。
-  const movePointRef = useRef<{ x: number; y: number } | null>(null);
-  const moveRafRef = useRef(0);
-  // 拖动结束时 Android 会用最后几个事件算速度：若最后一个 move 与 UP 紧挨着
-  // 发出，快速轻扫会被判成 fling，页面一下子滑到底。抬手前停顿 120ms 并补一个
-  // 原地 move，把速度压到 0，滑动多少就停多少。
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
-  const dragMovedRef = useRef(false);
-  const touchActiveRef = useRef(false);
-  const settlePointRef = useRef<{ x: number; y: number } | null>(null);
-  const settleTimerRef = useRef(0);
-  // 触控板一个手势会产生几十个 wheel 事件，逐个注入会把页面直接滑到底。
-  // 按帧累加 delta，每帧最多注入一次，并限制单次幅度。
-  const wheelRef = useRef({ x: 0, y: 0, point: null as { x: number; y: number } | null });
-  const wheelRafRef = useRef(0);
   // 合成模式的透明洞要等第一帧呈递后再打开，避免启动瞬间露出桌面。
   const pendingHoleRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const serialRef = useRef<string | null>(null);
@@ -286,24 +270,6 @@ export function MirrorPanel({ state, dispatch }: Props) {
   embedRef.current = embedRealDevice;
 
   const stopRealDevice = async () => {
-    if (moveRafRef.current) {
-      window.cancelAnimationFrame(moveRafRef.current);
-      moveRafRef.current = 0;
-    }
-    movePointRef.current = null;
-    if (wheelRafRef.current) {
-      window.cancelAnimationFrame(wheelRafRef.current);
-      wheelRafRef.current = 0;
-    }
-    wheelRef.current = { x: 0, y: 0, point: null };
-    if (settleTimerRef.current) {
-      window.clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = 0;
-    }
-    dragStartRef.current = null;
-    dragMovedRef.current = false;
-    settlePointRef.current = null;
-    touchActiveRef.current = false;
     detachVideoRef.current?.();
     detachVideoRef.current = null;
     updateVideoHole(null);
@@ -418,11 +384,16 @@ export function MirrorPanel({ state, dispatch }: Props) {
     }
   };
 
-  const injectPoint = async (action: "down" | "move" | "up", point: { x: number; y: number }) => {
+  // 触摸逐事件直发：rAF 合并 + 抬手前 120ms 停顿会抹掉 Android 计算 fling
+  // 所需的最近几帧速度，桌面左右翻页因此翻不动。回到原生 scrcpy 的手感。
+  const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!embedded) return;
+    event.preventDefault();
+    // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
+    const point = nativePoint(event, action !== "down");
+    if (!point) return;
     const ok = await nativeTouch(action, point.x, point.y, 0);
     if (!ok) {
-      // 控制通道已断/未连接时继续点击毫无意义：复位到未投屏态，提示重新投屏。
       if (/control|not connected|write/i.test(lastNativeError)) {
         detachVideoRef.current?.();
         detachVideoRef.current = null;
@@ -438,88 +409,23 @@ export function MirrorPanel({ state, dispatch }: Props) {
     }
   };
 
-  const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
-    const point = nativePoint(event, action !== "down");
-    if (point) await injectPoint(action, point);
-  };
-
-  const flushMove = () => {
-    if (moveRafRef.current) {
-      window.cancelAnimationFrame(moveRafRef.current);
-      moveRafRef.current = 0;
-    }
-    const point = movePointRef.current;
-    movePointRef.current = null;
-    if (point) void injectPoint("move", point);
-  };
-
-  const queueMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    const point = nativePoint(event, true);
-    if (!point) return;
-    // 只保留最新点：同一帧内多次 pointermove 只发一次，避免 IPC/TCP 队列堆积。
-    const start = dragStartRef.current;
-    if (start && Math.hypot(point.x - start.x, point.y - start.y) > 4) {
-      dragMovedRef.current = true;
-    }
-    movePointRef.current = point;
-    if (!moveRafRef.current) {
-      moveRafRef.current = window.requestAnimationFrame(() => {
-        moveRafRef.current = 0;
-        const pending = movePointRef.current;
-        movePointRef.current = null;
-        if (pending) void injectPoint("move", pending);
-      });
-    }
-  };
-
-  // 抬手：拖动过则先停顿并补一个原地 move，抑制 Android fling；纯点击立即 UP。
-  const finishTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!touchActiveRef.current) return;
-    touchActiveRef.current = false;
-    const point = nativePoint(event, true);
-    flushMove();
-    const moved = dragMovedRef.current;
-    dragStartRef.current = null;
-    dragMovedRef.current = false;
-    if (moved && point) {
-      settlePointRef.current = point;
-      settleTimerRef.current = window.setTimeout(() => {
-        settleTimerRef.current = 0;
-        const settled = settlePointRef.current;
-        settlePointRef.current = null;
-        if (!settled) return;
-        // 必须串行：UP 先于原地 MOVE 到达会让速度计算仍然看到旧轨迹。
-        void injectPoint("move", settled).then(() => injectPoint("up", settled));
-      }, 120);
-    } else {
-      void sendTouch("up", event);
-    }
-  };
-
-  // 滚轮按帧合并：deltaMode 归一化到像素，每帧最多一次注入，单次封顶 100px
-  // （恰好一个标准滚轮档），避免触控板连续事件让页面瞬间滑到底。
-  const queueWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
+  // 滚轮逐事件直发，量纲对齐 scrcpy 官方 v5.0.1：
+  //   SDL 一个鼠标档位 event->y = ±1 → 消息 vscroll = ±1（协议范围 [-16,16]）
+  //   → 序列化除以 16 → wire 0.0625 → server 解码乘回 16 → AXIS_VSCROLL = ±1。
+  // 我们的 inject_scroll 收 16.16 定点（65536 = wire 满幅 = AXIS 16），因此
+  // 一个档位（浏览器 deltaY=100）只能发 65536/16 = 4096；之前发满幅是 16 倍，
+  // 才会一下滚到底。触控板的小 delta 按比例累加，与 scrcpy 的分数值一致。
+  const SCRCPY_SCROLL_UNIT = 65536 / 16; // 一个滚轮档 = AXIS ±1
+  const sendWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
     if (!embedded) return;
     event.preventDefault();
     const point = nativePoint(event);
     if (!point) return;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 600 : 1;
-    wheelRef.current.x += event.deltaX * unit;
-    wheelRef.current.y += event.deltaY * unit;
-    wheelRef.current.point = point;
-    if (wheelRafRef.current) return;
-    wheelRafRef.current = window.requestAnimationFrame(() => {
-      wheelRafRef.current = 0;
-      const { x, y, point: target } = wheelRef.current;
-      wheelRef.current = { x: 0, y: 0, point: null };
-      if (!target || (x === 0 && y === 0)) return;
-      // 向下滚 deltaY>0 → 内容下移取负，与原逐事件实现保持一致。
-      const clamp = (value: number) => Math.max(-100, Math.min(100, -value)) / 100 * 65536;
-      void nativeScroll(target.x, target.y, clamp(x), clamp(y));
-    });
+    // 向下滚 deltaY>0 → 内容下移取负；100px = 一个鼠标档位。
+    const norm = (value: number) =>
+      Math.max(-1, Math.min(1, -value / 100)) * SCRCPY_SCROLL_UNIT;
+    void nativeScroll(point.x, point.y, norm(event.deltaX * unit), norm(event.deltaY * unit));
   };
 
   const tapKey = async (keycode: number, label: string, onOk?: () => void) => {
@@ -817,40 +723,29 @@ export function MirrorPanel({ state, dispatch }: Props) {
               }}
               onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId);
-                // 上一次抬手的 120ms 停顿内又按下：先把旧手势收尾，避免 DOWN/UP 交错。
-                if (settleTimerRef.current) {
-                  window.clearTimeout(settleTimerRef.current);
-                  settleTimerRef.current = 0;
-                  const pending = settlePointRef.current;
-                  settlePointRef.current = null;
-                  if (pending) void injectPoint("up", pending);
-                }
-                dragStartRef.current = nativePoint(event);
-                dragMovedRef.current = false;
-                touchActiveRef.current = true;
                 void sendTouch("down", event);
               }}
               onPointerMove={(event) => {
                 // 用 pointercapture 下 buttons 可能为 0（某些设备/触控板），
                 // 改判"是否处于按下状态"而不是严格等 1，避免拖动突然中断丢 UP 之外的空转。
                 if (event.buttons === 0 && event.pressure === 0) return;
-                queueMove(event);
+                void sendTouch("move", event);
               }}
               onPointerUp={(event) => {
-                finishTouch(event);
+                void sendTouch("up", event);
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
               }}
               onPointerCancel={(event) => {
-                finishTouch(event);
+                void sendTouch("up", event);
               }}
               onLostPointerCapture={(event) => {
                 // 窗口失焦/指针被系统收走时不会触发 pointerup，必须补发 UP，
                 // 否则设备端手指永远按着，之后完全无法触屏。
-                finishTouch(event);
+                void sendTouch("up", event);
               }}
-              onWheel={queueWheel}
+              onWheel={sendWheel}
               onContextMenu={(event) => {
                 if (!embedded) return;
                 event.preventDefault();
