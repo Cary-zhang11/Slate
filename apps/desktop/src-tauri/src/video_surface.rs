@@ -1051,6 +1051,13 @@ fn run_native_stream(
                                     if pending.len() < 5 + len {
                                         break;
                                     }
+                                    // 设备剪贴板内容：解析后发事件给前端写入电脑剪贴板，
+                                    // 实现 scrcpy 的"手机复制 → 电脑粘贴"自动同步。
+                                    if let Ok(text) = std::str::from_utf8(&pending[5..5 + len]) {
+                                        if !text.is_empty() {
+                                            let _ = reader_app.emit("device-clipboard-changed", text.to_string());
+                                        }
+                                    }
                                     pending.drain(..5 + len);
                                 }
                                 1 => {

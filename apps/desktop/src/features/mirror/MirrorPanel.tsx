@@ -75,7 +75,15 @@ const updateVideoHole = (rect: { left: number; top: number; width: number; heigh
   body.style.setProperty("--dc-video-h", `${Math.round(rect.height)}px`);
 };
 
+// Android 修饰键位（与 scrcpy META_STATE_* 一致），随 keycode 一起下发。
+const META_SHIFT = 0x00000001;
+const META_ALT = 0x00000002;
+const META_CTRL = 0x00004000;
+const META_META = 0x00010000;
+
 // 物理键盘 → Android keycode（scrcpy 控制协议）。未列出的单字符走 inject text / 剪贴板粘贴。
+// 字母/数字/符号也列入，供组合键（Ctrl+A 等）与游戏按键使用；无修饰时它们
+// 仍优先走 inject_text（见 keydown 处理），保持文本输入体验。
 const ANDROID_KEY_MAP: Record<string, number> = {
   Enter: 66,
   Backspace: 67,
@@ -87,7 +95,26 @@ const ANDROID_KEY_MAP: Record<string, number> = {
   ArrowLeft: 21,
   ArrowRight: 22,
   Home: 3,
-  End: 123
+  End: 123,
+  // 字母 A-Z → KEYCODE_A(29) .. KEYCODE_Z(54)
+  ...Object.fromEntries("abcdefghijklmnopqrstuvwxyz".split("").map((ch, i) => [ch, 29 + i])),
+  // 数字 0-9 → KEYCODE_0(7) .. KEYCODE_9(16)
+  ...Object.fromEntries("0123456789".split("").map((ch, i) => [ch, 7 + i])),
+  // 常用符号（key 为键盘实际 event.key）
+  " ": 62,
+  "-": 45,
+  "=": 46,
+  "[": 47,
+  "]": 48,
+  "\\": 49,
+  ";": 74,
+  "'": 75,
+  ",": 55,
+  ".": 56,
+  "/": 76,
+  "`": 68,
+  F1: 131, F2: 132, F3: 133, F4: 134, F5: 135, F6: 136,
+  F7: 137, F8: 138, F9: 139, F10: 140, F11: 141, F12: 142
 };
 
 interface Props {
@@ -104,6 +131,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
   const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
+  // 长按防抖：按下起点（视口坐标），移动小于阈值的 move 不注入，
+  // 避免鼠标微抖不断刷新 Android 的长按计时。
+  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
   // 合成模式的透明洞要等第一帧呈递后再打开，避免启动瞬间露出桌面。
   const pendingHoleRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const serialRef = useRef<string | null>(null);
@@ -482,7 +512,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
     if (!embedded) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (textInputOpen || event.isComposing) return;
-      // Ctrl+V：把电脑剪贴板文本粘贴到手机（走 scrcpy set_clipboard+paste / inject_text）
+      // Ctrl+V：把电脑剪贴板文本粘贴到手机（走 scrcpy set_clipboard+paste / inject_text）。
+      // 其余组合键走 keycode + META_STATE，与 scrcpy 一致。
       if ((event.ctrlKey || event.metaKey) && (event.key === "v" || event.key === "V")) {
         event.preventDefault();
         void navigator.clipboard
@@ -494,12 +525,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
           .catch(() => feedback("无法读取系统剪贴板 · 请用注入文本框"));
         return;
       }
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const keycode = ANDROID_KEY_MAP[event.key];
-      if (keycode !== undefined) {
+      let meta = 0;
+      if (event.shiftKey) meta |= META_SHIFT;
+      if (event.altKey) meta |= META_ALT;
+      if (event.ctrlKey) meta |= META_CTRL;
+      if (event.metaKey) meta |= META_META;
+      const keycode = ANDROID_KEY_MAP[event.key] ?? ANDROID_KEY_MAP[event.key.toLowerCase()];
+      // 有修饰键或已在映射表里的键走 keycode；down/up 必须带相同 meta，
+      // 否则 Android 状态机错乱、组合键不生效。
+      if (keycode !== undefined && (meta !== 0 || event.key.length !== 1)) {
         event.preventDefault();
-        void nativeKey("down", keycode).then((down) => {
-          if (down) void nativeKey("up", keycode);
+        void nativeKey("down", keycode, meta).then((down) => {
+          if (down) void nativeKey("up", keycode, meta);
         });
         return;
       }
@@ -511,6 +548,19 @@ export function MirrorPanel({ state, dispatch }: Props) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [embedded, textInputOpen]);
+
+  // 设备剪贴板变化 → 写入电脑剪贴板（scrcpy 的"手机复制 → 电脑粘贴"）。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<string>("device-clipboard-changed", event => {
+      void navigator.clipboard?.writeText(event.payload).catch(() => {
+        feedback("设备已复制 · 电脑剪贴板写入失败");
+      });
+    }).then(fn => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
 
   useEffect(() => {
     const releaseInputs = () => {
@@ -723,26 +773,38 @@ export function MirrorPanel({ state, dispatch }: Props) {
               }}
               onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId);
+                pressStartRef.current = { x: event.clientX, y: event.clientY };
                 void sendTouch("down", event);
               }}
               onPointerMove={(event) => {
                 // 用 pointercapture 下 buttons 可能为 0（某些设备/触控板），
                 // 改判"是否处于按下状态"而不是严格等 1，避免拖动突然中断丢 UP 之外的空转。
                 if (event.buttons === 0 && event.pressure === 0) return;
+                const start = pressStartRef.current;
+                if (start) {
+                  const dx = event.clientX - start.x;
+                  const dy = event.clientY - start.y;
+                  // 微抖（<6px CSS 像素）不注入，让 Android 的长按计时不被重置。
+                  if (dx * dx + dy * dy < 36) return;
+                  pressStartRef.current = null; // 已越过阈值，后续 move 全部放行
+                }
                 void sendTouch("move", event);
               }}
               onPointerUp={(event) => {
+                pressStartRef.current = null;
                 void sendTouch("up", event);
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
               }}
               onPointerCancel={(event) => {
+                pressStartRef.current = null;
                 void sendTouch("up", event);
               }}
               onLostPointerCapture={(event) => {
                 // 窗口失焦/指针被系统收走时不会触发 pointerup，必须补发 UP，
                 // 否则设备端手指永远按着，之后完全无法触屏。
+                pressStartRef.current = null;
                 void sendTouch("up", event);
               }}
               onWheel={sendWheel}

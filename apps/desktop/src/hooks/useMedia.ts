@@ -118,12 +118,16 @@ export async function nativeTouch(
   }
 }
 
-export async function nativeKey(action: "down" | "up", keycode: number): Promise<boolean> {
+export async function nativeKey(
+  action: "down" | "up",
+  keycode: number,
+  metaState = 0
+): Promise<boolean> {
   try {
     const value = await invoke<boolean>("device_console_native_key", {
       action,
       keycode,
-      metaState: 0
+      metaState
     });
     return value === true;
   } catch {
