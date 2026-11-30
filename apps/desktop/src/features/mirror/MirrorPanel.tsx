@@ -748,6 +748,20 @@ export function MirrorPanel({ state, dispatch }: Props) {
     return () => unlisten?.();
   }, []);
 
+  // 合成/原生路径不经过 WebCodecs 的 onSession，nativePoint 只能用 1080x2340
+  // 回退值，而真实流可能是 590x1280 —— 点击坐标超出屏幕，设备完全无反应。
+  // 后端在流建立时 emit 带真实尺寸的事件，这里同步到同一状态。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen<NativeVideoSession>("native-video-opened", event => {
+      layoutGeneration.current += 1;
+      setVideoSession(event.payload);
+    }).then(fn => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
   // 卸载兜底：摘除页面透明洞（正常停止路径已处理，这里防组件被直接卸载）。
   useEffect(() => () => updateVideoHole(null), []);
 
