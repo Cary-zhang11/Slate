@@ -640,6 +640,7 @@ dependencies = [
 name = "device-console-host-windows"
 version = "0.1.0"
 dependencies = [
+ "composition-shared",
  "device-console-domain",
  "windows",
 ]

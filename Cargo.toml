@@ -17,3 +17,12 @@ resolver = "2"
 # wry fork：主窗 WebView2 可切换为 DirectComposition 合成控制器（ADR 0004）。
 [patch.crates-io]
 wry = { path = "vendor/wry" }
+
+# dev 构建默认 opt-level=0：视频解码、NV12 拷贝、控制协议在未优化代码下
+# 慢数倍，投屏/操作会明显卡顿。本仓库代码开基础优化，依赖开较高优化
+# （依赖只编译一次，不影响增量编译速度），保留调试符号。
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

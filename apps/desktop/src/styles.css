@@ -47,6 +47,7 @@ body {
   background: var(--dc-canvas);
   color: var(--dc-ink);
   font: 400 13px/1.45 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  position: relative;
   border: 1px solid var(--dc-line);
   border-radius: 12px;
   overflow: hidden;
@@ -380,6 +381,31 @@ body {
   background: #000;
   color: #fff;
   overflow: hidden;
+}
+
+/* 合成模式：视频层由后端异步定位，跟不上 CSS 过渡动画；手机框缩放改为
+   瞬时变化，避免动画期间框和视频分离。 */
+body.dc-composition-video .dc-phone {
+  transition: none;
+}
+
+/* DirectComposition 合成模式：视频在主窗合成树的下层，页面各层背景
+   （.dc-screen 黑、.dc-phone 深色、.dc-mirror-space 渐变、.dc-center/.dc-demo
+   灰底）会盖住视频。在根元素挖矩形洞一次穿透整条背景链；洞的位置尺寸由
+   MirrorPanel 经 CSS 变量随布局同步（mask 不影响命中测试，DOM 输入不变）。 */
+body.dc-composition-video {
+  /* 挖洞放在未缩放的 body 上：.dc-demo 带整页 zoom（字号设置），在它上面
+     挖洞需要换算坐标系；body 的坐标就是视口坐标，可直接使用
+     getBoundingClientRect。 */
+  mask-image: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect x='0' y='0' width='100%25' height='100%25' rx='21' ry='21' fill='white'/%3E%3C/svg%3E");
+  mask-size:
+    100% 100%,
+    var(--dc-video-w, 0px) var(--dc-video-h, 0px);
+  mask-position:
+    0 0,
+    var(--dc-video-x, 0px) var(--dc-video-y, 0px);
+  mask-repeat: no-repeat;
+  mask-composite: exclude;
 }
 
 /* 减少动态效果：全局禁用过渡与动画 */
@@ -726,6 +752,24 @@ body {
   .dc-pill button { padding: 5px; }
   .dc-live { font-size: 11px; gap: 4px; }
 }
+
+.dc-hint { font-size: 11px; color: var(--dc-orange); line-height: 1.4; }
+
+/* 首屏加载提示：WebView2 冷启动期间点击进不了 DOM，先给用户明确反馈。 */
+.dc-boot-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--dc-canvas);
+}
+.dc-boot-overlay strong { font-size: 15px; font-weight: 600; color: var(--dc-ink); }
+.dc-boot-overlay span { font-size: 12px; color: var(--dc-soft); }
 
 /* ===== 真实设备 UI（v2） ===== */
 

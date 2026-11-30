@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: MIT
 
+
 mod drag_drop;
 mod util;
 
@@ -57,12 +58,19 @@ const MK_ANY_BUTTON: usize = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
 const HT_CLIENT: usize = 1;
 // windows crate 把它放在 UI::Controls（wry 未启用该 feature）。
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const WM_NCLBUTTONUP: u32 = 0x00A2;
+const WM_ENTERSIZEMOVE: u32 = 0x0231;
+const WM_EXITSIZEMOVE: u32 = 0x0232;
 
 /// 合成模式容器窗口子类化的状态。WebView2 合成控制器没有子窗口，
 /// 鼠标与光标须由宿主转交（ADR 0004，实验提交 09e8803）。
 struct CompositionInput {
   controller: ICoreWebView2CompositionController,
   tracking_leave: Cell<bool>,
+  /// 模态拖动（HTCAPTION/缩放）期间必须把 WM_MOUSEMOVE 交回原生窗口过程，
+  /// 否则转发表返回 0 会吞掉移动消息，表现为标题栏"拖动几下就拖不动"。
+  dragging: Cell<bool>,
 }
 static EXEC_MSG_ID: LazyLock<u32> =
   LazyLock::new(|| unsafe { RegisterWindowMessageA(s!("Wry::ExecMsg")) });
@@ -158,7 +166,10 @@ impl InnerWebView {
       .map(|id| id.to_string())
       .unwrap_or_else(|| (hwnd.0 as isize).to_string());
 
-    let background_color = if attributes.transparent {
+    // 合成模式下视频 visual 位于 WebView2 visual 之下，WebView2 必须透明，
+    // 页面让出的矩形才能透出视频。只改 WebView2 的背景色，不给顶层窗口加
+    // transparent 样式（那会影响窗口激活与拖动）。
+    let background_color = if attributes.transparent || composition_shared::is_enabled() {
       Some((0, 0, 0, 0))
     } else {
       attributes.background_color
@@ -598,6 +609,7 @@ impl InnerWebView {
     let state = Box::new(CompositionInput {
       controller: controller.clone(),
       tracking_leave: Cell::new(false),
+      dragging: Cell::new(false),
     });
     unsafe {
       let _ = SetWindowSubclass(
@@ -669,6 +681,18 @@ impl InnerWebView {
     unsafe {
       let state = &*(dwrefdata as *const CompositionInput);
       match msg {
+        // 标题栏/边框拖动期间交给原生窗口过程处理，转发表不能吞掉移动消息。
+        WM_ENTERSIZEMOVE | WM_NCLBUTTONDOWN => {
+          state.dragging.set(true);
+          return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+        WM_EXITSIZEMOVE | WM_NCLBUTTONUP => {
+          state.dragging.set(false);
+          return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+        WM_MOUSEMOVE if state.dragging.get() => {
+          return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
         WM_MOUSEMOVE
         | WM_LBUTTONDOWN
         | WM_LBUTTONUP
@@ -810,8 +834,9 @@ impl InnerWebView {
       }
     }
 
-    // Transparent
-    if attributes.transparent && !is_windows_7() {
+    // Transparent：合成模式下同样要对控制器设 0 alpha，否则 WebView2 默认白底
+    // 盖住下层的视频 visual。
+    if (attributes.transparent || composition_shared::is_enabled()) && !is_windows_7() {
       unsafe { set_background_color(controller, (0, 0, 0, 0))? };
     }
 

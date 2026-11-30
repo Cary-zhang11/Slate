@@ -50,7 +50,6 @@ export const TABS: TabDefinition[] = [
   { id: "info", icon: "info", label: "设备信息" },
   { id: "apps", icon: "apps", label: "应用" },
   { id: "crashes", icon: "crash", label: "崩溃报告" },
-  { id: "projects", icon: "build", label: "项目构建" },
   { id: "mcp", icon: "mcp", label: "MCP" }
 ];
 

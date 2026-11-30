@@ -48,6 +48,9 @@ pub struct D3d11Presenter {
     y_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
     uv_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
     plane_size: (u32, u32),
+    /// 合成路径的目标显示矩形（客户区物理像素）。缓冲尺寸 = 视频帧尺寸，
+    /// 由 visual 缩放变换映射到这里。
+    display_rect: Option<(i32, i32, u32, u32)>,
 }
 
 impl D3d11Presenter {
@@ -80,12 +83,23 @@ impl D3d11Presenter {
     }
 
     /// 合成路径：交换链不绑定窗口，由调用方 `SetContent` 到 DComp visual。
-    ///
-    /// 沿用自建 D3D11 device：DComp 的渲染 device 只服务 DComp surface，
-    /// 交换链可来自任意 device，presenter 因此保持自包含、可在视频线程使用。
+    /// 自带 device 的版本供无合成树的单测使用；真实合成走
+    /// [`D3d11Presenter::new_composition_on_device`] 与 DComp 共用 device。
     pub fn new_composition(width: u32, height: u32) -> Result<Self, String> {
+        let (device, _) = create_device()?;
+        Self::new_composition_on_device(device, width, height)
+    }
+
+    /// 用 DComp 树的 D3D11 device 创建交换链：SetContent 不报错但跨 device
+    /// 时不保证渲染，共用 device 消除这一不确定性。
+    pub fn new_composition_on_device(
+        device: ID3D11Device,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, String> {
         check_dimensions(width, height)?;
-        let (device, context) = create_device()?;
+        let context = unsafe { device.GetImmediateContext() }
+            .map_err(|error| format!("D3D11 immediate context failed: {error}"))?;
         let desc = composition_swap_chain_desc1(width, height);
         let swap_chain1 = unsafe {
             create_factory()?
@@ -131,6 +145,7 @@ impl D3d11Presenter {
             y_plane: None,
             uv_plane: None,
             plane_size: (0, 0),
+            display_rect: None,
         })
     }
 
@@ -141,6 +156,16 @@ impl D3d11Presenter {
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
         check_dimensions(width, height)?;
+        // 合成路径：缓冲固定为视频帧尺寸，显示尺寸由 visual 缩放变换完成。
+        // 界面缩放时不 ResizeBuffers——新缓冲在下一帧到达前是空的，画面
+        // 静止时（scrcpy 只在变化时发帧）会长时间露白、跟不上边框。
+        if self.kind == PresenterKind::Composition {
+            return Ok(());
+        }
+        self.resize_buffers(width, height)
+    }
+
+    fn resize_buffers(&mut self, width: u32, height: u32) -> Result<(), String> {
         if width == self.width && height == self.height {
             return Ok(());
         }
@@ -243,6 +268,15 @@ impl D3d11Presenter {
             return Err(format!("nv12 frame dimensions invalid: {width}x{height}"));
         }
         self.ensure_pipeline()?;
+        if self.kind == PresenterKind::Composition
+            && (self.width != width || self.height != height)
+        {
+            // 合成路径缓冲跟随视频分辨率（旋转等），显示缩放由 visual 完成。
+            // 这里在呈递线程，变换改动需立即提交，否则要等下一次界面同步。
+            self.resize_buffers(width, height)?;
+            self.apply_display_transform()?;
+            composition_shared::commit()?;
+        }
         self.ensure_render_target()?;
         self.ensure_planes(width, height)?;
 
@@ -455,9 +489,26 @@ impl crate::presenter::VideoPresenter for D3d11Presenter {
         if self.kind != PresenterKind::Composition {
             return Ok(());
         }
+        self.display_rect = Some((x, y, width, height));
+        self.apply_display_transform()
+    }
+}
+
+impl D3d11Presenter {
+    /// 把固定尺寸的视频缓冲映射到目标显示矩形：offset 定位 + 缩放变换 +
+    /// 圆角裁剪，全部是合成器属性，界面缩放时立即生效、无需等新帧。
+    fn apply_display_transform(&self) -> Result<(), String> {
+        let Some((x, y, width, height)) = self.display_rect else {
+            return Ok(());
+        };
         let context = composition_shared::get()
             .ok_or_else(|| "合成树未建立（composition context missing）".to_string())?;
         let visual = context.video_visual();
+        let device = context.dcomp_device();
+        let scale_x = width as f32 / self.width.max(1) as f32;
+        let scale_y = height as f32 / self.height.max(1) as f32;
+        // 实测 DComp 偏移基准与 DOM getBoundingClientRect 一致（客户区原点），
+        // 不得再加 window/client 边框差——加了会整体右移约 8px。
         unsafe {
             visual
                 .SetOffsetX2(x as f32)
@@ -465,22 +516,52 @@ impl crate::presenter::VideoPresenter for D3d11Presenter {
             visual
                 .SetOffsetY2(y as f32)
                 .map_err(|error| format!("SetOffsetY failed: {error}"))?;
+            // 缩放/裁剪对象不是 Send，无法存进 presenter，每次瞬时创建；
+            // Set 之后 DComp 自持引用。
+            let scale = device
+                .CreateScaleTransform()
+                .map_err(|error| format!("CreateScaleTransform failed: {error}"))?;
+            scale
+                .SetScaleX2(scale_x)
+                .map_err(|error| format!("scale x: {error}"))?;
+            scale
+                .SetScaleY2(scale_y)
+                .map_err(|error| format!("scale y: {error}"))?;
+            visual
+                .SetTransform(&scale)
+                .map_err(|error| format!("video visual SetTransform failed: {error}"))?;
         }
-        // 矩形裁剪把画面限定在目标区域内：交换链 ResizeBuffers 完成前，
-        // 旧尺寸内容不得溢出到新矩形之外。IDCompositionRectangleClip 不是
-        // Send，无法存进 presenter（VideoPresenter: Send），故每次瞬时创建；
-        // SetClip 后 DComp 自持引用，句柄随作用域释放。
-        let clip = unsafe { context.dcomp_device().CreateRectangleClip() }
+        // 裁剪位于 visual 本地坐标（变换前，即缓冲像素），圆角半径按缩放
+        // 反算，最终在屏幕上与页面 .dc-screen 的 21px 圆角一致。
+        let clip = unsafe { device.CreateRectangleClip() }
             .map_err(|error| format!("CreateRectangleClip failed: {error}"))?;
+        let radius_x = 21.0 / scale_x.max(0.01);
+        let radius_y = 21.0 / scale_y.max(0.01);
         unsafe {
             clip.SetLeft2(0.0)
                 .map_err(|error| format!("clip left: {error}"))?;
             clip.SetTop2(0.0)
                 .map_err(|error| format!("clip top: {error}"))?;
-            clip.SetRight2(width as f32)
+            clip.SetRight2(self.width as f32)
                 .map_err(|error| format!("clip right: {error}"))?;
-            clip.SetBottom2(height as f32)
+            clip.SetBottom2(self.height as f32)
                 .map_err(|error| format!("clip bottom: {error}"))?;
+            clip.SetTopLeftRadiusX2(radius_x)
+                .map_err(|error| format!("clip top-left radius x: {error}"))?;
+            clip.SetTopLeftRadiusY2(radius_y)
+                .map_err(|error| format!("clip top-left radius y: {error}"))?;
+            clip.SetTopRightRadiusX2(radius_x)
+                .map_err(|error| format!("clip top-right radius x: {error}"))?;
+            clip.SetTopRightRadiusY2(radius_y)
+                .map_err(|error| format!("clip top-right radius y: {error}"))?;
+            clip.SetBottomLeftRadiusX2(radius_x)
+                .map_err(|error| format!("clip bottom-left radius x: {error}"))?;
+            clip.SetBottomLeftRadiusY2(radius_y)
+                .map_err(|error| format!("clip bottom-left radius y: {error}"))?;
+            clip.SetBottomRightRadiusX2(radius_x)
+                .map_err(|error| format!("clip bottom-right radius x: {error}"))?;
+            clip.SetBottomRightRadiusY2(radius_y)
+                .map_err(|error| format!("clip bottom-right radius y: {error}"))?;
             visual
                 .SetClip(&clip)
                 .map_err(|error| format!("video visual SetClip failed: {error}"))?;

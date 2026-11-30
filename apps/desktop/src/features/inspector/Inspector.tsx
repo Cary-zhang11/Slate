@@ -9,7 +9,12 @@ import {
 } from "../../consoleState";
 import { readCapabilities, type CapabilityView } from "../../hooks/useCapabilities";
 import { listDeviceAppsDetailed, readDeviceInfo, type DeviceAppEntry, type DeviceInfoView } from "../../hooks/useDevices";
-import { NATIVE_SCRCPY_SERVER } from "../../hooks/useMedia";
+import {
+  NATIVE_SCRCPY_SERVER,
+  getRendererPreference,
+  setRendererPreference,
+  type RendererPreference
+} from "../../hooks/useMedia";
 import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../hooks/useAppControl";
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
@@ -28,6 +33,18 @@ export function Inspector({ state, dispatch }: Props) {
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
   const [tools, setTools] = useState<ToolManifestView | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
+  const [rendererPreference, setRendererPreferenceState] = useState<RendererPreference>(() =>
+    window.localStorage.getItem("slate.native") === "1" ? "composition" : "web"
+  );
+  const [rendererRestartNotice, setRendererRestartNotice] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getRendererPreference().then(value => {
+      if (!cancelled) setRendererPreferenceState(value);
+    });
+    return () => { cancelled = true; };
+  }, []);
   const [deviceApps, setDeviceApps] = useState<DeviceAppEntry[] | null>(null);
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState<string | null>(null);
@@ -285,6 +302,27 @@ export function Inspector({ state, dispatch }: Props) {
   const settingsPane = () => (
     <>
     <div className="dc-group">
+      <div className="dc-row">
+        <label htmlFor="dc-renderer">投屏模式</label>
+        <select
+          id="dc-renderer"
+          value={rendererPreference}
+          onChange={event => {
+            const next = event.target.value as RendererPreference;
+            setRendererPreferenceState(next);
+            void setRendererPreference(next);
+            setRendererRestartNotice(true);
+          }}
+        >
+          <option value="web">Web 模式（WebCodecs）</option>
+          <option value="composition">原生合成（DirectComposition）</option>
+        </select>
+      </div>
+      {rendererRestartNotice && (
+        <div className="dc-row">
+          <span className="dc-hint">切换后需重启应用生效（合成树只能在启动时建立）</span>
+        </div>
+      )}
       <div className="dc-row">
         <label htmlFor="dc-appearance">外观</label>
         <select

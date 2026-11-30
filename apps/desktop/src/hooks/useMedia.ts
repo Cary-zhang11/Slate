@@ -212,6 +212,34 @@ export type RendererMode =
   | "nativeComposition"
   | "webCodecsFallback";
 
+export type RendererPreference = "web" | "composition";
+
+export async function getRendererPreference(): Promise<RendererPreference> {
+  try {
+    const value = await invoke<string>("device_console_get_renderer_preference");
+    return value === "composition" ? "composition" : "web";
+  } catch {
+    return window.localStorage.getItem("slate.native") === "1" ? "composition" : "web";
+  }
+}
+
+/// 设置面板选择：后端写启动配置（合成树只能在进程启动时建立），
+/// 前端同步 slate.native，刷新后即可走对应的视频/操作路径。
+export async function setRendererPreference(
+  preference: RendererPreference
+): Promise<boolean> {
+  window.localStorage.setItem(
+    "slate.native",
+    preference === "composition" ? "1" : "0"
+  );
+  try {
+    await invoke("device_console_set_renderer_preference", { mode: preference });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function getRendererMode(): Promise<RendererMode> {
   try {
     return await invoke<RendererMode>("device_console_get_renderer_mode");

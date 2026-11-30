@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
@@ -28,16 +29,21 @@ use device_console_host_windows::scrcpy_protocol::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
-use windows_sys::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, LoadCursorW, RegisterClassW,
-    SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOVE,
-    WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE, WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect,
+    LoadCursorW,
+    RegisterClassW, SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOVE, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE,
+    WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
@@ -58,9 +64,34 @@ pub enum RendererMode {
 fn renderer_mode_from_env(value: Option<String>) -> RendererMode {
     match value.as_deref() {
         Some("composition") => RendererMode::NativeComposition,
-        Some("webcodecs") | Some("webcodecs-fallback") => RendererMode::WebCodecsFallback,
+        Some("web") | Some("webcodecs") | Some("webcodecs-fallback") => {
+            RendererMode::WebCodecsFallback
+        }
         _ => RendererMode::NativePrimary,
     }
+}
+
+/// 设置面板选择的持久化文件。启动早期（run() 开头）还没有 AppHandle，
+/// 所以用用户目录下的小文件；环境变量保留为开发/测试入口。
+fn renderer_preference_path() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    home.join(".slate-renderer-mode")
+}
+
+fn renderer_preference() -> Option<String> {
+    let value = std::fs::read_to_string(renderer_preference_path())
+        .ok()?
+        .trim()
+        .to_ascii_lowercase();
+    matches!(value.as_str(), "web" | "composition").then_some(value)
+}
+
+/// 设置面板选择优先于环境变量；没有设置文件时仍可用环境变量启动。
+fn effective_renderer_value() -> Option<String> {
+    renderer_preference().or_else(|| std::env::var("DEVICE_CONSOLE_RENDERER").ok())
 }
 
 /// 原生视频管线（H.264 解码 + presenter 直呈）：popup 与合成两种落点共用。
@@ -79,7 +110,7 @@ pub fn composition_requested(value: Option<&str>) -> bool {
 
 /// 在 `run()` 开头调用：按环境变量打开合成模式，wry 创建主窗 webview 时惰性建树。
 pub fn enable_composition_from_env() -> bool {
-    let requested = composition_requested(std::env::var("DEVICE_CONSOLE_RENDERER").ok().as_deref());
+    let requested = composition_requested(effective_renderer_value().as_deref());
     if requested {
         composition_shared::enable();
     }
@@ -87,7 +118,9 @@ pub fn enable_composition_from_env() -> bool {
 }
 
 pub fn initialize_renderer_mode_from_env(state: &NativeSurfaceState) {
-    let mode = renderer_mode_from_env(std::env::var("DEVICE_CONSOLE_RENDERER").ok());
+    let value = effective_renderer_value();
+    let mode = renderer_mode_from_env(value.clone());
+    diag_log(&format!("RENDERER init from {value:?} -> {mode:?}"));
     if let Ok(mut guard) = state.renderer_mode.lock() {
         *guard = mode;
     }
@@ -570,6 +603,12 @@ fn diag_log(message: &str) {
         .unwrap_or(0);
     let line = format!("[{secs}] {message}\n");
     let path = std::env::temp_dir().join("slate-mirror-diag.log");
+    // 长会话防止日志无限增长（现在每次 STATS 2 秒一条）：超过 2MB 截断重来。
+    if let Ok(metadata) = std::fs::metadata(&path) {
+        if metadata.len() > 2 * 1024 * 1024 {
+            let _ = std::fs::write(&path, "");
+        }
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -593,10 +632,15 @@ fn send_control_bytes(control: &Arc<Mutex<Option<TcpStream>>>, bytes: &[u8]) -> 
         Ok(()) => "ok".to_string(),
         Err(error) => format!("ERR {error}"),
     };
-    diag_log(&format!(
-        "CTRL TX type={kind} len={} {outcome}",
-        bytes.len()
-    ));
+    // 每条控制消息（触摸 move 每秒数百次）同步写文件+终端会随操作累积拖慢
+    // 输入路径；默认关闭，只有显式开启 SLATE_DIAG_CTRL 才记录。
+    if std::env::var_os("SLATE_DIAG_CTRL").is_some() {
+        diag_log(&format!(
+            "CTRL TX type={kind} len={} {outcome}",
+            bytes.len()
+        ));
+    }
+    let _ = kind;
     result.map_err(|error| format!("write control message failed: {error}"))
 }
 
@@ -1119,8 +1163,10 @@ fn run_native_stream(
         let present_stop = pipeline_stop.clone();
         let present_fatal = pipeline_fatal.clone();
         let present_presented = presented_frames.clone();
+        let present_app = app.clone();
         thread::spawn(move || {
             let mut last_seq = 0u64;
+            let mut first_frame_emitted = false;
             loop {
                 let frame = {
                     let (lock, cvar) = &*present_latest;
@@ -1162,6 +1208,12 @@ fn run_native_stream(
                 match result {
                     Ok(()) => {
                         present_presented.fetch_add(1, Ordering::Relaxed);
+                        // 第一帧进了交换链才打开页面透明洞：此前洞后面是桌面，
+                        // 启动瞬间会闪出终端/桌面内容。
+                        if !first_frame_emitted {
+                            first_frame_emitted = true;
+                            let _ = present_app.emit("native-video-first-frame", ());
+                        }
                     }
                     Err(error) => {
                         diag_log(&format!("PRESENT failed: {error}"));
@@ -1258,6 +1310,11 @@ fn run_native_stream(
                 read_per_sec,
             },
         );
+        diag_log(&format!(
+            "STATS packets={packets} decoded={} presented={} dropped={dropped} read_p95={read_p95_ms:.1}ms emit_p95={emit_p95_ms:.1}ms reads/s={read_per_sec:.1}",
+            decoded_frames.load(Ordering::Relaxed),
+            presented_frames.load(Ordering::Relaxed)
+        ));
     };
 
     loop {
@@ -1374,17 +1431,6 @@ fn run_native_stream(
         if packet.key_frame {
             key_frames += 1;
         }
-        if packet_count <= 3 || packet_count % 100 == 0 {
-            eprintln!(
-                "native packet {packet_count}: config={} key={} size={} decoded={} presented={}",
-                packet.config,
-                packet.key_frame,
-                packet.size,
-                decoded_frames.load(Ordering::Relaxed),
-                presented_frames.load(Ordering::Relaxed)
-            );
-        }
-
         if std::env::var_os("SLATE_DUMP_H264").is_some() {
             let name = if packet.config {
                 Some("config.bin".to_string())
@@ -1677,7 +1723,8 @@ fn create_composition_surface(
             context.parent_hwnd()
         ));
     }
-    let mut presenter = D3d11Presenter::new_composition(width, height)?;
+    let mut presenter =
+        D3d11Presenter::new_composition_on_device(context.d3d_device().clone(), width, height)?;
     presenter.attach()?;
     presenter.set_rect(x, y, width, height)?;
     context.commit()?;
@@ -2289,6 +2336,28 @@ pub fn device_console_native_release_inputs(
     ))
 }
 
+/// 当前生效的启动模式（设置文件优先，其次环境变量），供设置面板回显。
+#[tauri::command]
+pub fn device_console_get_renderer_preference() -> String {
+    match effective_renderer_value().as_deref() {
+        Some("composition") => "composition",
+        _ => "web",
+    }
+    .to_string()
+}
+
+/// 设置面板：持久化渲染模式选择，下次启动生效（合成树只能在进程启动时建立）。
+#[tauri::command]
+pub fn device_console_set_renderer_preference(mode: String) -> Result<(), String> {
+    let value = match mode.as_str() {
+        "web" => "web",
+        "composition" => "composition",
+        _ => return Err(format!("unsupported renderer preference: {mode}")),
+    };
+    std::fs::write(renderer_preference_path(), value)
+        .map_err(|error| format!("保存渲染模式设置失败: {error}"))
+}
+
 #[tauri::command]
 pub fn device_console_get_renderer_mode(
     state: tauri::State<'_, NativeSurfaceState>,
@@ -2300,11 +2369,60 @@ pub fn device_console_get_renderer_mode(
         .map_err(|_| "renderer mode lock failed".to_string())
 }
 
+/// 标题栏拖动请求。合成模式下鼠标消息不进主窗（WebView2 有自己的输入目标），
+/// Windows 模态拖动自然失效；这里按住左键期间直接轮询光标并移动主窗。
+/// 返回 true 表示已接管，否则前端走 tao startDragging。
+#[tauri::command]
+pub fn device_console_report_drag(app: AppHandle) -> bool {
+    diag_log("DRAG request from titlebar");
+    // 不依赖合成树是否建好：WebView2 首屏初始化期间点击尚未进入 DOM，
+    // 一旦进入 DOM 就能立即走这条原生移窗路径，不再走 tao 的模态拖动。
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let hwnd_raw = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let hwnd = hwnd_raw as HWND;
+        unsafe {
+            let mut start = POINT::default();
+            let mut rect = RECT::default();
+            if GetCursorPos(&mut start) == 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+                return;
+            }
+            let (start_x, start_y) = (start.x, start.y);
+            let (win_x, win_y) = (rect.left, rect.top);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline
+                && (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0
+            {
+                let mut cursor = POINT::default();
+                if GetCursorPos(&mut cursor) != 0 {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        win_x + cursor.x - start_x,
+                        win_y + cursor.y - start_y,
+                        0,
+                        0,
+                        0x0001 | 0x0004 | 0x0010, // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+                    );
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        }
+    });
+    true
+}
+
 #[tauri::command]
 pub fn device_console_set_renderer_mode(
     state: tauri::State<'_, NativeSurfaceState>,
     mode: RendererMode,
 ) -> Result<RendererMode, String> {
+    diag_log(&format!("RENDERER set_renderer_mode({mode:?})"));
     let mut guard = state
         .renderer_mode
         .lock()

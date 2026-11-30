@@ -49,16 +49,6 @@ pub fn device_console_list_devices() -> Result<Vec<DeviceView>, String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let devices = parse_adb_devices(&stdout);
 
-    eprintln!(
-        "device discovery: {} device(s) -> {}",
-        devices.len(),
-        devices
-            .iter()
-            .map(|device| format!("{}={}", device.serial(), device.state().label()))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-
     Ok(devices
         .into_iter()
         .map(|device| DeviceView {

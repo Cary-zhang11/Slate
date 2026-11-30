@@ -18,12 +18,25 @@ const appWindow = getCurrentWindow();
 const startTitlebarDrag = (event: MouseEvent<HTMLElement>) => {
   const target = event.target as HTMLElement;
   if (target.closest("button, select, input, a")) return;
-  void appWindow.startDragging();
+  void invoke<boolean>("device_console_report_drag")
+    .then(handled => {
+      if (!handled) void appWindow.startDragging();
+    })
+    .catch(() => void appWindow.startDragging());
+};
+
+const toggleMaximizeFromTitlebar = (event: MouseEvent<HTMLElement>) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("button, select, input, a")) return;
+  void appWindow.toggleMaximize();
 };
 
 export default function App() {
   const [state, dispatch] = useReducer(consoleReducer, initialState);
   const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
+  // WebView2 冷启动期间点击无法进入 DOM；首屏挂载后先显示加载提示，
+  // 状态读取完成且至少 600ms 再撤掉，避免用户对着未就绪的界面操作。
+  const [booting, setBooting] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -62,9 +75,19 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    readAppStatus().then(value => {
-      if (!cancelled) setStatus(value);
-    });
+    const started = performance.now();
+    const finishBoot = () => {
+      const wait = Math.max(0, 600 - (performance.now() - started));
+      window.setTimeout(() => {
+        if (!cancelled) setBooting(false);
+      }, wait);
+    };
+    readAppStatus()
+      .then(value => {
+        if (!cancelled) setStatus(value);
+        finishBoot();
+      })
+      .catch(finishBoot);
     return () => {
       cancelled = true;
     };
@@ -85,7 +108,7 @@ export default function App() {
       data-motion={state.motion ? "reduce" : "normal"}
       style={{ zoom: state.scale / 100 }}
     >
-      <div className="dc-systembar" onMouseDown={startTitlebarDrag}>
+      <div className="dc-systembar" onMouseDown={startTitlebarDrag} onDoubleClick={toggleMaximizeFromTitlebar} title="双击最大化 / 还原">
         <div className="dc-brand">
           <span className="dc-lights" aria-hidden="true"><i /><i /><i /></span>
           <span aria-hidden="true">▦</span>
@@ -113,6 +136,13 @@ export default function App() {
         <span data-feedback aria-live="polite">{state.feedback}</span>
         <span data-magnification>{state.zoom === 1 ? "适应窗口" : `${Math.round(state.zoom * 100)}%`}</span>
       </div>
+
+      {booting && (
+        <div className="dc-boot-overlay" role="status" aria-live="polite">
+          <strong>正在加载控制台…</strong>
+          <span>正在连接设备与工作台</span>
+        </div>
+      )}
     </div>
   );
 }

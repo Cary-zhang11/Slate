@@ -1,9 +1,11 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type Dispatch,
-  type PointerEvent as ReactPointerEvent
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { type ConsoleAction, type ConsoleState } from "../../consoleState";
@@ -57,6 +59,22 @@ const USE_NATIVE_RENDERER = (() => {
 // 等）下不乘 devicePixelRatio 会导致覆盖层位置/尺寸偏差。
 const dprScale = (value: number) => Math.round(value * (window.devicePixelRatio || 1));
 
+// DirectComposition 合成模式：视频在主窗合成树下层，需在页面根元素挖出与视频
+// 对齐的矩形透明洞（见 styles.css body.dc-composition-video）。传 null 摘除。
+const updateVideoHole = (rect: { left: number; top: number; width: number; height: number } | null) => {
+  const body = document.body;
+  if (!rect) {
+    body.classList.remove("dc-composition-video");
+    return;
+  }
+  body.classList.add("dc-composition-video");
+  // 洞挖在未缩放的 body 上，getBoundingClientRect 的视口坐标可直接使用。
+  body.style.setProperty("--dc-video-x", `${Math.round(rect.left)}px`);
+  body.style.setProperty("--dc-video-y", `${Math.round(rect.top)}px`);
+  body.style.setProperty("--dc-video-w", `${Math.round(rect.width)}px`);
+  body.style.setProperty("--dc-video-h", `${Math.round(rect.height)}px`);
+};
+
 // 物理键盘 → Android keycode（scrcpy 控制协议）。未列出的单字符走 inject text / 剪贴板粘贴。
 const ANDROID_KEY_MAP: Record<string, number> = {
   Enter: 66,
@@ -86,6 +104,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
   const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
+  // pointermove 可能远超 60Hz，逐事件发 IPC+TCP 会堆积。按帧合并、去重，
+  // 只在每帧发最后一个点；UP/DOWN 前冲刷，保证手势顺序完整。
+  const movePointRef = useRef<{ x: number; y: number } | null>(null);
+  const moveRafRef = useRef(0);
+  // 拖动结束时 Android 会用最后几个事件算速度：若最后一个 move 与 UP 紧挨着
+  // 发出，快速轻扫会被判成 fling，页面一下子滑到底。抬手前停顿 120ms 并补一个
+  // 原地 move，把速度压到 0，滑动多少就停多少。
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const dragMovedRef = useRef(false);
+  const touchActiveRef = useRef(false);
+  const settlePointRef = useRef<{ x: number; y: number } | null>(null);
+  const settleTimerRef = useRef(0);
+  // 触控板一个手势会产生几十个 wheel 事件，逐个注入会把页面直接滑到底。
+  // 按帧累加 delta，每帧最多注入一次，并限制单次幅度。
+  const wheelRef = useRef({ x: 0, y: 0, point: null as { x: number; y: number } | null });
+  const wheelRafRef = useRef(0);
+  // 合成模式的透明洞要等第一帧呈递后再打开，避免启动瞬间露出桌面。
+  const pendingHoleRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const serialRef = useRef<string | null>(null);
   // 断流自动重连：attempts 计数（流存活 8s 后重置），embedRef 指向最新
   // embedRealDevice，避免事件监听闭包捕获旧渲染的函数。
@@ -187,10 +223,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
         }
         if (surface) {
           await resizeNativeSurface(x, y, width, height);
+          // 真合成（非回落 popup）才准备挖洞：popup 弹窗在页面之上，挖洞会透视桌面。
+          // 等第一帧呈递事件再真正打开，避免启动瞬间露出桌面。
+          if (renderer === "D3D11-DComp") pendingHoleRef.current = rect;
           stream = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER);
         }
       }
       if (!stream) {
+        pendingHoleRef.current = null;
+        updateVideoHole(null);
         await destroyNativeSurface();
       }
     }
@@ -245,8 +286,27 @@ export function MirrorPanel({ state, dispatch }: Props) {
   embedRef.current = embedRealDevice;
 
   const stopRealDevice = async () => {
+    if (moveRafRef.current) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = 0;
+    }
+    movePointRef.current = null;
+    if (wheelRafRef.current) {
+      window.cancelAnimationFrame(wheelRafRef.current);
+      wheelRafRef.current = 0;
+    }
+    wheelRef.current = { x: 0, y: 0, point: null };
+    if (settleTimerRef.current) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = 0;
+    }
+    dragStartRef.current = null;
+    dragMovedRef.current = false;
+    settlePointRef.current = null;
+    touchActiveRef.current = false;
     detachVideoRef.current?.();
     detachVideoRef.current = null;
+    updateVideoHole(null);
     const streamStopped = await stopNativeScrcpy();
     // 返回 false 只表示当前没有原生 surface（WebCodecs 模式恒为如此），不是失败。
     await destroyNativeSurface();
@@ -358,12 +418,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
     }
   };
 
-  const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
+  const injectPoint = async (action: "down" | "move" | "up", point: { x: number; y: number }) => {
     if (!embedded) return;
-    event.preventDefault();
-    // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
-    const point = nativePoint(event, action !== "down");
-    if (!point) return;
     const ok = await nativeTouch(action, point.x, point.y, 0);
     if (!ok) {
       // 控制通道已断/未连接时继续点击毫无意义：复位到未投屏态，提示重新投屏。
@@ -380,6 +436,90 @@ export function MirrorPanel({ state, dispatch }: Props) {
         feedback(`设备触摸注入失败 · ${lastNativeError}`);
       }
     }
+  };
+
+  const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
+    const point = nativePoint(event, action !== "down");
+    if (point) await injectPoint(action, point);
+  };
+
+  const flushMove = () => {
+    if (moveRafRef.current) {
+      window.cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = 0;
+    }
+    const point = movePointRef.current;
+    movePointRef.current = null;
+    if (point) void injectPoint("move", point);
+  };
+
+  const queueMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const point = nativePoint(event, true);
+    if (!point) return;
+    // 只保留最新点：同一帧内多次 pointermove 只发一次，避免 IPC/TCP 队列堆积。
+    const start = dragStartRef.current;
+    if (start && Math.hypot(point.x - start.x, point.y - start.y) > 4) {
+      dragMovedRef.current = true;
+    }
+    movePointRef.current = point;
+    if (!moveRafRef.current) {
+      moveRafRef.current = window.requestAnimationFrame(() => {
+        moveRafRef.current = 0;
+        const pending = movePointRef.current;
+        movePointRef.current = null;
+        if (pending) void injectPoint("move", pending);
+      });
+    }
+  };
+
+  // 抬手：拖动过则先停顿并补一个原地 move，抑制 Android fling；纯点击立即 UP。
+  const finishTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!touchActiveRef.current) return;
+    touchActiveRef.current = false;
+    const point = nativePoint(event, true);
+    flushMove();
+    const moved = dragMovedRef.current;
+    dragStartRef.current = null;
+    dragMovedRef.current = false;
+    if (moved && point) {
+      settlePointRef.current = point;
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = 0;
+        const settled = settlePointRef.current;
+        settlePointRef.current = null;
+        if (!settled) return;
+        // 必须串行：UP 先于原地 MOVE 到达会让速度计算仍然看到旧轨迹。
+        void injectPoint("move", settled).then(() => injectPoint("up", settled));
+      }, 120);
+    } else {
+      void sendTouch("up", event);
+    }
+  };
+
+  // 滚轮按帧合并：deltaMode 归一化到像素，每帧最多一次注入，单次封顶 100px
+  // （恰好一个标准滚轮档），避免触控板连续事件让页面瞬间滑到底。
+  const queueWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
+    if (!embedded) return;
+    event.preventDefault();
+    const point = nativePoint(event);
+    if (!point) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 600 : 1;
+    wheelRef.current.x += event.deltaX * unit;
+    wheelRef.current.y += event.deltaY * unit;
+    wheelRef.current.point = point;
+    if (wheelRafRef.current) return;
+    wheelRafRef.current = window.requestAnimationFrame(() => {
+      wheelRafRef.current = 0;
+      const { x, y, point: target } = wheelRef.current;
+      wheelRef.current = { x: 0, y: 0, point: null };
+      if (!target || (x === 0 && y === 0)) return;
+      // 向下滚 deltaY>0 → 内容下移取负，与原逐事件实现保持一致。
+      const clamp = (value: number) => Math.max(-100, Math.min(100, -value)) / 100 * 65536;
+      void nativeScroll(target.x, target.y, clamp(x), clamp(y));
+    });
   };
 
   const tapKey = async (keycode: number, label: string, onOk?: () => void) => {
@@ -487,16 +627,22 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 原生覆盖层与页面元素是两棵窗口树，布局一变就错位。除依赖变化外，持续
   // 监听画布尺寸（ResizeObserver）、滚动与窗口 resize，rAF 节流同步覆盖层
   // 位置。React 状态未捕获的布局变化（侧栏折叠动画、容器滚动等）也能跟随。
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!embedded || !USE_NATIVE_RENDERER) return;
     const target = screenRef.current;
     if (!target) return;
     let raf = 0;
     let lastKey = "";
+    const applyHole = (rect: DOMRect) => {
+      if (document.body.classList.contains("dc-composition-video")) {
+        updateVideoHole(rect);
+      }
+    };
     const sync = () => {
       raf = 0;
       const rect = target.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+      applyHole(rect);
       const x = dprScale(rect.left);
       const y = dprScale(rect.top);
       const width = dprScale(rect.width);
@@ -510,19 +656,51 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const schedule = () => {
       if (!raf) raf = window.requestAnimationFrame(sync);
     };
+    // transform 过渡（放大/缩小）和整页 zoom 变化不会触发 ResizeObserver，
+    // 只同步一次会停在动画起点。布局状态变化后逐帧跟随，直到连续稳定
+    // 若干帧或超过 600ms。
+    let settleRaf = 0;
+    const settle = () => {
+      const deadline = performance.now() + 600;
+      let stableFrames = 0;
+      let previous = "";
+      const tick = () => {
+        settleRaf = 0;
+        const rect = target.getBoundingClientRect();
+        const key = `${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.width.toFixed(1)},${rect.height.toFixed(1)}`;
+        stableFrames = key === previous ? stableFrames + 1 : 0;
+        previous = key;
+        sync();
+        if (stableFrames < 3 && performance.now() < deadline) {
+          settleRaf = window.requestAnimationFrame(tick);
+        }
+      };
+      if (settleRaf) window.cancelAnimationFrame(settleRaf);
+      settleRaf = window.requestAnimationFrame(tick);
+    };
+    // 布局状态变化时绘制前先对齐透明洞；后端视频位置随后异步跟随。
+    applyHole(target.getBoundingClientRect());
     schedule();
+    settle();
     const observer = new ResizeObserver(schedule);
     observer.observe(target);
+    const phone = target.closest(".dc-phone");
+    phone?.addEventListener("transitionend", settle);
     window.addEventListener("resize", schedule);
     // 捕获阶段监听任意容器的 scroll（页面内滚动容器不止 window）。
     window.addEventListener("scroll", schedule, true);
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
+      if (settleRaf) window.cancelAnimationFrame(settleRaf);
       observer.disconnect();
+      phone?.removeEventListener("transitionend", settle);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
     };
-  }, [embedded, state.zoom, state.rotated]);
+  // sideHidden/inspectorHidden/scale 必须进依赖：左右栏显隐、整页缩放
+  // 可能只改变画面位置、不改变尺寸，ResizeObserver 不会触发，视频与透明洞
+  // 会留在旧位置。
+  }, [embedded, state.zoom, state.rotated, state.sideHidden, state.inspectorHidden, state.scale]);
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 
@@ -556,6 +734,22 @@ export function MirrorPanel({ state, dispatch }: Props) {
       window.clearTimeout(reconnectRef.current.resetTimer);
     };
   }, []);
+
+  // 后端第一帧真正呈递后才打开透明洞；popup 模式不会收到该事件。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    void listen("native-video-first-frame", () => {
+      if (!pendingHoleRef.current) return;
+      updateVideoHole(pendingHoleRef.current);
+      pendingHoleRef.current = null;
+    }).then(fn => {
+      unlisten = fn;
+    });
+    return () => unlisten?.();
+  }, []);
+
+  // 卸载兜底：摘除页面透明洞（正常停止路径已处理，这里防组件被直接卸载）。
+  useEffect(() => () => updateVideoHole(null), []);
 
   // 投屏中手机框宽高比跟随真实视频（设备旋转后自动横屏），避免横屏画面被竖框拉伸。
   const videoLandscape = !!videoSession && videoSession.width > videoSession.height;
@@ -609,38 +803,40 @@ export function MirrorPanel({ state, dispatch }: Props) {
               }}
               onPointerDown={(event) => {
                 event.currentTarget.setPointerCapture(event.pointerId);
+                // 上一次抬手的 120ms 停顿内又按下：先把旧手势收尾，避免 DOWN/UP 交错。
+                if (settleTimerRef.current) {
+                  window.clearTimeout(settleTimerRef.current);
+                  settleTimerRef.current = 0;
+                  const pending = settlePointRef.current;
+                  settlePointRef.current = null;
+                  if (pending) void injectPoint("up", pending);
+                }
+                dragStartRef.current = nativePoint(event);
+                dragMovedRef.current = false;
+                touchActiveRef.current = true;
                 void sendTouch("down", event);
               }}
               onPointerMove={(event) => {
                 // 用 pointercapture 下 buttons 可能为 0（某些设备/触控板），
                 // 改判"是否处于按下状态"而不是严格等 1，避免拖动突然中断丢 UP 之外的空转。
                 if (event.buttons === 0 && event.pressure === 0) return;
-                void sendTouch("move", event);
+                queueMove(event);
               }}
               onPointerUp={(event) => {
-                void sendTouch("up", event);
+                finishTouch(event);
                 if (event.currentTarget.hasPointerCapture(event.pointerId)) {
                   event.currentTarget.releasePointerCapture(event.pointerId);
                 }
               }}
               onPointerCancel={(event) => {
-                void sendTouch("up", event);
+                finishTouch(event);
               }}
               onLostPointerCapture={(event) => {
                 // 窗口失焦/指针被系统收走时不会触发 pointerup，必须补发 UP，
                 // 否则设备端手指永远按着，之后完全无法触屏。
-                void sendTouch("up", event);
+                finishTouch(event);
               }}
-              onWheel={(event) => {
-                if (!embedded) return;
-                event.preventDefault();
-                const point = nativePoint(event);
-                if (!point) return;
-                // 滚轮位移转 16.16 定点数；向下滚 deltaY>0 → 内容下移取负。
-                const vscroll = Math.max(-1, Math.min(1, -event.deltaY / 100)) * 65536;
-                const hscroll = Math.max(-1, Math.min(1, -event.deltaX / 100)) * 65536;
-                void nativeScroll(point.x, point.y, hscroll, vscroll);
-              }}
+              onWheel={queueWheel}
               onContextMenu={(event) => {
                 if (!embedded) return;
                 event.preventDefault();

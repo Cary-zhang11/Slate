@@ -41,6 +41,12 @@ impl CompositionContext {
         &self.dcomp_device
     }
 
+    /// DComp 设备背后的 D3D11 device。交换链用它创建，保证 SetContent
+    /// 的内容与合成树同源（跨 device 的交换链 SetContent 不报错但可能不渲染）。
+    pub fn d3d_device(&self) -> &ID3D11Device {
+        &self._d3d_device
+    }
+
     /// 视频交换链挂载点（下层）。
     pub fn video_visual(&self) -> &IDCompositionVisual {
         &self.video_visual
