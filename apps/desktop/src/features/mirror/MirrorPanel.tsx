@@ -746,6 +746,12 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 void sendTouch("up", event);
               }}
               onWheel={sendWheel}
+              // 对齐 scrcpy：右键=返回键，中键=主页键。
+              onAuxClick={(event) => {
+                if (event.button !== 1 || !embedded) return;
+                event.preventDefault();
+                void tapKey(3, "主页键");
+              }}
               onContextMenu={(event) => {
                 if (!embedded) return;
                 event.preventDefault();

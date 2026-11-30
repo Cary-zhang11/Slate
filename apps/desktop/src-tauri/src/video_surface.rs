@@ -2177,6 +2177,9 @@ pub fn device_console_native_touch(
             let _ = send_control_bytes(&state.control, &release);
         }
     }
+    // 对齐 scrcpy 虚拟手指模式（Ctrl/Shift+左键）：action_button 与 buttons
+    // 均为 0，pressure down/move=1.0、up=0。带 BUTTON_PRIMARY 会让 Android
+    // 把它当鼠标按钮事件而非手指触摸，影响桌面翻页等手势的 fling 判定。
     let message = inject_touch(
         action_value,
         pointer_id,
@@ -2185,12 +2188,8 @@ pub fn device_console_native_touch(
         width as u16,
         height as u16,
         if active { 0xffff } else { 0 },
-        if action_value == ACTION_DOWN {
-            BUTTON_PRIMARY
-        } else {
-            0
-        },
-        if active { BUTTON_PRIMARY } else { 0 },
+        0,
+        0,
     );
     send_control_or_reset(&state.control, &message)?;
     let mut touches = state
