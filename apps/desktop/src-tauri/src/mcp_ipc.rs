@@ -151,8 +151,8 @@ fn execute_tool(
         "get_mirror_stats" => Ok(json!({
             "source": "webcodecs",
             "maxSize": std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string()),
-            "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "12000000".to_string()),
-            "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "60".to_string()),
+            "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string()),
+            "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string()),
             "note": "live fps/frame-interval values are emitted via GUI diagnostics only"
         })),
         // Read-only probes: all backed by adb, no GUI state needed.

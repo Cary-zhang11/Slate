@@ -720,8 +720,8 @@ fn run_native_stream(
     let remote_jar = "/data/local/tmp/scrcpy-server-v5.0.1.jar".to_string();
     // 画质/性能参数（可用环境变量覆盖，便于 A/B 实测）：
     //   SLATE_MAX_SIZE  长边像素，默认 1280
-    //   SLATE_BIT_RATE  码率，默认 12000000
-    //   SLATE_MAX_FPS   帧率上限，默认 60
+    //   SLATE_BIT_RATE  码率，默认 16000000
+    //   SLATE_MAX_FPS   帧率上限，默认 90
     //
     // 为什么默认 1280 而不是 0（原始 1080x2340）：
     //   1) 帧率：设备编译器 c2.qti.avc.encoder 在 1080x2340 下跑不满 60fps，
@@ -736,8 +736,8 @@ fn run_native_stream(
     // 回 ACK_CLIPBOARD（中文输入依赖此路径）。
     // cleanup=false：退出时不改动设备端残留状态，避免影响后续会话。
     let max_size = std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string());
-    let bit_rate = std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "12000000".to_string());
-    let max_fps = std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "60".to_string());
+    let bit_rate = std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string());
+    let max_fps = std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string());
     let server_options = format!(
         "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true video_bit_rate={bit_rate} max_size={max_size} max_fps={max_fps} stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
     );
