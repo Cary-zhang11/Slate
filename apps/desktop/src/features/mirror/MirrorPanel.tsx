@@ -427,7 +427,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
       if (/control|not connected|write/i.test(lastNativeError)) {
         detachVideoRef.current?.();
         detachVideoRef.current = null;
+        updateVideoHole(null);
         void stopNativeScrcpy();
+        void destroyNativeSurface();
         setEmbedded(false);
         setVideoSession(null);
         setVideoStats(null);
@@ -668,7 +670,11 @@ export function MirrorPanel({ state, dispatch }: Props) {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     void listen<string>("native-video-error", ({ payload }) => {
+      // 关闭透明洞并销毁视频层，回到默认占位页——否则断开后洞仍打开，
+      // 最后一帧透过洞残留，看起来像"停在断开前的画面"。
+      updateVideoHole(null);
       void stopNativeScrcpy();
+      void destroyNativeSurface();
       setEmbedded(false);
       setVideoSession(null);
       setVideoStats(null);
