@@ -383,8 +383,9 @@ body {
   overflow: hidden;
 }
 
-/* 合成模式：视频层由后端异步定位，跟不上 CSS 过渡动画；手机框缩放改为
-   瞬时变化，避免动画期间框和视频分离。 */
+/* 合成模式投屏中：保留默认深色手机框（灰边 + 深色内衬 + 四角黑色兜底）。
+   视频层直角铺满（Rust radius=0），视觉圆角由页面洞（rx=21）决定；仅把缩放
+   改为瞬时，避免动画期间框与视频分离。 */
 body.dc-composition-video .dc-phone {
   transition: none;
 }

@@ -655,8 +655,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
     };
   // sideHidden/inspectorHidden/scale 必须进依赖：左右栏显隐、整页缩放
   // 可能只改变画面位置、不改变尺寸，ResizeObserver 不会触发，视频与透明洞
-  // 会留在旧位置。
-  }, [embedded, state.zoom, state.rotated, state.sideHidden, state.inspectorHidden, state.scale]);
+  // 会留在旧位置。videoSession 也要进：native-video-opened 后 frameAspect 才
+  // 应用、框宽高比随之变化，需重新 schedule+settle 用稳定后的矩形，否则开启
+  // 投屏瞬间视频矩形偏窄、左右露白（手动缩放窗口才被修正）。
+  }, [embedded, state.zoom, state.rotated, state.sideHidden, state.inspectorHidden, state.scale, videoSession]);
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 

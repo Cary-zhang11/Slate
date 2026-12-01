@@ -531,12 +531,11 @@ impl D3d11Presenter {
                 .SetTransform(&scale)
                 .map_err(|error| format!("video visual SetTransform failed: {error}"))?;
         }
-        // 裁剪位于 visual 本地坐标（变换前，即缓冲像素），圆角半径按缩放
-        // 反算，最终在屏幕上与页面 .dc-screen 的 21px 圆角一致。
+        // 方案B：直角矩形，视频层不做圆角裁剪（圆角对齐问题随之消除）。
         let clip = unsafe { device.CreateRectangleClip() }
             .map_err(|error| format!("CreateRectangleClip failed: {error}"))?;
-        let radius_x = 21.0 / scale_x.max(0.01);
-        let radius_y = 21.0 / scale_y.max(0.01);
+        let radius_x = 0.0;
+        let radius_y = 0.0;
         unsafe {
             clip.SetLeft2(0.0)
                 .map_err(|error| format!("clip left: {error}"))?;
