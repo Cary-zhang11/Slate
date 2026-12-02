@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type Dispatch,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent
@@ -141,6 +142,11 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // embedRealDevice，避免事件监听闭包捕获旧渲染的函数。
   const reconnectRef = useRef({ attempts: 0, timer: 0, resetTimer: 0 });
   const embedRef = useRef<() => Promise<void>>(async () => {});
+  // 用户手动停止投屏的设备序列号：阻止"停止后又被自动投屏拉起"，改选别台设备时失效。
+  const manualStopRef = useRef<string | null>(null);
+  // 最近一次下发给后端的表面矩形（x,y,w,h 字符串），布局同步 effect 与强制
+  // 重同步共用：矩形未变时不重复 resizeNativeSurface，避免多余 ResizeBuffers。
+  const surfaceKeyRef = useRef("");
   const [embedded, setEmbedded] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
@@ -299,7 +305,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
   };
   embedRef.current = embedRealDevice;
 
-  const stopRealDevice = async () => {
+  // manual=true 表示用户主动点停（区别于切设备时的程序化停流）：记住该设备，
+  // 自动投屏 effect 不再拉起它，直到用户改选别的设备。
+  const stopRealDevice = async (manual = false) => {
     detachVideoRef.current?.();
     detachVideoRef.current = null;
     updateVideoHole(null);
@@ -308,6 +316,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     await destroyNativeSurface();
     pushEvent("stop_mirror", serialRef.current ?? "已断开", "实时");
     setEmbedded(false);
+    if (manual) manualStopRef.current = serialRef.current;
     serialRef.current = null;
     setVideoSession(null);
     setVideoStats(null);
@@ -336,6 +345,16 @@ export function MirrorPanel({ state, dispatch }: Props) {
         switchingRef.current = false;
       }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.selectedSerial, embedded]);
+
+  // 设备连接/选中后默认自动开始投屏，无需再点"启动投屏"按钮。
+  // 例外：用户手动停止过的设备不自动拉起（manualStopRef），改选另一台设备时恢复自动投屏。
+  useEffect(() => {
+    const target = state.selectedSerial;
+    if (!target || embedded || embeddingRef.current || switchingRef.current) return;
+    if (manualStopRef.current === target) return;
+    void embedRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.selectedSerial, embedded]);
 
@@ -590,7 +609,6 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const target = screenRef.current;
     if (!target) return;
     let raf = 0;
-    let lastKey = "";
     const applyHole = (rect: DOMRect) => {
       if (document.body.classList.contains("dc-composition-video")) {
         updateVideoHole(rect);
@@ -607,8 +625,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
       const height = dprScale(rect.height);
       const key = `${x},${y},${width},${height}`;
       // 位置未变不打扰后端，避免高频 ResizeBuffers。
-      if (key === lastKey) return;
-      lastKey = key;
+      if (key === surfaceKeyRef.current) return;
+      surfaceKeyRef.current = key;
       void resizeNativeSurface(x, y, width, height);
     };
     const schedule = () => {
@@ -647,13 +665,41 @@ export function MirrorPanel({ state, dispatch }: Props) {
     window.addEventListener("resize", schedule);
     // 捕获阶段监听任意容器的 scroll（页面内滚动容器不止 window）。
     window.addEventListener("scroll", schedule, true);
+    // 低频轮询兜底：拖动设备列表/Inspector 分隔条这类"只平移、不改尺寸"的布局
+    // 变化不会触发 ResizeObserver，也没有对应的状态依赖，原生表面与挖洞会停在
+    // 旧位置（重影）。100ms 读一次矩形，经 surfaceKeyRef 去重，未变时零开销。
+    const poll = window.setInterval(schedule, 100);
+    // 鼠标按住期间（分隔条拖拽等）升级为逐帧跟随，拖到哪贴到哪；松手即停。
+    let dragging = false;
+    let dragRaf = 0;
+    const dragTick = () => {
+      dragRaf = 0;
+      if (!dragging) return;
+      sync();
+      dragRaf = window.requestAnimationFrame(dragTick);
+    };
+    const onPointerDown = () => {
+      if (dragging) return;
+      dragging = true;
+      if (!dragRaf) dragRaf = window.requestAnimationFrame(dragTick);
+    };
+    const onPointerUp = () => {
+      dragging = false;
+      schedule(); // 松手后补一次终态同步
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("mouseup", onPointerUp);
     return () => {
       if (raf) window.cancelAnimationFrame(raf);
       if (settleRaf) window.cancelAnimationFrame(settleRaf);
+      if (dragRaf) window.cancelAnimationFrame(dragRaf);
       observer.disconnect();
       phone?.removeEventListener("transitionend", settle);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("mouseup", onPointerUp);
+      window.clearInterval(poll);
     };
   // sideHidden/inspectorHidden/scale 必须进依赖：左右栏显隐、整页缩放
   // 可能只改变画面位置、不改变尺寸，ResizeObserver 不会触发，视频与透明洞
@@ -661,6 +707,33 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 应用、框宽高比随之变化，需重新 schedule+settle 用稳定后的矩形，否则开启
   // 投屏瞬间视频矩形偏窄、左右露白（手动缩放窗口才被修正）。
   }, [embedded, state.zoom, state.rotated, state.sideHidden, state.inspectorHidden, state.scale, videoSession]);
+
+  // 视频真实分辨率到达（native-video-opened → frameAspect 应用）后手机框宽高比
+  // 才最终确定；而启动期布局（宽高比应用、窗口适配、侧栏动画）可能超出布局
+  // effect 单次 settle 的 600ms 窗口，表面矩形会停留在偏窄的旧值、两侧露白。
+  // 这里在若干延迟点强制重同步（与布局 effect 共用 surfaceKeyRef 去重，矩形
+  // 未变时不会打扰后端），保证最终一定收敛到稳定布局的矩形。
+  useEffect(() => {
+    if (!embedded || !USE_NATIVE_RENDERER || !videoSession) return;
+    const forceSync = () => {
+      const target = screenRef.current;
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      if (document.body.classList.contains("dc-composition-video")) updateVideoHole(rect);
+      const x = dprScale(rect.left);
+      const y = dprScale(rect.top);
+      const width = dprScale(rect.width);
+      const height = dprScale(rect.height);
+      const key = `${x},${y},${width},${height}`;
+      if (key === surfaceKeyRef.current) return;
+      surfaceKeyRef.current = key;
+      void resizeNativeSurface(x, y, width, height);
+    };
+    const timers = [50, 200, 500, 1000, 1800].map(ms => window.setTimeout(forceSync, ms));
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [embedded, videoSession]);
 
   useEffect(() => () => detachVideoRef.current?.(), []);
 
@@ -687,6 +760,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
         window.clearTimeout(reconnect.timer);
         reconnect.timer = window.setTimeout(() => void embedRef.current(), 800);
       } else {
+        // 重连额度耗尽后视同手动停止：阻止自动投屏 effect 立刻又把流拉起。
+        manualStopRef.current = serialRef.current;
         feedback(`投屏流中断 · ${payload} · 自动重连未成功，请手动重启投屏`);
       }
     }).then(fn => {
@@ -732,8 +807,11 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 投屏中手机框宽高比跟随真实视频（设备旋转后自动横屏），避免横屏画面被竖框拉伸。
   const videoLandscape = !!videoSession && videoSession.width > videoSession.height;
   const landscape = embedded ? videoLandscape : state.rotated;
-  const frameAspect =
-    embedded && videoSession ? `${videoSession.width} / ${videoSession.height}` : undefined;
+  // 投影区宽高比写入 CSS 变量 --dc-ar：投屏中取视频真实分辨率，未投屏用默认
+  // 竖/横屏比例。样式按容器尺寸等比适配（超出方向留边），画面永不拉伸。
+  const videoAspect = embedded && videoSession
+    ? videoSession.width / videoSession.height
+    : landscape ? 19.3 / 9 : 9 / 19.3;
   // 精简模式：投屏占主体，设备操作移到右侧竖排操作栏（复用下方同一批控制函数）。
   const compact = state.viewMode === "compact";
 
@@ -763,8 +841,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
           className={landscape ? "dc-phone landscape" : "dc-phone"}
           style={{
             transform: `scale(${state.zoom})`,
-            ...(frameAspect ? { aspectRatio: frameAspect } : null)
-          }}
+            "--dc-ar": `${videoAspect}`
+          } as CSSProperties}
           aria-label="示例设备画面"
         >
           <div className="dc-screen" ref={screenRef}>
@@ -884,7 +962,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 <strong>{serial ? "未投屏" : "未连接设备"}</strong>
                 <span className="dc-screen-empty-hint">
                   {serial
-                    ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
+                    ? manualStopRef.current === serial
+                      ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
+                      : `正在把「${headerTitle}」自动投屏到此处…`
                     : "连接 USB 真机或启动模拟器后即可投屏"}
                 </span>
               </div>
@@ -893,7 +973,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
         </div>
 
         <div className="dc-zoom">
-          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动实机投屏", embedded ? stopRealDevice : embedRealDevice, "dc-zoom-button")}
+          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动实机投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice, "dc-zoom-button")}
           {pill("keyboard", "注入文本", () => setTextInputOpen((open) => !open), "dc-zoom-button")}
           {pill("zoomIn", "放大", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
           {pill("maximize", "适应屏幕", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
@@ -942,9 +1022,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
         )}
       </div>
 
-      {compact && (
+      {compact && !state.compactRailHidden && (
         <aside className="dc-compact-rail" aria-label="设备操作">
-          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? stopRealDevice : embedRealDevice)}
+          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice)}
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("back", "返回键", () => void tapKey(4, "返回键"))}
           {pill("home", "主页键", () => void tapKey(3, "主页键"))}
@@ -970,6 +1050,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("camera", "截图", () => void handleCapture())}
           {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
+          <span className="dc-rail-sep" aria-hidden="true" />
+          {pill("chevronRight", "收起操作栏", () => dispatch({ type: "toggle-compact-rail" }))}
         </aside>
       )}
 

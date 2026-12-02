@@ -27,6 +27,8 @@ export interface ConsoleState {
   tab: InspectorTab;
   sideHidden: boolean;
   inspectorHidden: boolean;
+  /** 精简模式下右侧竖排操作栏是否收起（默认收起，点边缘把手展开）。 */
+  compactRailHidden: boolean;
   viewMode: ViewMode;
   appearance: Appearance;
   scale: number;
@@ -62,6 +64,7 @@ export const initialState: ConsoleState = {
   tab: "mcp",
   sideHidden: false,
   inspectorHidden: false,
+  compactRailHidden: true,
   viewMode: "full",
   appearance: "浅色",
   scale: 100,
@@ -84,6 +87,7 @@ export type ConsoleAction =
   | { type: "toggle-side" }
   | { type: "toggle-inspector" }
   | { type: "toggle-view" }
+  | { type: "toggle-compact-rail" }
   | { type: "settings"; patch: Partial<ConsoleState> }
   | { type: "zoom"; value: "in" | "out" | "fit" }
   | { type: "rotate" }
@@ -130,6 +134,12 @@ export function consoleReducer(state: ConsoleState, action: ConsoleAction): Cons
         ...state,
         viewMode: state.viewMode === "full" ? "compact" : "full",
         feedback: state.viewMode === "full" ? "已切换到精简模式" : "已切换到完整模式"
+      };
+    case "toggle-compact-rail":
+      return {
+        ...state,
+        compactRailHidden: !state.compactRailHidden,
+        feedback: state.compactRailHidden ? "已展开操作栏" : "已收起操作栏"
       };
     case "settings":
       return { ...state, ...action.patch, feedback: "设置已更新" };

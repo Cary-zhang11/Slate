@@ -357,13 +357,19 @@ body {
   justify-content: center;
   position: relative;
   overflow: hidden;
+  /* 作为容器查询上下文：.dc-phone 用 cqw/cqh 在任意窗口比例下等比适配 */
+  container-type: size;
   background: radial-gradient(ellipse at 50% 43%, var(--dc-paper), var(--dc-canvas) 76%);
 }
 
+/* 等比适配（对齐 scrcpy letterbox）：宽度取 min(容器宽, 容器高×宽高比)，高度由
+   aspect-ratio 推出。窗口被拖窄/拖扁时对应方向留边，画面绝不拉伸变形。
+   --dc-ar 由 MirrorPanel 写入：投屏中为视频真实宽高比，未投屏为默认竖/横屏。 */
 .dc-phone {
-  height: 100%;
-  width: auto;
-  aspect-ratio: 9 / 19.3;
+  flex: 0 0 auto;
+  width: min(100cqw, calc(100cqh * var(--dc-ar, 0.4663)));
+  height: auto;
+  aspect-ratio: var(--dc-ar, 9 / 19.3);
   border-radius: var(--dc-phone-radius);
   padding: 5px;
   border: 4px solid #848588;
@@ -374,12 +380,6 @@ body {
   overflow: hidden;
   transform-origin: center center;
   transition: transform .2s;
-}
-
-.dc-phone.landscape {
-  aspect-ratio: 19.3 / 9;
-  width: 100%;
-  height: auto;
 }
 
 .dc-screen {
@@ -961,6 +961,7 @@ body.dc-composition-video:has(.dc-demo[data-view-mode="compact"]) {
 /* 顶部启停按钮高亮 */
 .dc-compact-rail button:first-child { color: var(--dc-green); }
 .dc-rail-sep { width: 24px; height: 1px; background: var(--dc-line); margin: 4px 0; flex: 0 0 auto; }
+
 
 /* 精简模式顶栏：隐藏品牌文字；信号灯+设备下拉靠左（dc-compact-left），切换+窗口控制靠右 */
 .dc-demo[data-view-mode="compact"] .dc-brand { display: none; }

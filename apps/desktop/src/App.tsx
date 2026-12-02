@@ -133,7 +133,7 @@ export default function App() {
   // 切换界面模式时调整窗口尺寸：精简版收窄贴合投屏画面（纯视频 + 右侧操作栏），完整版恢复宽窗口。
   // chrome 尺寸用设计定值（标题栏 38 / 操作栏 46，精简版 mirror-space 无 padding），不量 DOM、
   // 不等待渲染，dispatch 切布局的同时就 setSize，窗口与布局同步变化。
-  const fitWindowForMode = async (toCompact: boolean) => {
+  const fitWindowForMode = async (toCompact: boolean, railHidden: boolean) => {
     const win = appWindow;
     try {
       if (await win.isMaximized()) await win.unmaximize();
@@ -149,7 +149,8 @@ export default function App() {
     const winH = window.innerHeight;
     const stageH = winH - 38; // 减标题栏（精简版 mirror-space 无纵向 padding）
     if (stageH <= 0) return;
-    const winW = Math.max(340, Math.round(stageH * aspectRef.current + 46)); // 加右侧操作栏（无横向 padding）
+    // 右侧操作栏展开时 +46px；收起时纯视频宽度（展开把手浮在画面上不占布局）。
+    const winW = Math.max(340, Math.round(stageH * aspectRef.current + (railHidden ? 0 : 46)));
     try {
       await win.setSize(new LogicalSize(winW, winH));
       console.log(`[view-fit] aspect=${aspectRef.current.toFixed(3)} winH=${winH} -> setSize(${winW}) 完成`);
@@ -157,6 +158,13 @@ export default function App() {
       console.warn("[view-fit] setSize 失败", err);
     }
   };
+
+  // 精简模式下收起/展开右侧操作栏时，窗口宽度同步收窄/加宽一个栏宽。
+  useEffect(() => {
+    if (state.viewMode !== "compact") return;
+    void fitWindowForMode(true, state.compactRailHidden);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.compactRailHidden, state.viewMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,6 +216,18 @@ export default function App() {
           </div>
         )}
         <div className="dc-platform">
+          {compact && (
+            <button
+              type="button"
+              className="dc-view-toggle"
+              aria-label={state.compactRailHidden ? "展开操作栏" : "收起操作栏"}
+              aria-pressed={!state.compactRailHidden}
+              title={state.compactRailHidden ? "展开右侧操作栏" : "收起右侧操作栏"}
+              onClick={() => dispatch({ type: "toggle-compact-rail" })}
+            >
+              <Icon name="inspector" />
+            </button>
+          )}
           <button
             type="button"
             className="dc-view-toggle"
@@ -216,7 +236,7 @@ export default function App() {
             onClick={() => {
               const toCompact = state.viewMode === "full";
               dispatch({ type: "toggle-view" });
-              void fitWindowForMode(toCompact);
+              void fitWindowForMode(toCompact, state.compactRailHidden);
             }}
           >
             <Icon name={compact ? "apps" : "phone"} />
