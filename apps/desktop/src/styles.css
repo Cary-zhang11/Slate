@@ -5,10 +5,19 @@ body {
   height: 100%;
   overflow: hidden;
 }
-
 #root {
   height: 100%;
   overflow: hidden;
+  /* 根容器 .dc-demo 是 12px 圆角卡片（overflow hidden），圆角外的四角透明会露出
+     WebView/窗口的黑色兜底背景（即四角黑边）。给 #root 铺一层底色盖住。色值取边缘内容
+     （标题栏/右侧操作栏）的 --dc-title，使四角和相邻内容同色、看不出差异。
+     注意必须加在 #root 而非 body/html：body 背景会传播到视口 canvas、html 背景则直接
+     垫底，两者都不被 body 的挖洞 mask 影响，会在视频区盖住视频；#root 是普通元素，其
+     背景随 body 的挖洞 mask 在视频区一起被挖掉透视频，不影响投屏。 */
+  background: #fafafb;
+}
+#root:has(.dc-demo[data-appearance="dark"]) {
+  background: #292a2d;
 }
 
 .dc-demo ::-webkit-scrollbar {
