@@ -57,7 +57,9 @@ body {
   color: var(--dc-ink);
   font: 400 13px/1.45 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   position: relative;
-  border: 1px solid var(--dc-line);
+  /* 边框取 --dc-title（与标题栏/操作栏/#root 底色同色）：圆角四角透出的弧形区里这条
+     边框线若用灰色 --dc-line 会看出一圈痕迹，同色后四角与相邻内容融为一体。 */
+  border: 1px solid var(--dc-title);
   border-radius: 12px;
   overflow: hidden;
   min-width: 0;
