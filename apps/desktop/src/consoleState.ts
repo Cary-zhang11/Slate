@@ -2,6 +2,8 @@ import type { RendererMode } from "./hooks/useMedia";
 import type { IconName } from "./components/Icon";
 
 export type HostPreview = "windows" | "mac";
+/** 界面模式：完整三栏 / 精简（仅投屏 + 右侧竖排操作栏）。 */
+export type ViewMode = "full" | "compact";
 export type InspectorTab =
   | "settings"
   | "info"
@@ -25,6 +27,7 @@ export interface ConsoleState {
   tab: InspectorTab;
   sideHidden: boolean;
   inspectorHidden: boolean;
+  viewMode: ViewMode;
   appearance: Appearance;
   scale: number;
   motion: boolean;
@@ -59,6 +62,7 @@ export const initialState: ConsoleState = {
   tab: "mcp",
   sideHidden: false,
   inspectorHidden: false,
+  viewMode: "full",
   appearance: "浅色",
   scale: 100,
   motion: false,
@@ -79,6 +83,7 @@ export type ConsoleAction =
   | { type: "tab"; value: InspectorTab }
   | { type: "toggle-side" }
   | { type: "toggle-inspector" }
+  | { type: "toggle-view" }
   | { type: "settings"; patch: Partial<ConsoleState> }
   | { type: "zoom"; value: "in" | "out" | "fit" }
   | { type: "rotate" }
@@ -120,6 +125,12 @@ export function consoleReducer(state: ConsoleState, action: ConsoleAction): Cons
       return { ...state, sideHidden: !state.sideHidden };
     case "toggle-inspector":
       return { ...state, inspectorHidden: !state.inspectorHidden };
+    case "toggle-view":
+      return {
+        ...state,
+        viewMode: state.viewMode === "full" ? "compact" : "full",
+        feedback: state.viewMode === "full" ? "已切换到精简模式" : "已切换到完整模式"
+      };
     case "settings":
       return { ...state, ...action.patch, feedback: "设置已更新" };
     case "zoom": {

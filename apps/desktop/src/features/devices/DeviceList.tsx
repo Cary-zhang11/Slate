@@ -170,15 +170,6 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
               <Icon name="rotate" size={15} />
             </span>
           </button>
-          <button
-            type="button"
-            className="dc-round"
-            aria-label="折叠设备列表"
-            title="折叠设备列表"
-            onClick={() => dispatch({ type: "toggle-side" })}
-          >
-            <Icon name="sidebar" />
-          </button>
         </div>
       </div>
 

@@ -875,3 +875,124 @@ body.dc-composition-video {
 
 /* 空态里的操作按钮 */
 .dc-empty .dc-small-button { margin-top: 4px; }
+
+/* ═══════════════════ 精简 / 完整模式切换 ═══════════════════ */
+
+/* 标题栏的模式切换按钮（与窗口控制同风格） */
+.dc-view-toggle {
+  appearance: none;
+  width: 28px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin-right: 6px;
+  border: 1px solid var(--dc-line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dc-soft);
+  cursor: pointer;
+}
+.dc-view-toggle:hover { background: var(--dc-line); color: var(--dc-ink); }
+
+/* 精简模式：workspace 收起为单列。设备列表 / 检查器 / 底部反馈条始终渲染但隐藏 ——
+   切换不卸载组件、不重跑副作用，避免 DeviceList 重新挂载触发刷新转圈、投屏布局被扰动。 */
+.dc-workspace.dc-compact { grid-template-columns: minmax(0, 1fr); }
+.dc-workspace.dc-compact > .dc-sidebar,
+.dc-workspace.dc-compact > .dc-inspector { display: none; }
+.dc-demo[data-view-mode="compact"] .dc-feedback { display: none; }
+
+/* dc-center 横向排布：投屏区占主体 + 右侧竖排操作栏 */
+.dc-center.dc-compact-mode { flex-direction: row; align-items: stretch; }
+.dc-center.dc-compact-mode .dc-mirror-space { flex: 1 1 auto; min-width: 0; padding-right: 13px; }
+/* 右下角的启停/缩放列已并入右侧操作栏，精简模式隐藏 */
+.dc-center.dc-compact-mode .dc-zoom { display: none; }
+
+/* 右侧竖排操作栏（参考 Cove 精简模式） */
+.dc-compact-rail {
+  flex: 0 0 auto;
+  width: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0;
+  background: var(--dc-title);
+  border-left: 1px solid var(--dc-line);
+  overflow-y: auto;
+}
+.dc-compact-rail button {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dc-soft);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.dc-compact-rail button:hover { background: var(--dc-line); color: var(--dc-ink); }
+/* 顶部启停按钮高亮 */
+.dc-compact-rail button:first-child { color: var(--dc-green); }
+.dc-rail-sep { width: 24px; height: 1px; background: var(--dc-line); margin: 4px 0; flex: 0 0 auto; }
+
+/* 精简模式顶栏：隐藏品牌文字；信号灯+设备下拉靠左（dc-compact-left），切换+窗口控制靠右 */
+.dc-demo[data-view-mode="compact"] .dc-brand { display: none; }
+.dc-compact-left { display: flex; align-items: center; min-width: 0; }
+
+/* 精简模式顶栏：连接信号灯 + 设备选择下拉 + 缩放三键 */
+.dc-signal {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--dc-soft);
+  flex: 0 0 auto;
+  align-self: center;
+}
+.dc-signal.on { background: var(--dc-green); box-shadow: 0 0 4px var(--dc-green); }
+
+.dc-compact-device-wrap { position: relative; display: inline-flex; align-items: center; margin-right: 6px; }
+.dc-compact-device-wrap > svg { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); z-index: 1; color: var(--dc-soft); pointer-events: none; }
+.dc-compact-device {
+  appearance: none;
+  max-width: 150px;
+  padding: 3px 22px 3px 6px; /* 右侧留白给下拉图标 */
+  border: 1px solid var(--dc-line);
+  border-radius: 6px;
+  background: var(--dc-title);
+  color: var(--dc-ink);
+  font-size: 11px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-compact-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 6px;
+  padding: 2px;
+  border: 1px solid var(--dc-line);
+  border-radius: 6px;
+}
+.dc-compact-zoom button {
+  width: 24px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dc-soft);
+  cursor: pointer;
+}
+.dc-compact-zoom button:hover { background: var(--dc-line); color: var(--dc-ink); }

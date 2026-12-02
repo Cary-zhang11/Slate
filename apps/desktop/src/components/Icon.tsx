@@ -31,7 +31,8 @@ export type IconName =
   | "power"
   | "bell"
   | "moon"
-  | "sun";
+  | "sun"
+  | "chevronDown";
 
 const FILLED = new Set<IconName>(["play", "stop"]);
 
@@ -214,7 +215,8 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
     </>
-  )
+  ),
+  chevronDown: <path d="m6 9 6 6 6-6" />
 };
 
 interface IconProps {

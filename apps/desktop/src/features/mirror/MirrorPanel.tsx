@@ -734,6 +734,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
   const landscape = embedded ? videoLandscape : state.rotated;
   const frameAspect =
     embedded && videoSession ? `${videoSession.width} / ${videoSession.height}` : undefined;
+  // 精简模式：投屏占主体，设备操作移到右侧竖排操作栏（复用下方同一批控制函数）。
+  const compact = state.viewMode === "compact";
 
   const pill = (icon: IconName, label: string, action: () => void, className = "") => (
     <button type="button" className={className} aria-label={label} title={label} onClick={action}>
@@ -742,17 +744,19 @@ export function MirrorPanel({ state, dispatch }: Props) {
   );
 
   return (
-    <main className="dc-center">
-      <header className="dc-center-head">
-        <div className="dc-head-device">
-          <h2>{headerTitle}</h2>
-          <small>{headerSubtitle}</small>
-        </div>
-        <div className="dc-head-actions">
-          <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}><Icon name="sidebar" /></button>
-          <button type="button" className="dc-round" aria-label="显示或隐藏 Inspector" title="Inspector" onClick={() => dispatch({ type: "toggle-inspector" })}><Icon name="inspector" /></button>
-        </div>
-      </header>
+    <main className={compact ? "dc-center dc-compact-mode" : "dc-center"}>
+      {!compact && (
+        <header className="dc-center-head">
+          <div className="dc-head-device">
+            <h2>{headerTitle}</h2>
+            <small>{headerSubtitle}</small>
+          </div>
+          <div className="dc-head-actions">
+            <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}><Icon name="sidebar" /></button>
+            <button type="button" className="dc-round" aria-label="显示或隐藏 Inspector" title="Inspector" onClick={() => dispatch({ type: "toggle-inspector" })}><Icon name="inspector" /></button>
+          </div>
+        </header>
+      )}
 
       <div className="dc-mirror-space">
         <div
@@ -938,6 +942,38 @@ export function MirrorPanel({ state, dispatch }: Props) {
         )}
       </div>
 
+      {compact && (
+        <aside className="dc-compact-rail" aria-label="设备操作">
+          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? stopRealDevice : embedRealDevice)}
+          <span className="dc-rail-sep" aria-hidden="true" />
+          {pill("back", "返回键", () => void tapKey(4, "返回键"))}
+          {pill("home", "主页键", () => void tapKey(3, "主页键"))}
+          {pill("recent", "最近任务", () => void tapKey(187, "最近任务键"))}
+          <span className="dc-rail-sep" aria-hidden="true" />
+          {pill("rotate", "旋转设备", () => void runDeviceAction("旋转", rotateDevice))}
+          {pill("power", "电源键", () => void tapKey(26, "电源键", () => setScreenOn(on => !on)))}
+          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", () => expandPanel("notification")))}
+          {pill(
+            screenOn ? "moon" : "sun",
+            screenOn ? "息屏" : "亮屏",
+            () =>
+              void runDeviceAction(screenOn ? "息屏" : "亮屏", async () => {
+                const next = !screenOn;
+                const ok = await setScreenPower(next);
+                if (ok) setScreenOn(next);
+                return ok;
+              })
+          )}
+          <span className="dc-rail-sep" aria-hidden="true" />
+          {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
+          {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"))}
+          <span className="dc-rail-sep" aria-hidden="true" />
+          {pill("camera", "截图", () => void handleCapture())}
+          {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
+        </aside>
+      )}
+
+      {!compact && (
       <footer className="dc-bottom">
         <span className="dc-pill dc-live">
           <i className="dc-led" aria-hidden="true" />
@@ -974,6 +1010,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
           {pill("mcp", "MCP 配置", () => dispatch({ type: "tab", value: "mcp" }))}
         </div>
       </footer>
+      )}
     </main>
   );
 }

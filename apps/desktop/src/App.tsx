@@ -1,11 +1,54 @@
-import { useEffect, useReducer, useState, type CSSProperties, type MouseEvent } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useReducer, useRef, useState, type CSSProperties, type Dispatch, type MouseEvent } from "react";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { DeviceList } from "./features/devices/DeviceList";
 import { Inspector } from "./features/inspector/Inspector";
 import { MirrorPanel } from "./features/mirror/MirrorPanel";
 import { readAppStatus, type AppStatus } from "./hooks/useAppStatus";
-import { consoleReducer, initialState } from "./consoleState";
+import { consoleReducer, initialState, type ConsoleAction, type ConsoleState } from "./consoleState";
+import { listDevices, readDeviceInfo, type DiscoveredDeviceView } from "./hooks/useDevices";
+import { Icon } from "./components/Icon";
+
+/** 精简模式顶栏的设备选择下拉：自查设备列表并轮询，选中即切换投屏目标。 */
+function CompactDevicePicker({ state, dispatch }: { state: ConsoleState; dispatch: Dispatch<ConsoleAction> }) {
+  const [devices, setDevices] = useState<DiscoveredDeviceView[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => listDevices()
+      .then(found => { if (!cancelled) setDevices(found); })
+      .catch(() => { /* 忽略枚举失败，保留下拉 */ });
+    load();
+    const timer = window.setInterval(load, 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, []);
+  const selected = devices.find(d => d.serial === state.selectedSerial);
+  const connected = !!selected && selected.usable;
+  return (
+    <>
+      <span
+        className={`dc-signal${connected ? " on" : ""}`}
+        role="img"
+        aria-label={connected ? "设备已连接" : "未连接设备"}
+        title={connected ? "设备已连接" : "未连接设备"}
+      />
+      <span className="dc-compact-device-wrap">
+        <select
+          className="dc-compact-device"
+          value={state.selectedSerial ?? ""}
+          title="选择设备"
+          aria-label="选择设备"
+          onChange={event => dispatch({ type: "select-device", value: event.target.value || null })}
+        >
+          {devices.length === 0 && <option value="">未发现设备</option>}
+          {devices.map(device => (
+            <option key={device.serial} value={device.serial}>{device.serial}{device.usable ? "" : "（不可用）"}</option>
+          ))}
+        </select>
+        <Icon name="chevronDown" size={12} />
+      </span>
+    </>
+  );
+}
 
 const FALLBACK_STATUS: AppStatus = {
   name: "Device Console",
@@ -73,6 +116,48 @@ export default function App() {
     window.addEventListener("mouseup", onUp);
   };
 
+  // 设备画面宽高比缓存：选中设备时读取一次分辨率。切换模式时立即取用，
+  // 避免 async 读取造成的「布局先变、窗口后变」中间过渡态。
+  const aspectRef = useRef(1080 / 2376);
+  useEffect(() => {
+    if (!state.selectedSerial) return;
+    let cancelled = false;
+    void readDeviceInfo(state.selectedSerial)
+      .then(info => {
+        if (!cancelled && info.width && info.height) aspectRef.current = info.width / info.height;
+      })
+      .catch(() => { /* 保留上一次/默认宽高比 */ });
+    return () => { cancelled = true; };
+  }, [state.selectedSerial]);
+
+  // 切换界面模式时调整窗口尺寸：精简版收窄贴合投屏画面，完整版恢复宽窗口。
+  // chrome 尺寸用设计定值（标题栏 38 / 操作栏 46 / 横向 padding 36 / 纵向 padding 32），
+  // 不量 DOM、不等待渲染，dispatch 切布局的同时就 setSize，窗口与布局同步变化。
+  const fitWindowForMode = async (toCompact: boolean) => {
+    const win = appWindow;
+    try {
+      if (await win.isMaximized()) await win.unmaximize();
+    } catch { /* 状态查询失败不阻塞后续 */ }
+
+    if (!toCompact) {
+      // 完整版：窗口被压窄则拉宽到能容纳三栏。
+      if (window.innerWidth < 900) {
+        await win.setSize(new LogicalSize(1280, window.innerHeight)).catch(() => {});
+      }
+      return;
+    }
+    const winH = window.innerHeight;
+    const stageH = winH - 38 - 32;
+    if (stageH <= 0) return;
+    const winW = Math.max(340, Math.round(stageH * aspectRef.current + 46 + 36));
+    try {
+      await win.setSize(new LogicalSize(winW, winH));
+      console.log(`[view-fit] aspect=${aspectRef.current.toFixed(3)} winH=${winH} -> setSize(${winW}) 完成`);
+    } catch (err) {
+      console.warn("[view-fit] setSize 失败", err);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     const started = performance.now();
@@ -93,10 +178,12 @@ export default function App() {
     };
   }, []);
 
+  const compact = state.viewMode === "compact";
   const workspaceClass = [
     "dc-workspace",
     state.sideHidden ? "dc-side-hidden" : "",
-    state.inspectorHidden ? "dc-inspector-hidden" : ""
+    state.inspectorHidden ? "dc-inspector-hidden" : "",
+    compact ? "dc-compact" : ""
   ].filter(Boolean).join(" ");
 
   return (
@@ -106,6 +193,7 @@ export default function App() {
       data-appearance={resolvedAppearance}
       data-contrast={state.contrast ? "true" : "false"}
       data-motion={state.motion ? "reduce" : "normal"}
+      data-view-mode={state.viewMode}
       style={{ zoom: state.scale / 100 }}
     >
       <div className="dc-systembar" onMouseDown={startTitlebarDrag} onDoubleClick={toggleMaximizeFromTitlebar} title="双击最大化 / 还原">
@@ -114,7 +202,25 @@ export default function App() {
           <span aria-hidden="true">▦</span>
           <span>{status.name}</span>
         </div>
+        {compact && (
+          <div className="dc-compact-left">
+            <CompactDevicePicker state={state} dispatch={dispatch} />
+          </div>
+        )}
         <div className="dc-platform">
+          <button
+            type="button"
+            className="dc-view-toggle"
+            aria-label={compact ? "切换到完整模式" : "切换到精简模式"}
+            title={compact ? "切换到完整模式（三栏）" : "切换到精简模式（仅投屏 + 操作栏）"}
+            onClick={() => {
+              const toCompact = state.viewMode === "full";
+              dispatch({ type: "toggle-view" });
+              void fitWindowForMode(toCompact);
+            }}
+          >
+            <Icon name={compact ? "apps" : "phone"} />
+          </button>
           <div className="dc-window-controls">
             <button type="button" aria-label="最小化" title="最小化" onClick={() => void invoke("device_console_minimize_window")}>−</button>
             <button type="button" aria-label="最大化" title="最大化" onClick={() => void appWindow.toggleMaximize()}>□</button>
