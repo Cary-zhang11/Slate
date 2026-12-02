@@ -130,9 +130,9 @@ export default function App() {
     return () => { cancelled = true; };
   }, [state.selectedSerial]);
 
-  // 切换界面模式时调整窗口尺寸：精简版收窄贴合投屏画面，完整版恢复宽窗口。
-  // chrome 尺寸用设计定值（标题栏 38 / 操作栏 46 / 横向 padding 36 / 纵向 padding 32），
-  // 不量 DOM、不等待渲染，dispatch 切布局的同时就 setSize，窗口与布局同步变化。
+  // 切换界面模式时调整窗口尺寸：精简版收窄贴合投屏画面（纯视频 + 右侧操作栏），完整版恢复宽窗口。
+  // chrome 尺寸用设计定值（标题栏 38 / 操作栏 46，精简版 mirror-space 无 padding），不量 DOM、
+  // 不等待渲染，dispatch 切布局的同时就 setSize，窗口与布局同步变化。
   const fitWindowForMode = async (toCompact: boolean) => {
     const win = appWindow;
     try {
@@ -147,9 +147,9 @@ export default function App() {
       return;
     }
     const winH = window.innerHeight;
-    const stageH = winH - 38 - 32;
+    const stageH = winH - 38; // 减标题栏（精简版 mirror-space 无纵向 padding）
     if (stageH <= 0) return;
-    const winW = Math.max(340, Math.round(stageH * aspectRef.current + 46 + 36));
+    const winW = Math.max(340, Math.round(stageH * aspectRef.current + 46)); // 加右侧操作栏（无横向 padding）
     try {
       await win.setSize(new LogicalSize(winW, winH));
       console.log(`[view-fit] aspect=${aspectRef.current.toFixed(3)} winH=${winH} -> setSize(${winW}) 完成`);

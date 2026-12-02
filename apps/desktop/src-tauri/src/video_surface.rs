@@ -42,8 +42,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MOUSEMOVE, WM_MOVE, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE,
-    WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_POPUP, WS_VISIBLE,
+    WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
@@ -392,8 +391,11 @@ fn wide(value: &str) -> Vec<u16> {
 /// 防止覆盖层抢占焦点（键盘输入留在主窗）。
 /// 不加 WS_EX_TRANSPARENT：覆盖层需要自己接收鼠标事件注入设备触摸
 /// （跨进程穿透对 WebView2 不成立，见 SurfaceInput 注释）。
+/// 不带 WS_EX_TOOLWINDOW：视频是 owned popup，本就不占用任务栏/Alt-Tab；
+/// 而 TOOLWINDOW 会让钉钉等第三方截图工具的智能识别跳过它。去掉后投影区
+/// 能被截图工具枚举为独立模块，方便只截视频画面。保留 NOACTIVATE（不抢焦点）。
 fn video_surface_ex_style() -> u32 {
-    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    WS_EX_NOACTIVATE
 }
 
 fn hwnd_from_isize(value: isize) -> HWND {

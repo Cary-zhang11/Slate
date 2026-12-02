@@ -257,6 +257,7 @@ pub fn run() {
             app_control::device_console_install_app,
             app_control::device_console_uninstall_app,
             screenshot::device_console_capture_screenshot,
+            screenshot::device_console_reveal_in_folder,
             recording::device_console_record_screen,
             recording::device_console_recording_support,
             accessibility::device_console_accessibility_snapshot,

@@ -909,6 +909,16 @@ body.dc-composition-video {
 /* 右下角的启停/缩放列已并入右侧操作栏，精简模式隐藏 */
 .dc-center.dc-compact-mode .dc-zoom { display: none; }
 
+/* 精简模式：去掉手机外框，视频像 scrcpy 一样直角填满窗口（纯视频 + 右侧操作栏）。
+   mirror-space 去 padding 与渐变、phone 去边框/圆角/内衬/阴影、screen 去内圆角。 */
+.dc-center.dc-compact-mode .dc-mirror-space { padding: 0; background: #000; }
+.dc-center.dc-compact-mode .dc-phone { border: 0; border-radius: 0; padding: 0; box-shadow: none; background: transparent; }
+.dc-center.dc-compact-mode .dc-screen { border-radius: 0; }
+/* 挖洞同步改直角：默认洞的 SVG mask 带 21px 圆角（配合手机框），去框后必须改直角，否则视频四角仍被裁圆。 */
+body.dc-composition-video:has(.dc-demo[data-view-mode="compact"]) {
+  mask-image: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect x='0' y='0' width='100%25' height='100%25' fill='white'/%3E%3C/svg%3E");
+}
+
 /* 右侧竖排操作栏（参考 Cove 精简模式） */
 .dc-compact-rail {
   flex: 0 0 auto;
@@ -944,6 +954,8 @@ body.dc-composition-video {
 /* 精简模式顶栏：隐藏品牌文字；信号灯+设备下拉靠左（dc-compact-left），切换+窗口控制靠右 */
 .dc-demo[data-view-mode="compact"] .dc-brand { display: none; }
 .dc-compact-left { display: flex; align-items: center; min-width: 0; }
+/* 精简模式窗口收窄后仍要显示窗口控制（覆盖 @media max-width:450px 里 .dc-window-controls 的 display:none） */
+.dc-demo[data-view-mode="compact"] .dc-window-controls { display: flex; }
 
 /* 精简模式顶栏：连接信号灯 + 设备选择下拉 + 缩放三键 */
 .dc-signal {

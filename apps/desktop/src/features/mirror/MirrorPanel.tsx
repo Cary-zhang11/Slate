@@ -371,7 +371,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     try {
       const shot = await captureScreenshot(serialRef.current);
       pushEvent("take_screenshot", `${shot.width}×${shot.height} · 已保存`, "刚完成");
-      feedback(`截图已保存 · ${shot.width}×${shot.height} · ${shot.path}`);
+      feedback(`截图并复制成功 · 已存至 ${shot.path}`);
     } catch (error) {
       feedback(`截图失败 · ${String(error)}`);
     }

@@ -124,7 +124,7 @@ fn execute_tool(
             let chosen = serial()?;
             // Prefer the mirror pipe; fall back to `exec-out screencap` so the
             // tool also works while no mirror window is open.
-            match capture_screenshot_to(data_dir, &chosen) {
+            match capture_screenshot_to(data_dir, &chosen, false) {
                 Ok(view) => Ok(json!({
                     "path": view.path,
                     "width": view.width,

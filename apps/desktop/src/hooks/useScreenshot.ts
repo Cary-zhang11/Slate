@@ -10,3 +10,8 @@ export interface ScreenshotView {
 export async function captureScreenshot(serial: string): Promise<ScreenshotView> {
   return invoke<ScreenshotView>("device_console_capture_screenshot", { serial });
 }
+
+/** 在系统文件管理器中打开并选中文件（定位截图保存位置）。 */
+export async function revealInFolder(path: string): Promise<void> {
+  return invoke("device_console_reveal_in_folder", { path });
+}
