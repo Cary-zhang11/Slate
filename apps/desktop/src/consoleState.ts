@@ -30,6 +30,10 @@ export interface ConsoleState {
   /** 精简模式下右侧竖排操作栏是否收起（默认收起，点边缘把手展开）。 */
   compactRailHidden: boolean;
   viewMode: ViewMode;
+  /** 投屏视频流的真实宽高比（native-video-opened 到达后由 MirrorPanel 写入）。
+   *  与设备物理分辨率可能不同（scrcpy 会裁导航栏等）；精简模式窗口适配优先使用，
+   *  否则窗口宽度按错误比例计算，画面上下留出黑边。 */
+  videoAspect: number | null;
   appearance: Appearance;
   scale: number;
   motion: boolean;
@@ -66,6 +70,7 @@ export const initialState: ConsoleState = {
   inspectorHidden: false,
   compactRailHidden: true,
   viewMode: "full",
+  videoAspect: null,
   appearance: "浅色",
   scale: 100,
   motion: false,
@@ -88,6 +93,7 @@ export type ConsoleAction =
   | { type: "toggle-inspector" }
   | { type: "toggle-view" }
   | { type: "toggle-compact-rail" }
+  | { type: "video-aspect"; value: number | null }
   | { type: "settings"; patch: Partial<ConsoleState> }
   | { type: "zoom"; value: "in" | "out" | "fit" }
   | { type: "rotate" }
@@ -141,6 +147,10 @@ export function consoleReducer(state: ConsoleState, action: ConsoleAction): Cons
         compactRailHidden: !state.compactRailHidden,
         feedback: state.compactRailHidden ? "已展开操作栏" : "已收起操作栏"
       };
+    case "video-aspect":
+      // 宽高比未变化时不产生新状态，避免触发依赖它的窗口适配 effect。
+      if (state.videoAspect === action.value) return state;
+      return { ...state, videoAspect: action.value };
     case "settings":
       return { ...state, ...action.patch, feedback: "设置已更新" };
     case "zoom": {

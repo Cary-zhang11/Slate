@@ -64,18 +64,21 @@ export async function destroyNativeSurface(): Promise<boolean> {
   }
 }
 
-// 精简模式几何收归后端：titlebarH/railW 为实测物理像素。开启后主窗
-// WM_SIZE/移动由 Rust 同步重算视频矩形，窗口拖动/缩放不再出现错位窗口期。
+// 精简模式几何收归后端：titlebarH/railW/footerH 为实测物理像素（反馈栏隐藏时
+// 传 0）。开启后主窗 WM_SIZE/移动由 Rust 同步重算视频矩形，窗口拖动/缩放不再
+// 出现错位窗口期。
 export async function setCompactLayout(
   enabled: boolean,
   titlebarH: number,
-  railW: number
+  railW: number,
+  footerH: number
 ): Promise<void> {
   try {
     await invoke("device_console_set_compact_layout", {
       enabled,
       titlebarH,
-      railW
+      railW,
+      footerH
     });
   } catch {
     // 非 Windows 或后端未就绪：忽略，退回前端矩形推送

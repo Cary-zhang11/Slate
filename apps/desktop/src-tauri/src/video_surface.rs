@@ -41,13 +41,23 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     LoadCursorW,
     RegisterClassW, SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOVE, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE,
+    WM_MOUSEMOVE, WM_MOVE, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE, WM_SIZING,
     WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
 };
 
 const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 const SURFACE_SUBCLASS_ID: usize = 0x534C4154; // "SLAT"
+
+// WM_SIZING 的 wparam：被拖动的边/角（windows-sys 未导出，按 winuser.h 定义）。
+const WMSZ_LEFT: usize = 1;
+const WMSZ_RIGHT: usize = 2;
+const WMSZ_TOP: usize = 3;
+const WMSZ_TOPLEFT: usize = 4;
+const WMSZ_TOPRIGHT: usize = 5;
+const WMSZ_BOTTOM: usize = 6;
+const WMSZ_BOTTOMLEFT: usize = 7;
+const WMSZ_BOTTOMRIGHT: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -402,20 +412,27 @@ fn hwnd_from_isize(value: isize) -> HWND {
     value as *mut c_void
 }
 
-/// 精简模式几何（物理像素）：标题栏高度与右侧操作栏宽度。
+/// 精简模式几何（物理像素）：标题栏高度、右侧操作栏宽度、底部反馈栏高度。
 ///
 /// 方案二（几何所有权收归 Rust）：精简模式布局是常量——顶栏 + 全高视频区 +
 /// 可选操作栏，视频区等比（letterbox）适配。后端在主窗 WM_SIZE/移动时自己
 /// 重算视频矩形并同步覆盖层，窗口拖动/缩放不再依赖前端的矩形推送，
 /// 错位从"异步纠正"变为"同步发生"。zoom≠1（画面带 transform）时前端会关闭
-/// 本布局，退回前端推送矩形。
+/// 本布局，退回前端推送矩形。三项尺寸由前端实测（含页面 zoom 与 DPI 换算），
+/// 反馈栏被 CSS 隐藏时测得 0，两种布局都兼容。
 #[derive(Clone, Copy)]
 struct CompactLayout {
     titlebar_h: i32,
     rail_w: i32,
+    footer_h: i32,
 }
 
 static COMPACT_LAYOUT: Mutex<Option<CompactLayout>> = Mutex::new(None);
+
+/// 最近一次投屏的视频尺寸（任何渲染路径都更新）。WM_SIZING 等比锁定的兜底
+/// 数据源：popup 路径优先用 TRACKER.video_size，合成/WebCodecs 路径没有
+/// tracker，用本静态量保证拖动窗口时等比锁定同样生效。
+static LAST_VIDEO_SIZE: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 
 /// 覆盖层与主窗的跟随关系。`x/y/width/height` 始终存主窗客户区坐标，
 /// 显示时经 `ClientToScreen` 换算成屏幕坐标（顶层窗口用屏幕坐标定位）。
@@ -468,17 +485,28 @@ impl SurfaceTracker {
             GetClientRect(hwnd_from_isize(self.parent), &mut rect);
         }
         let stage_w = (rect.right - rect.left) - layout.rail_w;
-        let stage_h = (rect.bottom - rect.top) - layout.titlebar_h;
+        let stage_h = (rect.bottom - rect.top) - layout.titlebar_h - layout.footer_h;
         if stage_w <= 0 || stage_h <= 0 {
             return false;
         }
         let aspect = video_w as f64 / video_h as f64;
-        let width = stage_w
+        let mut width = stage_w
             .min((stage_h as f64 * aspect).round() as i32)
             .max(1);
-        let height = ((width as f64) / aspect).round().max(1.0) as i32;
-        let x = (stage_w - width) / 2;
-        let y = layout.titlebar_h + (stage_h - height) / 2;
+        let mut height = ((width as f64) / aspect).round().max(1.0) as i32;
+        let mut x = (stage_w - width) / 2;
+        let mut y = layout.titlebar_h + (stage_h - height) / 2;
+        // 整数舞台尺寸与视频宽高比不可能完全整除，等比适配后上下（或左右）会
+        // 剩 1-3px 残差，露出黑底看起来就是"黑条"。残差在容差内时直接铺满
+        // 舞台（拉伸 <1%，肉眼不可见）；窗口比例明显偏离（最大化等）时保持
+        // 等比居中 letterbox。
+        const SNAP_TOLERANCE_PX: i32 = 4;
+        if stage_w - width <= SNAP_TOLERANCE_PX && stage_h - height <= SNAP_TOLERANCE_PX {
+            width = stage_w;
+            height = stage_h;
+            x = 0;
+            y = layout.titlebar_h;
+        }
         if x == self.client_x
             && y == self.client_y
             && width as u32 == self.width
@@ -523,6 +551,85 @@ fn apply_compact_layout() {
     }
 }
 
+/// 精简模式拖动窗口边缘时，在 WM_SIZING 内同步改写建议矩形，强制窗口保持视频
+/// 宽高比（舞台区宽/高 = 视频宽/高）：拖动任意边/角，窗口整体等比变化，画面
+/// 始终填满舞台，任何拖动态都没有 letterbox 黑边。仅 compact 几何开启且视频
+/// 尺寸已知（popup 覆盖层存在）时生效；返回 false 表示不干预默认拖拽。
+fn enforce_compact_aspect(hwnd: HWND, edge: usize, rect: *mut RECT) -> bool {
+    if rect.is_null() {
+        return false;
+    }
+    let layout = match COMPACT_LAYOUT.lock() {
+        Ok(guard) => *guard,
+        Err(_) => None,
+    };
+    let Some(layout) = layout else {
+        return false;
+    };
+    // popup 路径优先取 tracker 共享的视频尺寸；合成/WebCodecs 路径没有 tracker，
+    // 回退到全局最近视频尺寸，保证等比锁定在任意渲染路径下都生效。
+    let video = match TRACKER.lock() {
+        Ok(guard) => guard
+            .as_ref()
+            .filter(|tracker| tracker.parent == hwnd as isize)
+            .and_then(|tracker| {
+                tracker
+                    .video_size
+                    .lock()
+                    .ok()
+                    .and_then(|size| *size)
+            }),
+        Err(_) => None,
+    }
+    .or_else(|| LAST_VIDEO_SIZE.lock().ok().and_then(|size| *size));
+    let Some((video_w, video_h)) = video else {
+        return false;
+    };
+    if video_w == 0 || video_h == 0 {
+        return false;
+    }
+    let aspect = video_w as f64 / video_h as f64;
+    unsafe {
+        let proposal = &mut *rect;
+        // 非客户区（边框/标题栏）尺寸：无边框窗口通常≈0，仍实测以防主题/DPI 差异。
+        let mut window_rect: RECT = std::mem::zeroed();
+        let mut client_rect: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &mut window_rect);
+        GetClientRect(hwnd, &mut client_rect);
+        let chrome_w = (window_rect.right - window_rect.left) - (client_rect.right - client_rect.left);
+        let chrome_h = (window_rect.bottom - window_rect.top) - (client_rect.bottom - client_rect.top);
+        let new_client_w = (proposal.right - proposal.left) - chrome_w;
+        let new_client_h = (proposal.bottom - proposal.top) - chrome_h;
+        let stage_w = new_client_w - layout.rail_w;
+        let stage_h = new_client_h - layout.titlebar_h - layout.footer_h;
+        if stage_w <= 0 || stage_h <= 0 {
+            return false;
+        }
+        // 拖左右边：宽度驱动高度；拖上下边：高度驱动宽度；拖角：以宽度驱动，
+        // 保持被拖角的对边固定（上边被拖则改顶边，否则改底边）。
+        let height_from_width =
+            |width: i32| -> i32 { (width as f64 / aspect).round() as i32 + layout.titlebar_h + layout.footer_h + chrome_h };
+        let width_from_height =
+            |height: i32| -> i32 { (height as f64 * aspect).round() as i32 + layout.rail_w + chrome_w };
+        match edge {
+            WMSZ_LEFT | WMSZ_RIGHT | WMSZ_BOTTOMLEFT | WMSZ_BOTTOMRIGHT => {
+                let target = height_from_width(stage_w).max(1);
+                proposal.bottom = proposal.top + target;
+            }
+            WMSZ_TOP | WMSZ_BOTTOM => {
+                let target = width_from_height(stage_h).max(1);
+                proposal.right = proposal.left + target;
+            }
+            WMSZ_TOPLEFT | WMSZ_TOPRIGHT => {
+                let target = height_from_width(stage_w).max(1);
+                proposal.top = proposal.bottom - target;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// 主窗子类过程：主窗移动/缩放/显示状态变化时，把覆盖层同步到新位置。
 /// owned 顶层窗口不会随 owner 移动，必须手动跟随。
 unsafe extern "system" fn parent_subclass_proc(
@@ -533,6 +640,10 @@ unsafe extern "system" fn parent_subclass_proc(
     _subclass_id: usize,
     _ref_data: usize,
 ) -> LRESULT {
+    // 精简模式：拖动窗口边缘时强制等比（窗口即画面，无黑边）。
+    if message == WM_SIZING && enforce_compact_aspect(hwnd, wparam, lparam as *mut RECT) {
+        return 1; // TRUE：已改写建议矩形
+    }
     // 精简模式：主窗尺寸变化时先按常量布局 + 视频宽高比同步重算视频矩形
     // （含 ResizeBuffers），再跟随定位——窗口拖动/缩放全程由本消息驱动，
     // 不依赖前端推送，无错位窗口期。apply_compact_layout 内部自锁 TRACKER。
@@ -663,6 +774,9 @@ fn stop_stream(state: &NativeSurfaceState) -> bool {
         *guard = None;
     }
     if let Ok(mut guard) = state.video_size.lock() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = LAST_VIDEO_SIZE.lock() {
         *guard = None;
     }
     handle.cancel.store(true, Ordering::Relaxed);
@@ -1214,6 +1328,9 @@ fn run_native_stream(
         *guard = Some(control_stream);
     }
     if let Ok(mut guard) = video_size.lock() {
+        *guard = Some((width, height));
+    }
+    if let Ok(mut guard) = LAST_VIDEO_SIZE.lock() {
         *guard = Some((width, height));
     }
     eprintln!("native video stream connected: h264 {width}x{height}");
@@ -2152,22 +2269,24 @@ pub fn device_console_resize_video_surface(
 /// 设置/关闭精简模式几何（物理像素）。开启时后端在主窗 WM_SIZE 中按
 /// 常量布局 + 视频宽高比同步重算覆盖层矩形（见 CompactLayout 注释）；
 /// 完整模式、zoom≠1 或 WebCodecs/合成路径下传 enabled=false 关闭。
-/// titlebar_h / rail_w 由前端实测（含页面 zoom 与 DPI 换算），避免 CSS
-/// 常量漂移导致前后端计算不一致。
+/// titlebar_h / rail_w / footer_h 由前端实测（含页面 zoom 与 DPI 换算，
+/// 反馈栏隐藏时 footer_h=0），避免 CSS 常量漂移导致前后端计算不一致。
 #[tauri::command]
 pub fn device_console_set_compact_layout(
     enabled: bool,
     titlebar_h: i32,
     rail_w: i32,
+    footer_h: i32,
 ) -> Result<bool, String> {
     diag_log(&format!(
-        "COMPACT_LAYOUT set: enabled={enabled} titlebar_h={titlebar_h} rail_w={rail_w}"
+        "COMPACT_LAYOUT set: enabled={enabled} titlebar_h={titlebar_h} rail_w={rail_w} footer_h={footer_h}"
     ));
     if let Ok(mut guard) = COMPACT_LAYOUT.lock() {
         *guard = if enabled {
             Some(CompactLayout {
                 titlebar_h,
                 rail_w,
+                footer_h,
             })
         } else {
             None

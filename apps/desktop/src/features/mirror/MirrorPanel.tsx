@@ -609,6 +609,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const target = screenRef.current;
     if (!target) return;
     let raf = 0;
+    // 窗口尺寸是整数像素、视频宽高比不是——等比适配后舞台上下（或左右）必然
+    // 剩 1-3px 残差，露出 .dc-mirror-space 的黑底，看起来就是"上下黑条"。
+    // 画面几乎铺满舞台（残差≤容差）时直接贴合舞台矩形，把残差吸收成远小于
+    // 1% 的拉伸（肉眼不可见，且与 scrcpy"窗口即画面"的观感一致）；窗口比例
+    // 明显偏离视频时（最大化等）仍按等比居中 letterbox。
+    const SNAP_TOLERANCE_PX = 4;
+    const measure = (): DOMRect => {
+      const raw = target.getBoundingClientRect();
+      const outer = target.closest(".dc-mirror-space")?.getBoundingClientRect();
+      if (!outer || outer.width <= 0 || outer.height <= 0) return raw;
+      const slack = Math.max(
+        raw.left - outer.left,
+        outer.right - raw.right,
+        raw.top - outer.top,
+        outer.bottom - raw.bottom
+      );
+      return slack > SNAP_TOLERANCE_PX ? raw : outer;
+    };
     const applyHole = (rect: DOMRect) => {
       if (document.body.classList.contains("dc-composition-video")) {
         updateVideoHole(rect);
@@ -616,7 +634,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     };
     const sync = () => {
       raf = 0;
-      const rect = target.getBoundingClientRect();
+      const rect = measure();
       if (rect.width <= 0 || rect.height <= 0) return;
       applyHole(rect);
       const x = dprScale(rect.left);
@@ -642,7 +660,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
       let previous = "";
       const tick = () => {
         settleRaf = 0;
-        const rect = target.getBoundingClientRect();
+        const rect = measure();
         const key = `${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.width.toFixed(1)},${rect.height.toFixed(1)}`;
         stableFrames = key === previous ? stableFrames + 1 : 0;
         previous = key;
@@ -655,11 +673,14 @@ export function MirrorPanel({ state, dispatch }: Props) {
       settleRaf = window.requestAnimationFrame(tick);
     };
     // 布局状态变化时绘制前先对齐透明洞；后端视频位置随后异步跟随。
-    applyHole(target.getBoundingClientRect());
+    applyHole(measure());
     schedule();
     settle();
     const observer = new ResizeObserver(schedule);
     observer.observe(target);
+    // 舞台容器尺寸变化（贴合模式的矩形来源）也必须触发同步。
+    const stage = target.closest(".dc-mirror-space");
+    if (stage) observer.observe(stage);
     const phone = target.closest(".dc-phone");
     phone?.addEventListener("transitionend", settle);
     window.addEventListener("resize", schedule);
@@ -803,6 +824,16 @@ export function MirrorPanel({ state, dispatch }: Props) {
 
   // 卸载兜底：摘除页面透明洞（正常停止路径已处理，这里防组件被直接卸载）。
   useEffect(() => () => updateVideoHole(null), []);
+
+  // 把真实视频宽高比上报全局状态：精简模式的窗口适配（fitWindowForMode）优先用它，
+  // 而非设备物理分辨率——scrcpy 裁掉导航栏等后两者不一致，窗口宽度按物理分辨率
+  // 计算会使舞台高于画面所需，上下留出黑边。
+  useEffect(() => {
+    dispatch({
+      type: "video-aspect",
+      value: videoSession ? videoSession.width / videoSession.height : null
+    });
+  }, [videoSession, dispatch]);
 
   // 投屏中手机框宽高比跟随真实视频（设备旋转后自动横屏），避免横屏画面被竖框拉伸。
   const videoLandscape = !!videoSession && videoSession.width > videoSession.height;

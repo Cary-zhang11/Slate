@@ -147,25 +147,35 @@ export default function App() {
       }
       return;
     }
+    // chrome 尺寸实测（CSS 像素，含页面 zoom）：顶栏恒定存在；反馈栏在精简模式
+    // display:none 时为 0；操作栏收起时不在布局中为 0。真实视频宽高比优先于设备
+    // 物理分辨率（aspectRef）——scrcpy 裁掉导航栏等后两者不一致，按物理分辨率
+    // 计算窗口宽度会使舞台高于画面所需，画面上下留出黑边。
+    const aspect = state.videoAspect ?? aspectRef.current;
     const winH = window.innerHeight;
-    const stageH = winH - 38; // 减标题栏（精简版 mirror-space 无纵向 padding）
+    const barH = document.querySelector(".dc-systembar")?.getBoundingClientRect().height ?? 38;
+    const fb = document.querySelector(".dc-feedback");
+    const fbH = fb && getComputedStyle(fb).display !== "none" ? fb.getBoundingClientRect().height : 0;
+    const railW =
+      document.querySelector(".dc-compact-rail")?.getBoundingClientRect().width ?? (railHidden ? 0 : 46);
+    const stageH = winH - barH - fbH;
     if (stageH <= 0) return;
-    // 右侧操作栏展开时 +46px；收起时纯视频宽度（展开把手浮在画面上不占布局）。
-    const winW = Math.max(340, Math.round(stageH * aspectRef.current + (railHidden ? 0 : 46)));
+    const winW = Math.max(340, Math.round(stageH * aspect + railW));
     try {
       await win.setSize(new LogicalSize(winW, winH));
-      console.log(`[view-fit] aspect=${aspectRef.current.toFixed(3)} winH=${winH} -> setSize(${winW}) 完成`);
+      console.log(`[view-fit] aspect=${aspect.toFixed(3)} winH=${winH} bar=${barH} fb=${fbH} rail=${railW} -> setSize(${winW}) 完成`);
     } catch (err) {
       console.warn("[view-fit] setSize 失败", err);
     }
   };
 
-  // 精简模式下收起/展开右侧操作栏时，窗口宽度同步收窄/加宽一个栏宽。
+  // 精简模式下收起/展开右侧操作栏时，窗口宽度同步收窄/加宽一个栏宽；
+  // 视频流真实宽高比到达（或旋转变化）时按新比例重适配窗口宽度，消除上下黑边。
   useEffect(() => {
     if (state.viewMode !== "compact") return;
     void fitWindowForMode(true, state.compactRailHidden);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.compactRailHidden, state.viewMode]);
+  }, [state.compactRailHidden, state.viewMode, state.videoAspect]);
 
   // 精简模式几何收归后端（方案二）：实测顶栏/操作栏的物理像素尺寸发给 Rust，
   // 主窗 WM_SIZE/移动时由后端按视频宽高比同步重算视频矩形，窗口拖动/缩放
@@ -177,9 +187,15 @@ export default function App() {
       const dpr = window.devicePixelRatio || 1;
       const bar = document.querySelector(".dc-systembar");
       const rail = document.querySelector(".dc-compact-rail");
+      const fb = document.querySelector(".dc-feedback");
+      // 反馈栏在精简模式 display:none（测得 0），显示时（旧版布局）实测扣除。
+      const footerH =
+        fb && getComputedStyle(fb).display !== "none"
+          ? Math.round(fb.getBoundingClientRect().height * dpr)
+          : 0;
       const titlebarH = Math.round((bar?.getBoundingClientRect().height ?? 38) * dpr);
       const railW = Math.round((rail?.getBoundingClientRect().width ?? 0) * dpr);
-      void setCompactLayout(enabled, titlebarH, railW);
+      void setCompactLayout(enabled, titlebarH, railW, footerH);
     };
     // rAF 后测量：操作栏展开/收起的 DOM 变化已提交；resize 时重测覆盖 DPI 变化。
     const raf = window.requestAnimationFrame(apply);
