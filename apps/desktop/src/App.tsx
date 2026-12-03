@@ -7,6 +7,7 @@ import { MirrorPanel } from "./features/mirror/MirrorPanel";
 import { readAppStatus, type AppStatus } from "./hooks/useAppStatus";
 import { consoleReducer, initialState, type ConsoleAction, type ConsoleState } from "./consoleState";
 import { listDevices, readDeviceInfo, type DiscoveredDeviceView } from "./hooks/useDevices";
+import { setCompactLayout } from "./hooks/useMedia";
 import { Icon } from "./components/Icon";
 
 /** 精简模式顶栏的设备选择下拉：自查设备列表并轮询，选中即切换投屏目标。 */
@@ -165,6 +166,29 @@ export default function App() {
     void fitWindowForMode(true, state.compactRailHidden);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.compactRailHidden, state.viewMode]);
+
+  // 精简模式几何收归后端（方案二）：实测顶栏/操作栏的物理像素尺寸发给 Rust，
+  // 主窗 WM_SIZE/移动时由后端按视频宽高比同步重算视频矩形，窗口拖动/缩放
+  // 不再依赖前端矩形推送（错位无窗口期）。zoom≠1（画面带 transform，后端
+  // 无法复算）或非精简模式时关闭，退回前端推送。
+  useEffect(() => {
+    const apply = () => {
+      const enabled = state.viewMode === "compact" && state.zoom === 1;
+      const dpr = window.devicePixelRatio || 1;
+      const bar = document.querySelector(".dc-systembar");
+      const rail = document.querySelector(".dc-compact-rail");
+      const titlebarH = Math.round((bar?.getBoundingClientRect().height ?? 38) * dpr);
+      const railW = Math.round((rail?.getBoundingClientRect().width ?? 0) * dpr);
+      void setCompactLayout(enabled, titlebarH, railW);
+    };
+    // rAF 后测量：操作栏展开/收起的 DOM 变化已提交；resize 时重测覆盖 DPI 变化。
+    const raf = window.requestAnimationFrame(apply);
+    window.addEventListener("resize", apply);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", apply);
+    };
+  }, [state.viewMode, state.compactRailHidden, state.zoom, state.scale]);
 
   useEffect(() => {
     let cancelled = false;

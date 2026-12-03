@@ -64,6 +64,24 @@ export async function destroyNativeSurface(): Promise<boolean> {
   }
 }
 
+// 精简模式几何收归后端：titlebarH/railW 为实测物理像素。开启后主窗
+// WM_SIZE/移动由 Rust 同步重算视频矩形，窗口拖动/缩放不再出现错位窗口期。
+export async function setCompactLayout(
+  enabled: boolean,
+  titlebarH: number,
+  railW: number
+): Promise<void> {
+  try {
+    await invoke("device_console_set_compact_layout", {
+      enabled,
+      titlebarH,
+      railW
+    });
+  } catch {
+    // 非 Windows 或后端未就绪：忽略，退回前端矩形推送
+  }
+}
+
 export interface NativeStreamView {
   serial: string;
   scid: string;

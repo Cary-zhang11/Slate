@@ -323,6 +323,8 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             video_surface::device_console_set_renderer_mode,
             #[cfg(target_os = "windows")]
+            video_surface::device_console_set_compact_layout,
+            #[cfg(target_os = "windows")]
             video_surface::device_console_get_fallback_reason
         ])
         .setup(|app| {

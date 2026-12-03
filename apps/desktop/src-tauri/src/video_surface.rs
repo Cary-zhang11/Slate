@@ -402,6 +402,21 @@ fn hwnd_from_isize(value: isize) -> HWND {
     value as *mut c_void
 }
 
+/// 精简模式几何（物理像素）：标题栏高度与右侧操作栏宽度。
+///
+/// 方案二（几何所有权收归 Rust）：精简模式布局是常量——顶栏 + 全高视频区 +
+/// 可选操作栏，视频区等比（letterbox）适配。后端在主窗 WM_SIZE/移动时自己
+/// 重算视频矩形并同步覆盖层，窗口拖动/缩放不再依赖前端的矩形推送，
+/// 错位从"异步纠正"变为"同步发生"。zoom≠1（画面带 transform）时前端会关闭
+/// 本布局，退回前端推送矩形。
+#[derive(Clone, Copy)]
+struct CompactLayout {
+    titlebar_h: i32,
+    rail_w: i32,
+}
+
+static COMPACT_LAYOUT: Mutex<Option<CompactLayout>> = Mutex::new(None);
+
 /// 覆盖层与主窗的跟随关系。`x/y/width/height` 始终存主窗客户区坐标，
 /// 显示时经 `ClientToScreen` 换算成屏幕坐标（顶层窗口用屏幕坐标定位）。
 /// HWND 存 isize：裸指针非 Sync，无法放进 static Mutex。
@@ -412,6 +427,10 @@ struct SurfaceTracker {
     client_y: i32,
     width: u32,
     height: u32,
+    /// 与 NativeSurfaceState 共享：WM_SIZE 重算矩形后同步 ResizeBuffers。
+    presenter: Arc<Mutex<Option<Box<dyn VideoPresenter>>>>,
+    /// 与 NativeSurfaceState 共享：精简几何按视频真实宽高比做 letterbox 适配。
+    video_size: Arc<Mutex<Option<(u32, u32)>>>,
 }
 
 impl SurfaceTracker {
@@ -433,9 +452,76 @@ impl SurfaceTracker {
             );
         }
     }
+
+    /// 精简模式：按主窗客户区 + 视频宽高比重算矩形（与前端 CSS 等比适配同式：
+    /// 宽取 min(舞台宽, 舞台高×ar)，高由宽推出，居中）。返回矩形是否变化。
+    fn refit_compact(&mut self, layout: CompactLayout) -> bool {
+        let Some((video_w, video_h)) = self.video_size.lock().ok().and_then(|guard| *guard)
+        else {
+            return false;
+        };
+        if video_w == 0 || video_h == 0 {
+            return false;
+        }
+        let mut rect: RECT = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetClientRect(hwnd_from_isize(self.parent), &mut rect);
+        }
+        let stage_w = (rect.right - rect.left) - layout.rail_w;
+        let stage_h = (rect.bottom - rect.top) - layout.titlebar_h;
+        if stage_w <= 0 || stage_h <= 0 {
+            return false;
+        }
+        let aspect = video_w as f64 / video_h as f64;
+        let width = stage_w
+            .min((stage_h as f64 * aspect).round() as i32)
+            .max(1);
+        let height = ((width as f64) / aspect).round().max(1.0) as i32;
+        let x = (stage_w - width) / 2;
+        let y = layout.titlebar_h + (stage_h - height) / 2;
+        if x == self.client_x
+            && y == self.client_y
+            && width as u32 == self.width
+            && height as u32 == self.height
+        {
+            return false;
+        }
+        self.client_x = x;
+        self.client_y = y;
+        self.width = width as u32;
+        self.height = height as u32;
+        true
+    }
 }
 
 static TRACKER: Mutex<Option<SurfaceTracker>> = Mutex::new(None);
+
+/// 精简几何开启且当前是 popup 覆盖层时，按主窗尺寸重算并同步位置与缓冲。
+/// 矩形未变时不动（去重，避免 WM_SIZE 风暴期多余 ResizeBuffers）。
+fn apply_compact_layout() {
+    let layout = match COMPACT_LAYOUT.lock() {
+        Ok(guard) => *guard,
+        Err(_) => None,
+    };
+    let Some(layout) = layout else {
+        return;
+    };
+    if let Ok(mut guard) = TRACKER.lock() {
+        if let Some(tracker) = guard.as_mut() {
+            if !tracker.refit_compact(layout) {
+                return;
+            }
+            tracker.reposition();
+            if let Ok(mut slot) = tracker.presenter.lock() {
+                if let Some(presenter) = slot.as_mut() {
+                    if let Err(error) = presenter.resize(tracker.width, tracker.height) {
+                        diag_log(&format!("compact refit resize failed: {error}"));
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// 主窗子类过程：主窗移动/缩放/显示状态变化时，把覆盖层同步到新位置。
 /// owned 顶层窗口不会随 owner 移动，必须手动跟随。
@@ -447,6 +533,12 @@ unsafe extern "system" fn parent_subclass_proc(
     _subclass_id: usize,
     _ref_data: usize,
 ) -> LRESULT {
+    // 精简模式：主窗尺寸变化时先按常量布局 + 视频宽高比同步重算视频矩形
+    // （含 ResizeBuffers），再跟随定位——窗口拖动/缩放全程由本消息驱动，
+    // 不依赖前端推送，无错位窗口期。apply_compact_layout 内部自锁 TRACKER。
+    if message == WM_SIZE {
+        apply_compact_layout();
+    }
     if matches!(message, WM_MOVE | WM_SIZE | WM_WINDOWPOSCHANGED | WM_SHOWWINDOW) {
         if let Ok(guard) = TRACKER.lock() {
             if let Some(tracker) = guard.as_ref() {
@@ -459,7 +551,16 @@ unsafe extern "system" fn parent_subclass_proc(
     DefSubclassProc(hwnd, message, wparam, lparam)
 }
 
-fn install_parent_tracker(parent: HWND, popup: HWND, x: i32, y: i32, width: u32, height: u32) {
+fn install_parent_tracker(
+    parent: HWND,
+    popup: HWND,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    presenter: Arc<Mutex<Option<Box<dyn VideoPresenter>>>>,
+    video_size: Arc<Mutex<Option<(u32, u32)>>>,
+) {
     if let Ok(mut guard) = TRACKER.lock() {
         *guard = Some(SurfaceTracker {
             parent: parent as isize,
@@ -468,6 +569,8 @@ fn install_parent_tracker(parent: HWND, popup: HWND, x: i32, y: i32, width: u32,
             client_y: y,
             width,
             height,
+            presenter,
+            video_size,
         });
     }
     unsafe {
@@ -1629,6 +1732,8 @@ fn create_surface_under(
     y: i32,
     width: u32,
     height: u32,
+    presenter_slot: Arc<Mutex<Option<Box<dyn VideoPresenter>>>>,
+    video_size: Arc<Mutex<Option<(u32, u32)>>>,
 ) -> Result<(isize, D3d11Presenter), String> {
     ensure_class()?;
     let class_name = wide(CLASS_NAME);
@@ -1671,7 +1776,7 @@ fn create_surface_under(
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
     }
-    install_parent_tracker(parent, hwnd, x, y, width, height);
+    install_parent_tracker(parent, hwnd, x, y, width, height, presenter_slot, video_size);
     let value = hwnd as isize;
     diag_log(&format!(
         "native surface created (owned popup): hwnd={value:#x} owner={:#x} ex_style={:#x} client_rect=({}, {}, {}, {}) screen=({}, {})",
@@ -1952,9 +2057,19 @@ pub fn device_console_create_video_surface(
     // 窗口必须建在主线程：HTTRANSPARENT 的输入穿透只对同线程窗口生效，
     // 且 tokio 工作线程没有消息泵，命中测试应答会拖住桌面输入路由。
     let create_window = window.clone();
+    let create_presenter_slot = state.presenter.clone();
+    let create_video_size = state.video_size.clone();
     let created = run_on_ui_thread(&app, move || {
         let parent = parent_hwnd(&create_window)?;
-        let (value, presenter) = create_surface_under(parent, x, y, width, height)?;
+        let (value, presenter) = create_surface_under(
+            parent,
+            x,
+            y,
+            width,
+            height,
+            create_presenter_slot,
+            create_video_size,
+        )?;
         Ok::<(isize, isize, D3d11Presenter), String>((value, parent as isize, presenter))
     })
     .and_then(|inner| inner);
@@ -2032,6 +2147,37 @@ pub fn device_console_resize_video_surface(
         }
     }
     Ok(moved)
+}
+
+/// 设置/关闭精简模式几何（物理像素）。开启时后端在主窗 WM_SIZE 中按
+/// 常量布局 + 视频宽高比同步重算覆盖层矩形（见 CompactLayout 注释）；
+/// 完整模式、zoom≠1 或 WebCodecs/合成路径下传 enabled=false 关闭。
+/// titlebar_h / rail_w 由前端实测（含页面 zoom 与 DPI 换算），避免 CSS
+/// 常量漂移导致前后端计算不一致。
+#[tauri::command]
+pub fn device_console_set_compact_layout(
+    enabled: bool,
+    titlebar_h: i32,
+    rail_w: i32,
+) -> Result<bool, String> {
+    diag_log(&format!(
+        "COMPACT_LAYOUT set: enabled={enabled} titlebar_h={titlebar_h} rail_w={rail_w}"
+    ));
+    if let Ok(mut guard) = COMPACT_LAYOUT.lock() {
+        *guard = if enabled {
+            Some(CompactLayout {
+                titlebar_h,
+                rail_w,
+            })
+        } else {
+            None
+        };
+    }
+    // 立即重算一次，不等下一次 WM_SIZE；无覆盖层或矩形未变时是空操作。
+    if enabled {
+        apply_compact_layout();
+    }
+    Ok(true)
 }
 
 #[tauri::command]
@@ -2529,7 +2675,15 @@ mod tests {
             ShowWindow(parent, SW_SHOW);
         }
 
-        let outcome = create_surface_under(parent, 0, 0, 195, 439);
+        let outcome = create_surface_under(
+            parent,
+            0,
+            0,
+            195,
+            439,
+            Arc::new(Mutex::new(None)),
+            Arc::new(Mutex::new(None)),
+        );
         let result = match &outcome {
             Ok((hwnd, _presenter)) => {
                 uninstall_parent_tracker();
