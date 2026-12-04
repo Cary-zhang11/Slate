@@ -609,32 +609,50 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const target = screenRef.current;
     if (!target) return;
     let raf = 0;
-    // 窗口尺寸是整数像素、视频宽高比不是——等比适配后舞台上下（或左右）必然
-    // 剩 1-3px 残差，露出 .dc-mirror-space 的黑底，看起来就是"上下黑条"。
-    // 画面几乎铺满舞台（残差≤容差）时直接贴合舞台矩形，把残差吸收成远小于
-    // 1% 的拉伸（肉眼不可见，且与 scrcpy"窗口即画面"的观感一致）；窗口比例
-    // 明显偏离视频时（最大化等）仍按等比居中 letterbox。
+    // 窗口尺寸是整数像素、视频宽高比不是——等比适配后舞台上下或左右必然剩
+    // 1-3px 残差，露出 .dc-mirror-space 的黑底，看起来就是"黑条"。等比适配
+    // 只会让其中一轴留余量，因此两轴各自独立判定：某轴残差在容差内就贴合
+    // 舞台该轴，把残差吸收成远小于 1% 的拉伸（肉眼不可见，观感与 scrcpy
+    // "窗口即画面"一致）；另一轴仍可能保留真正的 letterbox（最大化等窗口
+    // 比例明显偏离的情况）。
     const SNAP_TOLERANCE_PX = 4;
     const measure = (): DOMRect => {
       const raw = target.getBoundingClientRect();
       const outer = target.closest(".dc-mirror-space")?.getBoundingClientRect();
       if (!outer || outer.width <= 0 || outer.height <= 0) return raw;
-      const slack = Math.max(
-        raw.left - outer.left,
-        outer.right - raw.right,
-        raw.top - outer.top,
-        outer.bottom - raw.bottom
+      const snapX =
+        Math.max(raw.left - outer.left, outer.right - raw.right) <= SNAP_TOLERANCE_PX;
+      const snapY =
+        Math.max(raw.top - outer.top, outer.bottom - raw.bottom) <= SNAP_TOLERANCE_PX;
+      if (!snapX && !snapY) return raw;
+      return new DOMRect(
+        snapX ? outer.left : raw.left,
+        snapY ? outer.top : raw.top,
+        snapX ? outer.width : raw.width,
+        snapY ? outer.height : raw.height
       );
-      return slack > SNAP_TOLERANCE_PX ? raw : outer;
     };
     const applyHole = (rect: DOMRect) => {
       if (document.body.classList.contains("dc-composition-video")) {
         updateVideoHole(rect);
       }
     };
+    // 取整一律向外扩（floor 左/上、ceil 右/下）：就近取整会让透明洞在某些边上
+    // 少覆盖 0.5px，露出的就是那一条黑缝，具体出现在哪一侧取决于亚像素位置，
+    // 左右两侧与上下一样会中招。洞与视频表面共用同一份整数矩形，两者严丝合缝。
+    const covered = (rect: DOMRect): DOMRect => {
+      const left = Math.floor(rect.left);
+      const top = Math.floor(rect.top);
+      return new DOMRect(
+        left,
+        top,
+        Math.ceil(rect.left + rect.width) - left,
+        Math.ceil(rect.top + rect.height) - top
+      );
+    };
     const sync = () => {
       raf = 0;
-      const rect = measure();
+      const rect = covered(measure());
       if (rect.width <= 0 || rect.height <= 0) return;
       applyHole(rect);
       const x = dprScale(rect.left);

@@ -496,15 +496,17 @@ impl SurfaceTracker {
         let mut height = ((width as f64) / aspect).round().max(1.0) as i32;
         let mut x = (stage_w - width) / 2;
         let mut y = layout.titlebar_h + (stage_h - height) / 2;
-        // 整数舞台尺寸与视频宽高比不可能完全整除，等比适配后上下（或左右）会
-        // 剩 1-3px 残差，露出黑底看起来就是"黑条"。残差在容差内时直接铺满
-        // 舞台（拉伸 <1%，肉眼不可见）；窗口比例明显偏离（最大化等）时保持
-        // 等比居中 letterbox。
+        // 整数舞台尺寸与视频宽高比不可能完全整除，等比适配后上下或左右会剩
+        // 1-3px 残差，露出黑底看起来就是"黑条"。等比适配只会让其中一轴留余量，
+        // 因此两轴各自独立判定：该轴残差在容差内就铺满舞台该轴（拉伸 <1%，
+        // 肉眼不可见）；另一轴保留等比居中 letterbox（最大化等比例明显偏离时）。
         const SNAP_TOLERANCE_PX: i32 = 4;
-        if stage_w - width <= SNAP_TOLERANCE_PX && stage_h - height <= SNAP_TOLERANCE_PX {
+        if stage_w - width <= SNAP_TOLERANCE_PX {
             width = stage_w;
-            height = stage_h;
             x = 0;
+        }
+        if stage_h - height <= SNAP_TOLERANCE_PX {
+            height = stage_h;
             y = layout.titlebar_h;
         }
         if x == self.client_x
