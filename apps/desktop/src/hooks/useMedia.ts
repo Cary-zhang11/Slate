@@ -227,12 +227,11 @@ export async function getClipboard(requestId: string): Promise<boolean> {
   }
 }
 
-export async function nativeReleaseInputs(requestId: string): Promise<number> {
+export async function nativeReleaseInputs(requestId: string): Promise<boolean> {
   try {
-    const value = await invoke<number>("device_console_native_release_inputs", { requestId });
-    return typeof value === "number" ? value : 0;
+    return await invoke<boolean>("device_console_native_release_inputs", { requestId }) === true;
   } catch {
-    return 0;
+    return false;
   }
 }
 

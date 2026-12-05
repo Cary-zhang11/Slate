@@ -18,6 +18,8 @@ mod recording;
 mod screenshot;
 mod service;
 #[cfg(target_os = "windows")]
+mod mirror_control_queue;
+#[cfg(target_os = "windows")]
 mod video_surface;
 
 #[derive(Debug, Serialize)]
@@ -380,6 +382,7 @@ pub fn run() {
 
                 if std::env::var_os("DEVICE_CONSOLE_NATIVE_INPUT_PROBE").is_some() {
                     let app_handle = app.handle().clone();
+                    let request_id = Some(format!("diagnostic:{}", stream.scid));
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_secs(6));
                         let touch_probe =
@@ -395,19 +398,19 @@ pub fn run() {
                                 .ok()
                                 .and_then(|value| value.parse::<i32>().ok())
                                 .unwrap_or(3);
-                            let down = video_surface::device_console_native_key(
+                            let down = video_surface::native_key_blocking(
                                 app_handle.state::<video_surface::NativeSurfaceState>(),
                                 "down".to_string(),
                                 keycode,
                                 0,
-                                None,
+                                request_id.clone(),
                             );
-                            let up = video_surface::device_console_native_key(
+                            let up = video_surface::native_key_blocking(
                                 app_handle.state::<video_surface::NativeSurfaceState>(),
                                 "up".to_string(),
                                 keycode,
                                 0,
-                                None,
+                                request_id.clone(),
                             );
                             eprintln!("input probe key={keycode} down={down:?} up={up:?}");
                         }
@@ -423,13 +426,13 @@ pub fn run() {
                                 } else {
                                     "move"
                                 };
-                                let result = video_surface::device_console_native_touch(
+                                let result = video_surface::native_touch_blocking(
                                     app_handle.state::<video_surface::NativeSurfaceState>(),
                                     action.to_string(),
                                     *x,
                                     *y,
                                     0,
-                                    None,
+                                    request_id.clone(),
                                 );
                                 results.push(result);
                                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -440,10 +443,10 @@ pub fn run() {
                         if text_probe {
                             let text = std::env::var("DEVICE_CONSOLE_NATIVE_INPUT_PROBE_TEXT")
                                 .unwrap_or_else(|_| "Slate input probe".to_string());
-                            let result = video_surface::device_console_native_text(
+                            let result = video_surface::native_text_blocking(
                                 app_handle.state::<video_surface::NativeSurfaceState>(),
                                 text.clone(),
-                                None,
+                                request_id,
                             );
                             eprintln!("input probe text={text:?} result={result:?}");
                         }

@@ -600,7 +600,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const sent = await nativeTapKey(requestId, keycode);
     if (activeRequestRef.current !== requestId) return;
     if (sent) onOk?.();
-    feedback(sent ? `${label} 已注入` : `${label} 注入失败`);
+    feedback(sent ? `${label} 已提交` : `${label} 提交失败`);
   };
 
   // 真实设备控制操作（需投屏中）：统一做 embedded 校验与结果反馈。
@@ -611,7 +611,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
       return;
     }
     const ok = await fn(requestId);
-    if (activeRequestRef.current === requestId) feedback(ok ? `${label}已执行` : `${label}失败`);
+    if (activeRequestRef.current === requestId) feedback(ok ? `${label}已提交` : `${label}失败`);
   };
 
   const submitText = async () => {
@@ -627,7 +627,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     }
     const ok = await nativeText(requestId, value);
     if (activeRequestRef.current !== requestId) return;
-    feedback(ok ? `文本已注入 · ${value}` : "文本注入失败");
+    feedback(ok ? `文本已提交 · ${value}` : "文本提交失败");
     if (ok) {
       setTextInput("");
       setTextInputOpen(false);
@@ -701,9 +701,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     const releaseInputs = () => {
       const requestId = activeRequestRef.current;
       if (!embedded || !requestId) return;
-      void nativeReleaseInputs(requestId).then((count) => {
-        if (activeRequestRef.current === requestId && count > 0) feedback("输入已释放 · 视频继续");
-      });
+      void nativeReleaseInputs(requestId);
     };
     const onVisibilityChange = () => {
       if (document.hidden) releaseInputs();

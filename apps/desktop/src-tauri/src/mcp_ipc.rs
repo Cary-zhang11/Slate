@@ -30,9 +30,8 @@ use crate::mcp_session;
 use crate::screenshot::capture_screenshot_to;
 use crate::service::CommandServiceState;
 use crate::video_surface::{
-    device_console_native_key, device_console_native_scroll, device_console_native_text,
-    device_console_native_touch, device_console_rotate_device, device_console_set_screen_power,
-    native_input_request_id, NativeSurfaceState,
+    native_input_request_id, native_key_blocking, native_rotate_blocking, native_screen_power_blocking,
+    native_scroll_blocking, native_text_blocking, native_touch_blocking, NativeSurfaceState,
 };
 use device_console_mcp_bridge::manifest::{external_name, internal_name};
 use device_console_session::approval::ApprovalDecision;
@@ -441,7 +440,7 @@ fn execute_input_tool(
     // during native input must not retarget it or replay it over ADB.
     let expected = || Some(request_id.clone());
     let touch = |action: &str, x, y, pointer| {
-        device_console_native_touch(state.clone(), action.to_string(), x, y, pointer, expected())
+        native_touch_blocking(state.clone(), action.to_string(), x, y, pointer, expected())
     };
     let int = |key: &str| -> Result<i32, String> {
         arguments
@@ -485,7 +484,7 @@ fn execute_input_tool(
             let y = int("y")?;
             let hscroll = arguments.get("hscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let vscroll = arguments.get("vscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            device_console_native_scroll(state.clone(), x, y, hscroll, vscroll, expected())?
+            native_scroll_blocking(state.clone(), x, y, hscroll, vscroll, expected())?
         }
         "pinch" => {
             let scale = arguments.get("scale").and_then(|v| v.as_f64()).ok_or("scale is required")?;
@@ -499,21 +498,21 @@ fn execute_input_tool(
             touch("up", cx, cy, 1)?;
             touch("up", cx, cy, 2)?
         }
-        "go_back" => device_console_native_key(state.clone(), "tap".to_string(), 4, 0, expected())?,
+        "go_back" => native_key_blocking(state.clone(), "tap".to_string(), 4, 0, expected())?,
         "press_key" => {
             let keycode = int("keycode")?;
-            device_console_native_key(state.clone(), "tap".to_string(), keycode, 0, expected())?
+            native_key_blocking(state.clone(), "tap".to_string(), keycode, 0, expected())?
         }
-        "hide_keyboard" => device_console_native_key(state.clone(), "tap".to_string(), 111, 0, expected())?,
+        "hide_keyboard" => native_key_blocking(state.clone(), "tap".to_string(), 111, 0, expected())?,
         "screen_power" => {
             let on = arguments.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
-            device_console_set_screen_power(state.clone(), on, expected())?
+            native_screen_power_blocking(state.clone(), on, expected())?
         }
         "input_text" | "set_clipboard" => {
             let text = arguments.get("text").and_then(|v| v.as_str()).ok_or("text is required")?;
-            device_console_native_text(state.clone(), text.to_string(), expected())?
+            native_text_blocking(state.clone(), text.to_string(), expected())?
         }
-        "rotate_device" => device_console_rotate_device(state.clone(), expected())?,
+        "rotate_device" => native_rotate_blocking(state.clone(), expected())?,
         other => return Err(format!("unsupported input tool: {other}")),
     };
     Ok(json!({ "tool": external_name(tool), "ok": native_ok, "channel": "native" }))

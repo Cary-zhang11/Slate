@@ -301,7 +301,7 @@ struct NativeStreamHandle {
     id: NativeSessionId,
     serial: String,
     cancel: AtomicBool,
-    control: Mutex<SessionControl>,
+    control: crate::mirror_control_queue::ControlQueue<SessionControl>,
     video_size: Mutex<Option<(u32, u32)>>,
     ui_presenter_wait: RecentMillis,
 }
@@ -312,7 +312,7 @@ impl NativeStreamHandle {
             id: NativeSessionId { request_id, scid },
             serial,
             cancel: AtomicBool::new(false),
-            control: Mutex::default(),
+            control: Default::default(),
             video_size: Mutex::default(),
             ui_presenter_wait: RecentMillis::default(),
         }
@@ -331,30 +331,55 @@ impl NativeStreamHandle {
         }
     }
 
-    fn with_control<T>(
+    fn with_control<T: Send + 'static>(
         &self,
-        operation: impl FnOnce(&mut SessionControl) -> Result<T, String>,
+        operation: impl FnOnce(&mut SessionControl) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        let mut control = self
-            .control
-            .lock()
-            .map_err(|_| "control socket state lock failed")?;
         if self.is_cancelled() {
             return Err("native mirror session stopped".into());
         }
-        operation(&mut control)
+        self.control.request(operation)
     }
 
-    fn close_control(&self) -> usize {
-        let size = self.video_size.lock().ok().and_then(|mut size| size.take());
-        self.control
-            .lock()
-            .map(|mut control| {
-                let count = control.release_inputs(size);
-                control.stream = None;
-                count
-            })
-            .unwrap_or(0)
+    fn post_control(
+        &self,
+        move_pointer: Option<i64>,
+        operation: impl FnOnce(&mut SessionControl) -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.is_cancelled() {
+            return Err("native mirror session stopped".into());
+        }
+        self.control.post(move_pointer, move |control| {
+            // Write failures mark the socket disconnected; the writer then
+            // reports the failure for this request ID, even for popup input.
+            let _ = operation(control);
+        })
+    }
+
+    fn run_control_writer(&self, stream: TcpStream, size: (u32, u32)) -> Result<(), String> {
+        let mut control = SessionControl {
+            stream: Some(stream),
+            ..Default::default()
+        };
+        let result = self
+            .control
+            .run(&mut control, &self.cancel, |state| state.stream.is_some());
+        control.release_inputs(Some(size));
+        result
+    }
+
+    fn dispatch_control(
+        &self,
+        wait_for_write: bool,
+        move_pointer: Option<i64>,
+        operation: impl FnOnce(&mut SessionControl) -> Result<(), String> + Send + 'static,
+    ) -> Result<bool, String> {
+        if wait_for_write {
+            self.with_control(operation)?;
+        } else {
+            self.post_control(move_pointer, operation)?;
+        }
+        Ok(true)
     }
 }
 
@@ -614,7 +639,8 @@ fn surface_send_touch(session: &NativeStreamHandle, hwnd: HWND, action: u8, x: i
         },
         if active { BUTTON_PRIMARY } else { 0 },
     );
-    let _ = session.with_control(|control| {
+    let move_pointer = (action == ACTION_MOVE).then_some(SURFACE_POINTER_ID);
+    let _ = session.post_control(move_pointer, move |control| {
         let pressed = control.active_touches.contains(&SURFACE_POINTER_ID);
         if action == ACTION_DOWN && pressed {
             control.send(&inject_touch(
@@ -639,7 +665,7 @@ fn surface_send_touch(session: &NativeStreamHandle, hwnd: HWND, action: u8, x: i
 }
 
 fn surface_send_key(session: &NativeStreamHandle, keycode: i32) {
-    let _ = session.with_control(|control| control.tap_key(keycode, 0));
+    let _ = session.post_control(None, move |control| control.tap_key(keycode, 0));
 }
 
 /// 覆盖层创建/复用成功后挂上会话注册表；每次输入重新获取当前会话。
@@ -1273,13 +1299,18 @@ struct StreamControlReader<'a> {
     session: &'a NativeStreamHandle,
     shutdown: TcpStream,
     stopping: Arc<AtomicBool>,
+    writer: JoinOnDrop,
     _reader: JoinOnDrop,
 }
 
 impl Drop for StreamControlReader<'_> {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
-        self.session.close_control();
+        self.session.control.close();
+        drop(std::mem::take(&mut self.writer));
+        if let Ok(mut size) = self.session.video_size.lock() {
+            *size = None;
+        }
         // The reader owns a clone, so dropping the writer alone does not unblock it.
         let _ = self.shutdown.shutdown(Shutdown::Both);
     }
@@ -1571,6 +1602,7 @@ fn run_native_stream(
             }
             match read {
                 Ok(0) => {
+                    reader_session.control.close();
                     diag_log(&format!(
                         "CTRL EOF after {}ms total_rx={total_rx}",
                         started.elapsed().as_millis()
@@ -1650,6 +1682,7 @@ fn run_native_stream(
                     continue;
                 }
                 Err(error) => {
+                    reader_session.control.close();
                     diag_log(&format!(
                         "CTRL read ERROR error={error} kind={:?}",
                         error.kind()
@@ -1660,24 +1693,36 @@ fn run_native_stream(
             }
         }
     });
-    let _control_reader = StreamControlReader {
+    let mut control_connection = StreamControlReader {
         session,
         shutdown,
         stopping,
+        writer: JoinOnDrop::default(),
         _reader: JoinOnDrop(Some(reader_thread)),
     };
     if session.is_cancelled() {
         return Ok(());
     }
-    session
-        .control
-        .lock()
-        .map_err(|_| "control socket state lock failed")?
-        .stream = Some(control_stream);
     *session
         .video_size
         .lock()
         .map_err(|_| "video size state lock failed")? = Some((width, height));
+    session.control.open()?;
+    let writer_session = session.clone();
+    let writer_app = app.clone();
+    let writer_stopping = control_connection.stopping.clone();
+    control_connection.writer.0 = Some(
+        thread::Builder::new()
+            .name("mirror-control-writer".into())
+            .spawn(move || {
+                if let Err(error) = writer_session.run_control_writer(control_stream, (width, height)) {
+                    if !writer_stopping.load(Ordering::Acquire) {
+                        emit_native_error(&writer_app, &writer_session, &error);
+                    }
+                }
+            })
+            .map_err(|error| format!("start mirror control writer: {error}"))?,
+    );
     if session.is_cancelled() {
         return Ok(());
     }
@@ -1736,6 +1781,14 @@ fn run_native_stream(
         presenter: JoinOnDrop::default(),
         decoder: JoinOnDrop::default(),
     };
+    // Stop accepting input before Drop can wait for a stalled video worker.
+    struct CloseControlFirst<'a>(&'a NativeStreamHandle);
+    impl Drop for CloseControlFirst<'_> {
+        fn drop(&mut self) {
+            self.0.control.close();
+        }
+    }
+    let _close_control_first = CloseControlFirst(session);
     let (decode_tx, decode_rx) = sync_channel::<PacketMessage>(64);
     let render_intervals = Arc::new(RecentMillis::default());
     let decode_delays = Arc::new(RecentMillis::default());
@@ -1810,6 +1863,7 @@ fn run_native_stream(
                         }
                     }
                     Err(error) => {
+                        present_session.control.close();
                         diag_log(&format!("PRESENT failed: {error}"));
                         if let Ok(mut fatal) = present_fatal.lock() {
                             *fatal = Some(format!("native present failed: {error}"));
@@ -1840,6 +1894,7 @@ fn run_native_stream(
                         match H264Decoder::new(width, height, &message.data) {
                             Ok(value) => decoder = Some(value),
                             Err(error) => {
+                                decode_session.control.close();
                                 if let Ok(mut fatal) = decode_fatal.lock() {
                                     *fatal = Some(format!("native decoder init failed: {error}"));
                                 }
@@ -1864,6 +1919,7 @@ fn run_native_stream(
                     }
                     Ok(None) => {}
                     Err(error) => {
+                        decode_session.control.close();
                         if let Ok(mut fatal) = decode_fatal.lock() {
                             *fatal = Some(format!("native decode failed: {error}"));
                         }
@@ -1941,6 +1997,7 @@ fn run_native_stream(
         while header_filled < header.len() {
             match stream.read(&mut header[header_filled..]) {
                 Ok(0) => {
+                    session.control.close();
                     diag_log(&format!(
                         "VIDEO EOF reading header filled={header_filled}/{}",
                         header.len()
@@ -1961,6 +2018,7 @@ fn run_native_stream(
                     // server 进程已退出但 adb 隧道保持半开（无 FIN）时，read 会永远
                     // 超时空转：前端卡在最后一帧且控制全部失败。探测进程存活，退出即报错走恢复流。
                     if matches!(server.try_wait(), Ok(Some(_)) | Err(_)) {
+                        session.control.close();
                         diag_log("VIDEO read timeout: scrcpy server exited -> stream failed");
 
                         return Err("scrcpy server 进程已退出，视频流中断".to_string());
@@ -1968,6 +2026,7 @@ fn run_native_stream(
                     continue;
                 }
                 Err(error) => {
+                    session.control.close();
                     diag_log(&format!("VIDEO read header ERROR {error}"));
 
                     return Err(format!("read packet header failed: {error}"));
@@ -1988,6 +2047,7 @@ fn run_native_stream(
         while payload_filled < payload.len() {
             match stream.read(&mut payload[payload_filled..]) {
                 Ok(0) => {
+                    session.control.close();
                     diag_log(&format!(
                         "VIDEO EOF reading payload filled={payload_filled}/{}",
                         payload.len()
@@ -2006,6 +2066,7 @@ fn run_native_stream(
                         return Err(fatal);
                     }
                     if matches!(server.try_wait(), Ok(Some(_)) | Err(_)) {
+                        session.control.close();
                         diag_log("VIDEO read timeout: scrcpy server exited -> stream failed");
 
                         return Err("scrcpy server 进程已退出，视频流中断".to_string());
@@ -2013,6 +2074,7 @@ fn run_native_stream(
                     continue;
                 }
                 Err(error) => {
+                    session.control.close();
                     diag_log(&format!("VIDEO read payload ERROR {error}"));
 
                     return Err(format!("read packet payload failed: {error}"));
@@ -2135,6 +2197,7 @@ fn run_native_stream(
         }
     }
 
+    session.control.close();
     emit_stats(
         &app,
         width,
@@ -2782,8 +2845,7 @@ pub(crate) fn native_input_request_id(state: &NativeSurfaceState, serial: &str) 
     if session.serial != serial || session.is_cancelled() {
         return None;
     }
-    let control = session.control.lock().ok()?;
-    if session.is_cancelled() || control.stream.is_none() {
+    if !session.control.is_open() || session.is_cancelled() {
         return None;
     }
     Some(session.id.request_id.clone())
@@ -2808,17 +2870,39 @@ pub fn device_console_native_touch(
     pointer_id: i64,
     request_id: Option<String>,
 ) -> Result<bool, String> {
-    let session = current_session(&state, request_id.as_deref())?;
+    send_native_touch(&state, &action, (x, y), pointer_id, request_id.as_deref(), false)
+}
+
+pub(crate) fn native_touch_blocking(
+    state: tauri::State<'_, NativeSurfaceState>,
+    action: String,
+    x: i32,
+    y: i32,
+    pointer_id: i64,
+    request_id: Option<String>,
+) -> Result<bool, String> {
+    send_native_touch(&state, &action, (x, y), pointer_id, request_id.as_deref(), true)
+}
+
+fn send_native_touch(
+    state: &NativeSurfaceState,
+    action: &str,
+    (x, y): (i32, i32),
+    pointer_id: i64,
+    request_id: Option<&str>,
+    wait_for_write: bool,
+) -> Result<bool, String> {
+    let session = current_session(state, request_id)?;
     let (width, height) = session
         .video_size()
         .ok_or_else(|| "video size is not available".to_string())?;
-    let action = match action.as_str() {
+    let action = match action {
         "down" => ACTION_DOWN,
         "move" => ACTION_MOVE,
         "up" => ACTION_UP,
         other => return Err(format!("unsupported touch action: {other}")),
     };
-    session.with_control(|control| {
+    let operation = move |control: &mut SessionControl| {
         // Release any stale pointer before a fresh DOWN (e.g. a lost pointerup).
         if action == ACTION_DOWN {
             let stale: Vec<_> = control.active_touches.drain().collect();
@@ -2850,8 +2934,9 @@ pub fn device_console_native_touch(
         );
         control.send(&message)?;
         control.track_touch(action, pointer_id);
-        Ok(true)
-    })
+        Ok(())
+    };
+    session.dispatch_control(wait_for_write, (action == ACTION_MOVE).then_some(pointer_id), operation)
 }
 
 #[tauri::command]
@@ -2862,14 +2947,38 @@ pub fn device_console_native_key(
     meta_state: i32,
     request_id: Option<String>,
 ) -> Result<bool, String> {
-    current_session(&state, request_id.as_deref())?.with_control(|control| {
-        match action.as_str() {
-            "down" => control.key(ACTION_DOWN, keycode, meta_state)?,
-            "up" => control.key(ACTION_UP, keycode, meta_state)?,
-            "tap" => control.tap_key(keycode, meta_state)?,
-            other => return Err(format!("unsupported key action: {other}")),
+    send_native_key(&state, action, keycode, meta_state, request_id.as_deref(), false)
+}
+
+pub(crate) fn native_key_blocking(
+    state: tauri::State<'_, NativeSurfaceState>,
+    action: String,
+    keycode: i32,
+    meta_state: i32,
+    request_id: Option<String>,
+) -> Result<bool, String> {
+    send_native_key(&state, action, keycode, meta_state, request_id.as_deref(), true)
+}
+
+fn send_native_key(
+    state: &NativeSurfaceState,
+    action: String,
+    keycode: i32,
+    meta_state: i32,
+    request_id: Option<&str>,
+    wait_for_write: bool,
+) -> Result<bool, String> {
+    let action = match action.as_str() {
+        "down" => Some(ACTION_DOWN),
+        "up" => Some(ACTION_UP),
+        "tap" => None,
+        other => return Err(format!("unsupported key action: {other}")),
+    };
+    current_session(state, request_id)?.dispatch_control(wait_for_write, None, move |control| {
+        match action {
+            Some(edge) => control.key(edge, keycode, meta_state),
+            None => control.tap_key(keycode, meta_state),
         }
-        Ok(true)
     })
 }
 
@@ -2885,6 +2994,23 @@ pub fn device_console_native_text(
     text: String,
     request_id: Option<String>,
 ) -> Result<bool, String> {
+    send_native_text(&state, text, request_id.as_deref(), false)
+}
+
+pub(crate) fn native_text_blocking(
+    state: tauri::State<'_, NativeSurfaceState>,
+    text: String,
+    request_id: Option<String>,
+) -> Result<bool, String> {
+    send_native_text(&state, text, request_id.as_deref(), true)
+}
+
+fn send_native_text(
+    state: &NativeSurfaceState,
+    text: String,
+    request_id: Option<&str>,
+    wait_for_write: bool,
+) -> Result<bool, String> {
     if text.is_empty() || text.len() > 300 {
         return Err("text must be 1..300 bytes".to_string());
     }
@@ -2893,8 +3019,7 @@ pub fn device_console_native_text(
     } else {
         inject_text(&text)
     };
-    current_session(&state, request_id.as_deref())?.with_control(|control| control.send(&message))?;
-    Ok(true)
+    send_control_message(state, request_id, message, wait_for_write)
 }
 
 #[tauri::command]
@@ -2906,7 +3031,28 @@ pub fn device_console_native_scroll(
     vscroll: i32,
     request_id: Option<String>,
 ) -> Result<bool, String> {
-    let session = current_session(&state, request_id.as_deref())?;
+    send_native_scroll(&state, (x, y), (hscroll, vscroll), request_id.as_deref(), false)
+}
+
+pub(crate) fn native_scroll_blocking(
+    state: tauri::State<'_, NativeSurfaceState>,
+    x: i32,
+    y: i32,
+    hscroll: i32,
+    vscroll: i32,
+    request_id: Option<String>,
+) -> Result<bool, String> {
+    send_native_scroll(&state, (x, y), (hscroll, vscroll), request_id.as_deref(), true)
+}
+
+fn send_native_scroll(
+    state: &NativeSurfaceState,
+    (x, y): (i32, i32),
+    (hscroll, vscroll): (i32, i32),
+    request_id: Option<&str>,
+    wait_for_write: bool,
+) -> Result<bool, String> {
+    let session = current_session(state, request_id)?;
     let (width, height) = session
         .video_size()
         .ok_or_else(|| "video size is not available".to_string())?;
@@ -2919,8 +3065,18 @@ pub fn device_console_native_scroll(
         vscroll,
         BUTTON_NONE,
     );
-    session.with_control(|control| control.send(&message))?;
-    Ok(true)
+    session.dispatch_control(wait_for_write, None, move |control| control.send(&message))
+}
+
+fn send_control_message(
+    state: &NativeSurfaceState,
+    request_id: Option<&str>,
+    message: impl AsRef<[u8]> + Send + 'static,
+    wait_for_write: bool,
+) -> Result<bool, String> {
+    current_session(state, request_id)?.dispatch_control(wait_for_write, None, move |control| {
+        control.send(message.as_ref())
+    })
 }
 
 #[tauri::command]
@@ -2935,8 +3091,7 @@ pub fn device_console_expand_panel(
         "collapse" => collapse_panels().to_vec(),
         other => return Err(format!("unsupported panel kind: {other}")),
     };
-    current_session(&state, request_id.as_deref())?.with_control(|control| control.send(&message))?;
-    Ok(true)
+    send_control_message(&state, request_id.as_deref(), message, false)
 }
 
 #[tauri::command]
@@ -2945,9 +3100,15 @@ pub fn device_console_set_screen_power(
     on: bool,
     request_id: Option<String>,
 ) -> Result<bool, String> {
-    let message = set_screen_power_mode(on);
-    current_session(&state, request_id.as_deref())?.with_control(|control| control.send(&message))?;
-    Ok(true)
+    send_control_message(&state, request_id.as_deref(), set_screen_power_mode(on), false)
+}
+
+pub(crate) fn native_screen_power_blocking(
+    state: tauri::State<'_, NativeSurfaceState>,
+    on: bool,
+    request_id: Option<String>,
+) -> Result<bool, String> {
+    send_control_message(&state, request_id.as_deref(), set_screen_power_mode(on), true)
 }
 
 #[tauri::command]
@@ -2955,9 +3116,14 @@ pub fn device_console_rotate_device(
     state: tauri::State<'_, NativeSurfaceState>,
     request_id: Option<String>,
 ) -> Result<bool, String> {
-    let message = rotate_device();
-    current_session(&state, request_id.as_deref())?.with_control(|control| control.send(&message))?;
-    Ok(true)
+    send_control_message(&state, request_id.as_deref(), rotate_device(), false)
+}
+
+pub(crate) fn native_rotate_blocking(
+    state: tauri::State<'_, NativeSurfaceState>,
+    request_id: Option<String>,
+) -> Result<bool, String> {
+    send_control_message(&state, request_id.as_deref(), rotate_device(), true)
 }
 
 #[tauri::command]
@@ -2967,20 +3133,22 @@ pub fn device_console_get_clipboard(
 ) -> Result<bool, String> {
     // 触发设备把当前剪贴板发回（device->host 消息），并先模拟一次复制。
     let message = get_clipboard(COPY_KEY_COPY);
-    current_session(&state, request_id.as_deref())?.with_control(|control| control.send(&message))?;
-    Ok(true)
+    send_control_message(&state, request_id.as_deref(), message, false)
 }
 
 #[tauri::command]
 pub fn device_console_native_release_inputs(
     state: tauri::State<'_, NativeSurfaceState>,
     request_id: Option<String>,
-) -> Result<usize, String> {
+) -> Result<bool, String> {
     let Some(session) = state.sessions.current_for_input(request_id.as_deref())? else {
-        return Ok(0);
+        return Ok(false);
     };
     let size = session.video_size();
-    session.with_control(|control| Ok(control.release_inputs(size)))
+    session.dispatch_control(false, None, move |control| {
+        control.release_inputs(size);
+        Ok(())
+    })
 }
 
 /// 当前生效的启动模式（设置文件优先，其次环境变量），供设置面板回显。
@@ -3096,7 +3264,7 @@ mod tests {
         TYPE_INJECT_KEYCODE, TYPE_INJECT_TOUCH_EVENT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     fn test_session(request_id: &str, scid: &str) -> NativeStreamHandle {
@@ -3116,10 +3284,7 @@ mod tests {
         state.sessions.0.lock().unwrap().current = Some(session.clone());
         assert!(native_input_request_id(&state, "device-a").is_none());
 
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (_peer, _) = listener.accept().unwrap();
-        session.control.lock().unwrap().stream = Some(socket);
+        session.control.open().unwrap();
         assert!(native_input_request_id(&state, "device-b").is_none());
         assert_eq!(
             native_input_request_id(&state, "device-a").as_deref(),
@@ -3187,6 +3352,30 @@ mod tests {
     }
 
     #[test]
+    fn control_writer_releases_sent_keys_on_session_teardown() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        let session = Arc::new(test_session("session", "11111111"));
+        session.control.open().unwrap();
+        let writer_session = session.clone();
+        let writer = thread::spawn(move || writer_session.run_control_writer(socket, (640, 480)));
+        session.post_control(None, |control| control.key(ACTION_DOWN, 4, 0)).unwrap();
+
+        let mut received = [0; 14];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, inject_keycode(ACTION_DOWN, 4, 0, 0));
+        session.cancel.store(true, Ordering::Release);
+        session.control.close();
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, inject_keycode(ACTION_UP, 4, 0, 0));
+        writer.join().unwrap().unwrap();
+        assert!(session.post_control(None, |_| Ok(())).is_err());
+    }
+
+    #[test]
     fn session_replacement_isolates_inputs_and_waits_for_old_cleanup() {
         use std::sync::mpsc::channel;
 
@@ -3199,11 +3388,11 @@ mod tests {
         let old_worker = old.clone();
         let old_trace = trace.clone();
         NativeSessions::start(&sessions, old.clone(), move || {
-            old_worker.control.lock().unwrap().active_touches.insert(7);
+            old_worker.control.open().unwrap();
             *old_worker.video_size.lock().unwrap() = Some((640, 480));
             old_started.send(()).unwrap();
             cleanup.recv().unwrap();
-            assert_eq!(old_worker.close_control(), 1);
+            old_worker.control.close();
             old_trace
                 .send("old restored power and released presenter")
                 .unwrap();
@@ -3220,8 +3409,9 @@ mod tests {
         NativeSessions::start(&sessions, new.clone(), move || {
             trace.send("new read power and acquired presenter").unwrap();
             assert_eq!(new_worker.video_size(), Some((1280, 720)));
-            assert_eq!(new_worker.close_control(), 2);
-            trace.send("new released its own inputs").unwrap();
+            assert!(!new_worker.control.is_open());
+            new_worker.control.open().unwrap();
+            trace.send("new opened its own control queue").unwrap();
         })
         .unwrap();
 
@@ -3229,17 +3419,13 @@ mod tests {
         assert!(!sessions.stop(Some("old")));
         assert!(new.video_size().is_none());
         *new.video_size.lock().unwrap() = Some((1280, 720));
-        {
-            let mut control = new.control.lock().unwrap();
-            control.active_touches.insert(7);
-            control.active_keys.insert(4);
-        }
+        assert!(!new.control.is_open());
         assert!(events.try_recv().is_err());
         allow_cleanup.send(()).unwrap();
         for expected in [
             "old restored power and released presenter",
             "new read power and acquired presenter",
-            "new released its own inputs",
+            "new opened its own control queue",
         ] {
             assert_eq!(
                 events.recv_timeout(Duration::from_secs(5)).unwrap(),
@@ -3415,6 +3601,8 @@ mod tests {
         // WS_EX_TRANSPARENT。
         assert_eq!(style & WS_EX_TRANSPARENT, 0);
         assert_ne!(style & WS_EX_NOACTIVATE, 0);
+        // Keep the video HWND eligible for tools that skip tool windows.
+        assert_eq!(style & WS_EX_TOOLWINDOW, 0);
     }
 
     /// End-to-end check of the real surface path: build a parent window, create
@@ -3423,9 +3611,10 @@ mod tests {
     /// up here instead of only on a physical device.
     #[test]
     fn create_surface_under_initializes_presenter_for_real_hwnd() {
+        use device_console_host_windows::presenter::Nv12Frame;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, ShowWindow, CS_HREDRAW,
-            CS_VREDRAW, SW_SHOW, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, RegisterClassW, ShowWindow,
+            CS_HREDRAW, CS_VREDRAW, GW_OWNER, SW_SHOW, WNDCLASSW, WS_OVERLAPPEDWINDOW,
         };
 
         unsafe extern "system" fn test_proc(
@@ -3478,22 +3667,44 @@ mod tests {
 
         let outcome = create_surface_under(
             parent,
-            0,
-            0,
+            12,
+            30,
             195,
             439,
             Arc::new(Mutex::new(None)),
             Arc::new(NativeSessions::default()),
         );
-        let result = match &outcome {
-            Ok((hwnd, _presenter)) => {
+        let result = match outcome {
+            Ok((hwnd, mut presenter)) => {
+                let surface = hwnd_from_isize(hwnd);
+                let mut origin = POINT { x: 12, y: 30 };
+                let mut rect: RECT = unsafe { std::mem::zeroed() };
+                let bounds_match = unsafe {
+                    GetWindow(surface, GW_OWNER) == parent
+                        && ClientToScreen(parent, &mut origin) != 0
+                        && GetWindowRect(surface, &mut rect) != 0
+                        && (rect.left, rect.top, rect.right, rect.bottom)
+                            == (origin.x, origin.y, origin.x + 195, origin.y + 439)
+                };
+                let pixels = [81, 81, 81, 81, 90, 240];
+                let presented = presenter.present_nv12(Nv12Frame {
+                    data: &pixels,
+                    width: 2,
+                    height: 2,
+                    stride: 2,
+                    plane_height: 2,
+                });
                 uninstall_parent_tracker();
                 unsafe {
-                    DestroyWindow(hwnd_from_isize(*hwnd));
+                    DestroyWindow(surface);
                 }
-                Ok(())
+                if bounds_match {
+                    presented
+                } else {
+                    Err("video window bounds did not match the separate video rectangle".into())
+                }
             }
-            Err(error) => Err(error.clone()),
+            Err(error) => Err(error),
         };
         unsafe {
             DestroyWindow(parent);
