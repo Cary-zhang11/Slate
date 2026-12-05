@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-use device_console_mcp_bridge::ipc::{call_tool, read_endpoint};
+use device_console_mcp_bridge::ipc::call_tool;
 use device_console_mcp_bridge::manifest::ToolManifest;
 use device_console_mcp_bridge::protocol::{
     argument_digest, error_response, extract_approval, BridgeSession, ERR_PROTOCOL,
@@ -26,7 +26,7 @@ fn ipc_dir() -> PathBuf {
 ///
 /// stdout carries JSON-RPC protocol messages only. Diagnostics go to stderr.
 /// initialize/tools-list are answered locally; tools/call is forwarded over
-/// loopback IPC to the running desktop app's command service. If the app is
+/// current-user IPC to the running desktop app's command service. If the app is
 /// not running or IPC is unavailable, calls fail explicitly (no fake results).
 fn main() {
     let manifest = match ToolManifest::standard() {
@@ -37,13 +37,6 @@ fn main() {
         }
     };
     let dir = ipc_dir();
-    let token = match read_endpoint(&dir) {
-        Ok(endpoint) => Some(endpoint.token),
-        Err(error) => {
-            eprintln!("mcp bridge: desktop IPC not available: {error}");
-            None
-        }
-    };
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -86,10 +79,7 @@ fn main() {
                     approval.snapshot_generation,
                     approval.approver_expires_at,
                 );
-                let token = token
-                    .as_ref()
-                    .ok_or_else(|| "desktop app is not running (no IPC token)".to_string())?;
-                let response = call_tool(&dir, token, tool, arguments)?;
+                let response = call_tool(&dir, tool, arguments)?;
                 if response.ok {
                     Ok(response.payload)
                 } else {

@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
+import { acceptsMirrorEvent } from "../features/mirror/interaction";
 
 export interface NativeH264Packet {
+  requestId: string;
   config: boolean;
   key: boolean;
   pts: number;
@@ -8,6 +10,7 @@ export interface NativeH264Packet {
 }
 
 export interface NativeVideoSession {
+  requestId: string;
   scid: string;
   width: number;
   height: number;
@@ -15,6 +18,7 @@ export interface NativeVideoSession {
 }
 
 export interface NativeVideoStats {
+  requestId: string;
   scid: string;
   width: number;
   height: number;
@@ -23,11 +27,15 @@ export interface NativeVideoStats {
   keyFrames: number;
   bytes: number;
   emitted: number;
-  dropped: number;
+  queueFull: number;
   /** Rust 侧相邻两包读取完成的间隔 p95（毫秒），反映 socket/编码器出帧抖动 */
   readP95Ms: number;
   /** Rust 侧单包 emit 平均耗时（毫秒），反映 base64+JSON 投递开销 */
-  emitP95Ms: number;
+  emitAvgMs: number;
+  /** 原生呈帧完成间隔、解码器取包滞后、窗口调整等候呈递器锁。 */
+  renderFrameIntervalP95Ms: number;
+  decoderQueueDelayP95Ms: number;
+  uiPresenterLockWaitP95Ms: number;
   /** Rust 侧本窗口每秒读包数，与前端 packetsPerSec 对照可判断 IPC 积压 */
   readPerSec: number;
 }
@@ -55,8 +63,6 @@ export interface WebCodecsDiagnostics {
 }
 
 export interface NativeVideoHandlers {
-  onSession?: (session: NativeVideoSession) => void;
-  onStats?: (stats: NativeVideoStats) => void;
   onDiagnostics?: (diagnostics: WebCodecsDiagnostics) => void;
 }
 
@@ -142,6 +148,7 @@ function toLengthPrefixed(payload: Uint8Array): Uint8Array {
 
 export async function attachNativeVideo(
   canvas: HTMLCanvasElement,
+  requestId: string,
   handlers: NativeVideoHandlers = {}
 ): Promise<() => void> {
   const VideoDecoderCtor = (globalThis as unknown as { VideoDecoder?: any }).VideoDecoder;
@@ -353,7 +360,7 @@ export async function attachNativeVideo(
   };
 
   const unlistenPacket = await listen<NativeH264Packet>(KIND_CONFIG, ({ payload }) => {
-    if (disposed) return;
+    if (disposed || !acceptsMirrorEvent(requestId, payload)) return;
     const decodeStart = now();
     const bytes = base64ToBytes(payload.data);
     base64DecodeMsTotal += now() - decodeStart;
@@ -362,16 +369,20 @@ export async function attachNativeVideo(
     if (payload.config) configureDecoder(bytes);
     else handleFrame(bytes, payload.key, payload.pts);
   });
-  const unlistenSession = await listen<NativeVideoSession>("native-video-opened", ({ payload }) => {
-    if (!disposed) handlers.onSession?.(payload);
-  });
-  const unlistenStats = await listen<NativeVideoStats>("native-video-stats", ({ payload }) => {
-    if (disposed) return;
-    rustStats.readP95Ms = payload.readP95Ms;
-    rustStats.emitAvgMs = payload.emitP95Ms;
-    rustStats.readPerSec = payload.readPerSec;
-    handlers.onStats?.(payload);
-  });
+  let unlistenStats: () => void;
+  try {
+    unlistenStats = await listen<NativeVideoStats>("native-video-stats", ({ payload }) => {
+      if (disposed || !acceptsMirrorEvent(requestId, payload)) return;
+      rustStats.readP95Ms = payload.readP95Ms;
+      rustStats.emitAvgMs = payload.emitAvgMs;
+      rustStats.readPerSec = payload.readPerSec;
+    });
+  } catch (error) {
+    disposed = true;
+    unlistenPacket();
+    stopDecoder();
+    throw error;
+  }
 
   let lastTick = now();
   const diagTimer = window.setInterval(() => {
@@ -388,7 +399,6 @@ export async function attachNativeVideo(
       pendingFrame = null;
     }
     unlistenPacket();
-    unlistenSession();
     unlistenStats();
     stopDecoder();
     canvas.style.filter = "";

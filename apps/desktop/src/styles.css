@@ -394,6 +394,11 @@ body {
   overflow: hidden;
 }
 
+.dc-screen:focus-visible {
+  outline: 2px solid #50a8ff;
+  outline-offset: -2px;
+}
+
 /* 合成模式投屏中：保留默认深色手机框（灰边 + 深色内衬 + 四角黑色兜底）。
    视频层直角铺满（Rust radius=0），视觉圆角由页面洞（rx=21）决定；仅把缩放
    改为瞬时，避免动画期间框与视频分离。 */

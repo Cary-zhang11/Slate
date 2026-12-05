@@ -32,7 +32,7 @@ use crate::service::CommandServiceState;
 use crate::video_surface::{
     device_console_native_key, device_console_native_scroll, device_console_native_text,
     device_console_native_touch, device_console_rotate_device, device_console_set_screen_power,
-    NativeSurfaceState,
+    native_input_request_id, NativeSurfaceState,
 };
 use device_console_mcp_bridge::manifest::{external_name, internal_name};
 use device_console_session::approval::ApprovalDecision;
@@ -433,6 +433,16 @@ fn execute_input_tool(
     serial: &str,
 ) -> Result<serde_json::Value, String> {
     let state = app.state::<NativeSurfaceState>();
+    let Some(request_id) = native_input_request_id(&state, serial) else {
+        let ok = adb_input_fallback(tool, arguments, serial)?;
+        return Ok(json!({ "tool": external_name(tool), "ok": ok, "channel": "adb" }));
+    };
+    // Pin the entire gesture to the authorized device's stream. A switch
+    // during native input must not retarget it or replay it over ADB.
+    let expected = || Some(request_id.clone());
+    let touch = |action: &str, x, y, pointer| {
+        device_console_native_touch(state.clone(), action.to_string(), x, y, pointer, expected())
+    };
     let int = |key: &str| -> Result<i32, String> {
         arguments
             .get(key)
@@ -446,88 +456,67 @@ fn execute_input_tool(
             let y = int("y")?;
             let count = if tool == "double_tap" { 2 } else { 1 };
             let hold = tool == "long_press";
-            let mut result = false;
             for i in 0..count {
-                result = device_console_native_touch(state.clone(), "down".to_string(), x, y, 1)
-                    .unwrap_or(false);
+                touch("down", x, y, 1)?;
                 if hold {
                     std::thread::sleep(std::time::Duration::from_millis(500));
                 }
-                result &= device_console_native_touch(state.clone(), "up".to_string(), x, y, 1)
-                    .unwrap_or(false);
+                touch("up", x, y, 1)?;
                 if i + 1 < count {
                     std::thread::sleep(std::time::Duration::from_millis(80));
                 }
             }
-            result
+            true
         }
         "swipe" | "drag" => {
             let (x1, y1, x2, y2) = (int("fromX")?, int("fromY")?, int("toX")?, int("toY")?);
-            let started = device_console_native_touch(state.clone(), "down".to_string(), x1, y1, 1)
-                .unwrap_or(false);
+            touch("down", x1, y1, 1)?;
             let steps = 10;
-            let mut moved = true;
             for step in 1..=steps {
                 let x = x1 + (x2 - x1) * step / steps;
                 let y = y1 + (y2 - y1) * step / steps;
-                moved &= device_console_native_touch(state.clone(), "move".to_string(), x, y, 1)
-                    .unwrap_or(false);
+                touch("move", x, y, 1)?;
                 std::thread::sleep(std::time::Duration::from_millis(12));
             }
-            let ended = device_console_native_touch(state.clone(), "up".to_string(), x2, y2, 1)
-                .unwrap_or(false);
-            started && moved && ended
+            touch("up", x2, y2, 1)?
         }
         "scroll" => {
             let x = int("x")?;
             let y = int("y")?;
             let hscroll = arguments.get("hscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let vscroll = arguments.get("vscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            device_console_native_scroll(state, x, y, hscroll, vscroll).unwrap_or(false)
+            device_console_native_scroll(state.clone(), x, y, hscroll, vscroll, expected())?
         }
         "pinch" => {
             let scale = arguments.get("scale").and_then(|v| v.as_f64()).ok_or("scale is required")?;
             let cx = arguments.get("x").and_then(|v| v.as_i64()).unwrap_or(540) as i32;
             let cy = arguments.get("y").and_then(|v| v.as_i64()).unwrap_or(1200) as i32;
             let spread = (100.0 * scale) as i32;
-            let mut ok = device_console_native_touch(state.clone(), "down".to_string(), cx - spread, cy, 1).unwrap_or(false);
-            ok &= device_console_native_touch(state.clone(), "down".to_string(), cx + spread, cy, 2).unwrap_or(false);
-            ok &= device_console_native_touch(state.clone(), "move".to_string(), cx, cy, 1).unwrap_or(false);
-            ok &= device_console_native_touch(state.clone(), "move".to_string(), cx, cy, 2).unwrap_or(false);
-            ok &= device_console_native_touch(state.clone(), "up".to_string(), cx, cy, 1).unwrap_or(false);
-            ok &= device_console_native_touch(state.clone(), "up".to_string(), cx, cy, 2).unwrap_or(false);
-            ok
+            touch("down", cx - spread, cy, 1)?;
+            touch("down", cx + spread, cy, 2)?;
+            touch("move", cx, cy, 1)?;
+            touch("move", cx, cy, 2)?;
+            touch("up", cx, cy, 1)?;
+            touch("up", cx, cy, 2)?
         }
-        "go_back" => device_console_native_key(state.clone(), "down".to_string(), 4, 0)
-            .and_then(|_| device_console_native_key(state, "up".to_string(), 4, 0))
-            .unwrap_or(false),
+        "go_back" => device_console_native_key(state.clone(), "tap".to_string(), 4, 0, expected())?,
         "press_key" => {
             let keycode = int("keycode")?;
-            device_console_native_key(state.clone(), "down".to_string(), keycode, 0)
-                .and_then(|_| device_console_native_key(state, "up".to_string(), keycode, 0))
-                .unwrap_or(false)
+            device_console_native_key(state.clone(), "tap".to_string(), keycode, 0, expected())?
         }
-        "hide_keyboard" => device_console_native_key(state.clone(), "down".to_string(), 111, 0)
-            .and_then(|_| device_console_native_key(state, "up".to_string(), 111, 0))
-            .unwrap_or(false),
+        "hide_keyboard" => device_console_native_key(state.clone(), "tap".to_string(), 111, 0, expected())?,
         "screen_power" => {
             let on = arguments.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
-            device_console_set_screen_power(state, on).unwrap_or(false)
+            device_console_set_screen_power(state.clone(), on, expected())?
         }
         "input_text" | "set_clipboard" => {
             let text = arguments.get("text").and_then(|v| v.as_str()).ok_or("text is required")?;
-            device_console_native_text(state, text.to_string()).unwrap_or(false)
+            device_console_native_text(state.clone(), text.to_string(), expected())?
         }
-        "rotate_device" => device_console_rotate_device(state).unwrap_or(false),
+        "rotate_device" => device_console_rotate_device(state.clone(), expected())?,
         other => return Err(format!("unsupported input tool: {other}")),
     };
-    if native_ok {
-        return Ok(json!({ "tool": external_name(tool), "ok": true, "channel": "native" }));
-    }
-    // The native control socket only lives while the GUI embeds the mirror;
-    // fall back to `adb shell input` so gestures stay usable headless.
-    let ok = adb_input_fallback(tool, arguments, serial)?;
-    Ok(json!({ "tool": external_name(tool), "ok": ok, "channel": "adb" }))
+    Ok(json!({ "tool": external_name(tool), "ok": native_ok, "channel": "native" }))
 }
 
 /// adb-based gesture fallback used when the mirror control socket is down.

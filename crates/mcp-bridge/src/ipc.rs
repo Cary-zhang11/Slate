@@ -108,28 +108,25 @@ fn exchange<S: std::io::Read + std::io::Write>(
     serde_json::from_str(line.trim()).map_err(|e| format!("ipc parse response: {e}"))
 }
 
-/// Call a tool over current-user IPC. Reads the endpoint handshake from `dir`,
-/// connects using the platform transport, sends one request line, reads one
-/// response line.
-pub fn call_tool(dir: &Path, token: &str, tool: &str, arguments: &str) -> Result<IpcResponse, String> {
-    let endpoint = read_endpoint(dir)?;
-    if endpoint.token != token {
-        return Err("IPC token mismatch".to_string());
-    }
+/// Read one endpoint snapshot per call so a long-lived bridge follows desktop
+/// restarts. Use the path and token from that same snapshot. Never retry this
+/// call: the desktop may have executed it even if its reply was lost.
+pub fn call_tool(dir: &Path, tool: &str, arguments: &str) -> Result<IpcResponse, String> {
+    let IpcEndpoint { path, token, .. } = read_endpoint(dir)?;
     let request = IpcRequest {
-        token: token.to_string(),
+        token,
         tool: tool.to_string(),
         arguments: arguments.to_string(),
     };
     #[cfg(windows)]
     {
-        call_tool_windows(&endpoint.path, &request)
+        call_tool_windows(&path, &request)
     }
     #[cfg(not(windows))]
     {
         use std::os::unix::net::UnixStream;
-        let mut stream = UnixStream::connect(&endpoint.path)
-            .map_err(|e| format!("connect unix socket: {e}"))?;
+        let mut stream =
+            UnixStream::connect(&path).map_err(|e| format!("connect unix socket: {e}"))?;
         exchange(&mut stream, &request)
     }
 }
@@ -137,9 +134,9 @@ pub fn call_tool(dir: &Path, token: &str, tool: &str, arguments: &str) -> Result
 #[cfg(windows)]
 fn call_tool_windows(path: &str, request: &IpcRequest) -> Result<IpcResponse, String> {
     use std::os::windows::io::FromRawHandle;
+    use windows_sys::core::PCWSTR;
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_NONE, OPEN_EXISTING};
-    use windows_sys::core::PCWSTR;
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     let handle = unsafe {
         CreateFileW(
@@ -155,7 +152,8 @@ fn call_tool_windows(path: &str, request: &IpcRequest) -> Result<IpcResponse, St
     if handle == INVALID_HANDLE_VALUE {
         return Err("connect named pipe failed".to_string());
     }
-    let mut file = unsafe { std::fs::File::from_raw_handle(handle as isize as *mut std::ffi::c_void) };
+    let mut file =
+        unsafe { std::fs::File::from_raw_handle(handle as isize as *mut std::ffi::c_void) };
     let result = exchange(&mut file, request);
     unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
     std::mem::forget(file);

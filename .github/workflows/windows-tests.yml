@@ -1,0 +1,50 @@
+name: Windows tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Fetch locked Cargo dependencies
+        run: cargo fetch --locked --target x86_64-pc-windows-msvc
+      - name: Install locked frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci --no-audit --no-fund
+      - name: Build desktop frontend
+        working-directory: apps/desktop
+        run: npm run build
+      - name: Run Node contracts and validation
+        run: npm test
+      - name: Build MCP bridge offline
+        run: cargo build --locked --offline -j 1 -p device-console-mcp-bridge --bin device-console-mcp-bridge --target-dir target
+      - name: Run release tests with the built bridge
+        shell: pwsh
+        run: |
+          $env:SLATE_TEST_MCP_BRIDGE = (Resolve-Path -LiteralPath 'target/debug/device-console-mcp-bridge.exe').Path
+          npm run test:release
+      - name: Run Rust tests offline
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        # These desktop/DirectComposition smoke tests need a graphics session.
+        # They still run by default on a workstation via npm run test:rust.
+        run: >-
+          npm run test:rust -- --
+          --skip create_surface_under_initializes_presenter_for_real_hwnd
+          --skip composition_surface_presents_frame_on_real_hwnd
+          --skip composition_presenter_attach_present_detach_on_real_hwnd
+          --skip lifecycle_binds_first_window_only

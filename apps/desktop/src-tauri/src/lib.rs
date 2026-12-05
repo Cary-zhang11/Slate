@@ -366,7 +366,7 @@ pub fn run() {
                         eprintln!("gate surface: {surface:?}");
                     }
                 }
-                let stream = video_surface::device_console_start_native_scrcpy(
+                let stream = video_surface::start_native_scrcpy_diagnostic(
                     app.handle().clone(),
                     app.state(),
                     serial,
@@ -400,12 +400,14 @@ pub fn run() {
                                 "down".to_string(),
                                 keycode,
                                 0,
+                                None,
                             );
                             let up = video_surface::device_console_native_key(
                                 app_handle.state::<video_surface::NativeSurfaceState>(),
                                 "up".to_string(),
                                 keycode,
                                 0,
+                                None,
                             );
                             eprintln!("input probe key={keycode} down={down:?} up={up:?}");
                         }
@@ -427,6 +429,7 @@ pub fn run() {
                                     *x,
                                     *y,
                                     0,
+                                    None,
                                 );
                                 results.push(result);
                                 std::thread::sleep(std::time::Duration::from_millis(60));
@@ -440,6 +443,7 @@ pub fn run() {
                             let result = video_surface::device_console_native_text(
                                 app_handle.state::<video_surface::NativeSurfaceState>(),
                                 text.clone(),
+                                None,
                             );
                             eprintln!("input probe text={text:?} result={result:?}");
                         }

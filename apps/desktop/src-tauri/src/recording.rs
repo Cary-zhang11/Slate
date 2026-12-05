@@ -698,7 +698,7 @@ mod tests {
     /// 对真机录制产物做品控：`SLATE_PROBE_FILE=<mp4> cargo test -p
     /// device-console-app probe_real -- --ignored --nocapture`
     #[test]
-    #[ignore = "requires a real recording file; run manually"]
+    #[ignore = "requires SLATE_PROBE_FILE pointing to a real recording MP4; run manually"]
     fn probe_real_recording_artifact() {
         let path = std::env::var("SLATE_PROBE_FILE").expect("SLATE_PROBE_FILE not set");
         let probe = probe_mp4(Path::new(&path)).expect("real recording should probe");

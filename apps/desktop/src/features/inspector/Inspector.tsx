@@ -64,7 +64,8 @@ export function Inspector({ state, dispatch }: Props) {
   const [crashOnly, setCrashOnly] = useState(false);
   const [projectPath, setProjectPath] = useState("");
   const [projectPlan, setProjectPlan] = useState<ProjectPlanView | null>(null);
-  const [projectTrusted, setProjectTrusted] = useState(false);
+  const [confirmedProjectPath, setConfirmedProjectPath] = useState<string | null>(null);
+  const projectTrusted = projectPlan !== null && confirmedProjectPath === projectPlan.path;
   const [projectTask, setProjectTask] = useState("assembleDebug");
   const [buildRun, setBuildRun] = useState<BuildRunView | null>(null);
   const [buildBusy, setBuildBusy] = useState(false);
@@ -668,12 +669,13 @@ export function Inspector({ state, dispatch }: Props) {
   );
 
   const handleInspectProject = async () => {
+    setProjectPlan(null);
+    setConfirmedProjectPath(null);
+    setBuildRun(null);
     setBuildBusy(true);
     try {
       const plan = await inspectProject(projectPath);
       setProjectPlan(plan);
-      setProjectTrusted(false);
-      setBuildRun(null);
       feedback(`已静态检查 ${plan.kind} 项目 · 未执行任何脚本`);
     } catch (error) {
       feedback(`项目检查失败 · ${String(error)}`);
@@ -684,13 +686,13 @@ export function Inspector({ state, dispatch }: Props) {
 
   const handleBuildProject = async () => {
     if (!projectPlan) return;
-    if (!projectTrusted) {
+    if (confirmedProjectPath !== projectPlan.path) {
       feedback("请先勾选信任此项目，再执行构建");
       return;
     }
     setBuildBusy(true);
     try {
-      const run = await buildProject(projectPlan.path, projectTask, true);
+      const run = await buildProject(projectPlan.path, projectTask, confirmedProjectPath);
       setBuildRun(run);
       if (run.phase === "cancelled") {
         feedback("构建已取消（仅结束本应用启动的进程树）");
@@ -748,7 +750,13 @@ export function Inspector({ state, dispatch }: Props) {
               id="dc-project-path"
               value={projectPath}
               placeholder="D:\Projects\MyApp"
-              onChange={event => setProjectPath(event.target.value)}
+              disabled={buildBusy}
+              onChange={event => {
+                setProjectPath(event.target.value);
+                setProjectPlan(null);
+                setConfirmedProjectPath(null);
+                setBuildRun(null);
+              }}
               onKeyDown={event => {
                 if (event.key === "Enter" && !buildBusy && projectPath.trim()) void handleInspectProject();
               }}
@@ -790,7 +798,13 @@ export function Inspector({ state, dispatch }: Props) {
               </div>
               <div className="dc-row">
                 <label htmlFor="dc-project-trust">信任此项目并执行脚本</label>
-                <input id="dc-project-trust" type="checkbox" checked={projectTrusted} onChange={event => setProjectTrusted(event.target.checked)} />
+                <input
+                  id="dc-project-trust"
+                  type="checkbox"
+                  checked={projectTrusted}
+                  disabled={buildBusy || projectPlan.kind !== "gradle"}
+                  onChange={event => setConfirmedProjectPath(event.target.checked ? projectPlan.path : null)}
+                />
               </div>
             </div>
             <p className="dc-build-note">构建将在项目目录内运行 gradlew，参数固定；取消仅结束本应用启动的进程树。当前仅 Gradle；Xcode 未接入。</p>

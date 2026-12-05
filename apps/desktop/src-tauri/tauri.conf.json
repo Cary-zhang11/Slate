@@ -6,6 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
+    "beforeBundleCommand": "node ../../tools/release/stage-msi-bridge.mjs",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../dist"
   },
@@ -30,6 +31,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.ico"]
+    "icon": ["icons/icon.ico"],
+    "windows": {
+      "wix": {
+        "fragmentPaths": ["../../../tools/release/mcp-bridge.wxs"],
+        "componentRefs": ["SlateMcpBridge"]
+      }
+    }
   }
 }

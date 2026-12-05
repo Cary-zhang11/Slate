@@ -5,6 +5,7 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent
 } from "react";
@@ -12,11 +13,18 @@ import { listen } from "@tauri-apps/api/event";
 import { type ConsoleAction, type ConsoleState } from "../../consoleState";
 import { mapViewportPoint } from "./viewport";
 import {
+  acceptsMirrorEvent,
+  canForwardMirrorKey,
+  isMirrorInputTarget,
+  planMirrorReconnect,
+  shouldFocusMirrorFromPopup,
+  type MirrorRequestEvent
+} from "./interaction";
+import {
   createNativeSurface,
   destroyNativeSurface,
   expandPanel,
-  lastNativeError,
-  nativeKey,
+  nativeTapKey,
   nativeReleaseInputs,
   nativeScroll,
   nativeText,
@@ -90,7 +98,6 @@ const ANDROID_KEY_MAP: Record<string, number> = {
   Backspace: 67,
   Delete: 112,
   Escape: 4,
-  Tab: 61,
   ArrowUp: 19,
   ArrowDown: 20,
   ArrowLeft: 21,
@@ -138,6 +145,14 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 合成模式的透明洞要等第一帧呈递后再打开，避免启动瞬间露出桌面。
   const pendingHoleRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const serialRef = useRef<string | null>(null);
+  const selectedSerialRef = useRef(state.selectedSerial);
+  selectedSerialRef.current = state.selectedSerial;
+  const activeRequestRef = useRef<string | null>(null);
+  const listenerScopeRef = useRef<symbol | null>(null);
+  const stopIntentRef = useRef(0);
+  const lastLocalInteractionAtRef = useRef(0);
+  const retryStartAfterListenRef = useRef(false);
+  const stopTaskRef = useRef<Promise<boolean> | null>(null);
   // 断流自动重连：attempts 计数（流存活 8s 后重置），embedRef 指向最新
   // embedRealDevice，避免事件监听闭包捕获旧渲染的函数。
   const reconnectRef = useRef({ attempts: 0, timer: 0, resetTimer: 0 });
@@ -148,6 +163,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 重同步共用：矩形未变时不重复 resizeNativeSurface，避免多余 ResizeBuffers。
   const surfaceKeyRef = useRef("");
   const [embedded, setEmbedded] = useState(false);
+  const [nativeListenersReady, setNativeListenersReady] = useState(false);
+  const [listenerAttempt, setListenerAttempt] = useState(0);
+  const [listenerFailed, setListenerFailed] = useState(false);
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
   const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
@@ -182,25 +200,86 @@ export function MirrorPanel({ state, dispatch }: Props) {
         .join(" · ")
     : "连接 USB 真机或启动模拟器";
 
-  const embedRealDeviceImpl = async () => {
+  const stopTransport = () => {
+    const requestId = activeRequestRef.current;
+    activeRequestRef.current = null;
+    detachVideoRef.current?.();
+    detachVideoRef.current = null;
+    pendingHoleRef.current = null;
+    surfaceKeyRef.current = "";
+    pressStartRef.current = null;
+    const stage = screenRef.current;
+    if (stage && document.activeElement === stage) stage.blur();
+    updateVideoHole(null);
+    if (stopTaskRef.current) return stopTaskRef.current;
+    const task = (async () => {
+      const stopped = await stopNativeScrcpy(requestId);
+      await destroyNativeSurface();
+      return stopped;
+    })().finally(() => { stopTaskRef.current = null; });
+    stopTaskRef.current = task;
+    return task;
+  };
+
+  const clearVideoState = () => {
+    setEmbedded(false);
+    setVideoSession(null);
+    setVideoStats(null);
+    setDiag(null);
+  };
+
+  const queueReconnect = (failedSerial: string | null, message: string) => {
+    const retry = reconnectRef.current;
+    window.clearTimeout(retry.resetTimer);
+    window.clearTimeout(retry.timer);
+    const plan = planMirrorReconnect(failedSerial, selectedSerialRef.current, retry.attempts);
+    if (plan.kind === "switch") {
+      retry.attempts = 0;
+      serialRef.current = null;
+    } else if (plan.kind === "retry") {
+      retry.attempts = plan.attempt;
+      feedback(`投屏流中断 · ${message} · 自动重连（${plan.attempt}/2）…`);
+    } else {
+      retry.timer = 0;
+      manualStopRef.current = failedSerial;
+      feedback(`投屏流中断 · ${message} · 自动重连未成功，请手动重启投屏`);
+      return;
+    }
+    retry.timer = window.setTimeout(() => {
+      retry.timer = 0;
+      void embedRef.current();
+    }, 800);
+  };
+
+  const onStreamFailed = (requestId: string, message: string) => {
+    if (!acceptsMirrorEvent(activeRequestRef.current, { requestId })) return;
+    void stopTransport();
+    clearVideoState();
+    queueReconnect(serialRef.current, message);
+  };
+
+  const embedRealDeviceImpl = async (scope: symbol, stopIntent: number) => {
     const canvas = canvasRef.current;
     if (!canvas) {
       feedback("未找到视频画布，无法启动真机视频");
       return;
     }
 
-    // 优先用左侧选中的设备；未选中或选中已离线时回退到首个可用设备。
-    let serial = state.selectedSerial;
+    // 未指定设备时才回退到首个可用设备；不得悄悄控制其他设备。
     const discovered = await listDevices().catch(() => []);
+    const listening = () => listenerScopeRef.current === scope && stopIntentRef.current === stopIntent;
+    if (!listening()) return;
+    let serial = selectedSerialRef.current;
     // 断流自动重连必须回到原来那台设备：投屏期间用户在设备列表里的选择
     // 可能已变化，不能让重连悄悄改投别的设备（serialRef 保留着断流的序列号；
     // 手动停止/切设备时它已被清空，不影响正常选择）。
-    const streaming = serialRef.current;
-    if (streaming && discovered.some(device => device.serial === streaming && device.usable)) {
-      serial = streaming;
-    }
+    const retrySerial = reconnectRef.current.attempts > 0 ? serialRef.current : null;
+    if (retrySerial && (!serial || serial === retrySerial)) serial = retrySerial;
     if (serial && !discovered.some(device => device.serial === serial && device.usable)) {
-      serial = null;
+      const message = `设备 ${serial} 当前不可用 · 未切换到其他设备`;
+      if (serial === retrySerial) queueReconnect(serial, message);
+      else feedback(message);
+      return;
     }
     if (!serial) {
       const usable = discovered.find(device => device.usable);
@@ -210,7 +289,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
       }
       serial = usable.serial;
     }
+    if (manualStopRef.current === serial) manualStopRef.current = null;
     serialRef.current = serial;
+    const requestId = crypto.randomUUID();
 
     detachVideoRef.current?.();
     detachVideoRef.current = null;
@@ -219,6 +300,13 @@ export function MirrorPanel({ state, dispatch }: Props) {
     setDiag(null);
 
     let stream = null;
+    const startStream = async () => {
+      if (!listening()) return null;
+      activeRequestRef.current = requestId;
+      const result = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER, requestId);
+      if (!result && activeRequestRef.current === requestId) activeRequestRef.current = null;
+      return result;
+    };
     // 注意：原生分支成功时不会走下面的回退分支，所以初始值必须是 D3D11，
     // 否则状态栏会把成功的原生会话误报成 "WebCodecs"。
     let renderer = USE_NATIVE_RENDERER ? "D3D11" : "WebCodecs";
@@ -246,7 +334,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
           // 真合成（非回落 popup）才准备挖洞：popup 弹窗在页面之上，挖洞会透视桌面。
           // 等第一帧呈递事件再真正打开，避免启动瞬间露出桌面。
           if (renderer === "D3D11-DComp") pendingHoleRef.current = rect;
-          stream = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER);
+          stream = await startStream();
+          if (stream && activeRequestRef.current !== requestId) return;
         }
       }
       if (!stream) {
@@ -261,44 +350,56 @@ export function MirrorPanel({ state, dispatch }: Props) {
       await setRendererMode("webCodecsFallback");
       await destroyNativeSurface();
       try {
-        detachVideoRef.current = await attachNativeVideo(canvas, {
-          onSession: (session) => {
-            layoutGeneration.current += 1;
-            setVideoSession(session);
-          },
-          onStats: (stats) => setVideoStats(stats),
-          onDiagnostics: (value) => setDiag(value)
+        const detach = await attachNativeVideo(canvas, requestId, {
+          onDiagnostics: (value) => {
+            if (activeRequestRef.current === requestId) setDiag(value);
+          }
         });
+        if (!listening()) {
+          detach();
+          return;
+        }
+        detachVideoRef.current = detach;
       } catch (error) {
         feedback(`WebCodecs 初始化失败 · ${String(error)}`);
         return;
       }
-      stream = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER);
+      stream = await startStream();
+      if (stream && activeRequestRef.current !== requestId) return;
     }
 
     if (!stream) {
       detachVideoRef.current?.();
       detachVideoRef.current = null;
-      feedback("H.264 视频流启动失败 · 请检查 ADB 与 scrcpy server");
+      if (!listening()) return;
+      const message = "H.264 视频流启动失败 · 请检查 ADB 与 scrcpy server";
+      if (serial === retrySerial) queueReconnect(serial, message);
+      else feedback(message);
       return;
     }
     setEmbedded(true);
     pushEvent("start_mirror", `${serial} · ${renderer}`, "实时");
-    feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port} · 键盘/鼠标可直接操作`);
-    // 流存活 8 秒视为稳定，重置自动重连计数；若 8 秒内再次断开则消耗重连额度。
-    window.clearTimeout(reconnectRef.current.resetTimer);
-    reconnectRef.current.resetTimer = window.setTimeout(() => {
-      reconnectRef.current.attempts = 0;
-    }, 8000);
+    feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port} · 聚焦画面后可用键盘`);
   };
   // 并发护栏：用户连点、F9、自动重连与切设备 effect 撞车时，重叠的 embed
   // 会销毁重建覆盖层与流（建窗+D3D11 初始化是重操作），直接丢弃后来者。
   const embeddingRef = useRef(false);
   const embedRealDevice = async () => {
-    if (embeddingRef.current) return;
+    const scope = listenerScopeRef.current;
+    if (listenerFailed) {
+      retryStartAfterListenRef.current = true;
+      setListenerFailed(false);
+      setListenerAttempt((attempt) => attempt + 1);
+      return;
+    }
+    if (!scope || !nativeListenersReady || embeddingRef.current || activeRequestRef.current) return;
+    const stopIntent = stopIntentRef.current;
     embeddingRef.current = true;
     try {
-      await embedRealDeviceImpl();
+      await stopTaskRef.current;
+      if (listenerScopeRef.current === scope && stopIntentRef.current === stopIntent) {
+        await embedRealDeviceImpl(scope, stopIntent);
+      }
     } finally {
       embeddingRef.current = false;
     }
@@ -308,19 +409,21 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // manual=true 表示用户主动点停（区别于切设备时的程序化停流）：记住该设备，
   // 自动投屏 effect 不再拉起它，直到用户改选别的设备。
   const stopRealDevice = async (manual = false) => {
-    detachVideoRef.current?.();
-    detachVideoRef.current = null;
-    updateVideoHole(null);
-    const streamStopped = await stopNativeScrcpy();
-    // 返回 false 只表示当前没有原生 surface（WebCodecs 模式恒为如此），不是失败。
-    await destroyNativeSurface();
-    pushEvent("stop_mirror", serialRef.current ?? "已断开", "实时");
-    setEmbedded(false);
-    if (manual) manualStopRef.current = serialRef.current;
+    const stoppedSerial = serialRef.current;
+    // During a switch the UI can already show the new selection while the
+    // previous device still owns the stream. Stop must suppress that queued start too.
+    if (manual) {
+      stopIntentRef.current += 1;
+      manualStopRef.current = selectedSerialRef.current ?? stoppedSerial;
+    }
+    window.clearTimeout(reconnectRef.current.timer);
+    window.clearTimeout(reconnectRef.current.resetTimer);
+    reconnectRef.current = { attempts: 0, timer: 0, resetTimer: 0 };
     serialRef.current = null;
-    setVideoSession(null);
-    setVideoStats(null);
-    setDiag(null);
+    const stopTask = stopTransport();
+    clearVideoState();
+    const streamStopped = await stopTask;
+    pushEvent("stop_mirror", stoppedSerial ?? "已断开", "实时");
     feedback(streamStopped ? "投屏已停止" : "投屏已停止 · 视频流此前已断开");
   };
 
@@ -329,34 +432,50 @@ export function MirrorPanel({ state, dispatch }: Props) {
   useEffect(() => {
     const target = state.selectedSerial;
     if (!embedded || !target || target === serialRef.current || switchingRef.current) return;
-    switchingRef.current = true;
+    const previousRequestId = activeRequestRef.current;
+    let superseded = false;
     void (async () => {
+      // Probe before taking the switch slot so a new selection can supersede
+      // this probe. Stop invalidates the captured stream immediately.
+      const discovered = await listDevices().catch(() => []);
+      if (superseded || switchingRef.current || activeRequestRef.current !== previousRequestId
+        || selectedSerialRef.current !== target
+        || !discovered.some(device => device.serial === target && device.usable)) return;
+      switchingRef.current = true;
       try {
-        // 目标必须真实可用才切换：选中项可能只是历史残留（设备已离线），而当前
-        // 流走的是"首个可用设备"回退——此时切换会在 embed 里再次回退到同一台，
-        // serial 永不等于 target，形成停流→重投→再停的死循环（每秒重建流，
-        // 界面卡死）。目标不可用就保持现状，等用户真的选了一台可用设备。
-        const discovered = await listDevices().catch(() => []);
-        if (!discovered.some(device => device.serial === target && device.usable)) return;
         feedback(`正在切换到设备 ${target} …`);
         await stopRealDevice();
-        await embedRealDevice();
+        const newestTarget = selectedSerialRef.current;
+        if (newestTarget && manualStopRef.current !== newestTarget) await embedRef.current();
       } finally {
         switchingRef.current = false;
       }
     })();
+    return () => { superseded = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.selectedSerial, embedded]);
 
   // 设备连接/选中后默认自动开始投屏，无需再点"启动投屏"按钮。
   // 例外：用户手动停止过的设备不自动拉起（manualStopRef），改选另一台设备时恢复自动投屏。
   useEffect(() => {
+    if (!nativeListenersReady) return;
+    if (retryStartAfterListenRef.current) {
+      retryStartAfterListenRef.current = false;
+      void embedRef.current();
+      return;
+    }
     const target = state.selectedSerial;
     if (!target || embedded || embeddingRef.current || switchingRef.current) return;
+    if (reconnectRef.current.timer && serialRef.current === target) return;
+    if (serialRef.current && serialRef.current !== target) {
+      window.clearTimeout(reconnectRef.current.timer);
+      reconnectRef.current.timer = 0;
+      reconnectRef.current.attempts = 0;
+    }
     if (manualStopRef.current === target) return;
     void embedRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.selectedSerial, embedded]);
+  }, [nativeListenersReady, state.selectedSerial, embedded]);
 
   // clampOutside：move/up 时指针可能已拖出画面（含黑边），把点夹回视频区域边缘，
   // 保证手势收尾的 UP 一定送达设备，避免"滑出一半卡死"。down 仍要求点必须在画面内。
@@ -436,26 +555,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 触摸逐事件直发：rAF 合并 + 抬手前 120ms 停顿会抹掉 Android 计算 fling
   // 所需的最近几帧速度，桌面左右翻页因此翻不动。回到原生 scrcpy 的手感。
   const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!embedded) return;
+    const requestId = activeRequestRef.current;
+    if (!embedded || !requestId || !videoSession) return;
     event.preventDefault();
     // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
     const point = nativePoint(event, action !== "down");
     if (!point) return;
-    const ok = await nativeTouch(action, point.x, point.y, 0);
-    if (!ok) {
-      if (/control|not connected|write/i.test(lastNativeError)) {
-        detachVideoRef.current?.();
-        detachVideoRef.current = null;
-        updateVideoHole(null);
-        void stopNativeScrcpy();
-        void destroyNativeSurface();
-        setEmbedded(false);
-        setVideoSession(null);
-        setVideoStats(null);
-        setDiag(null);
-        feedback(`投屏控制通道已断开 · ${lastNativeError} · 请重新启动投屏`);
+    const result = await nativeTouch(requestId, action, point.x, point.y, 0);
+    if (!result.ok && activeRequestRef.current === requestId) {
+      if (/control|not connected|write/i.test(result.error)) {
+        onStreamFailed(requestId, result.error);
       } else {
-        feedback(`设备触摸注入失败 · ${lastNativeError}`);
+        feedback(`设备触摸注入失败 · ${result.error}`);
       }
     }
   };
@@ -468,7 +579,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 才会一下滚到底。触控板的小 delta 按比例累加，与 scrcpy 的分数值一致。
   const SCRCPY_SCROLL_UNIT = 65536 / 16; // 一个滚轮档 = AXIS ±1
   const sendWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
-    if (!embedded) return;
+    const requestId = activeRequestRef.current;
+    if (!embedded || !requestId || !videoSession) return;
     event.preventDefault();
     const point = nativePoint(event);
     if (!point) return;
@@ -476,32 +588,35 @@ export function MirrorPanel({ state, dispatch }: Props) {
     // 向下滚 deltaY>0 → 内容下移取负；100px = 一个鼠标档位。
     const norm = (value: number) =>
       Math.max(-1, Math.min(1, -value / 100)) * SCRCPY_SCROLL_UNIT;
-    void nativeScroll(point.x, point.y, norm(event.deltaX * unit), norm(event.deltaY * unit));
+    void nativeScroll(requestId, point.x, point.y, norm(event.deltaX * unit), norm(event.deltaY * unit));
   };
 
   const tapKey = async (keycode: number, label: string, onOk?: () => void) => {
-    if (!embedded) {
+    const requestId = activeRequestRef.current;
+    if (!embedded || !requestId) {
       feedback("请先启动真机视频");
       return;
     }
-    const down = await nativeKey("down", keycode);
-    const up = await nativeKey("up", keycode);
-    if (down && up) onOk?.();
-    feedback(down && up ? `${label} 已注入` : `${label} 注入失败`);
+    const sent = await nativeTapKey(requestId, keycode);
+    if (activeRequestRef.current !== requestId) return;
+    if (sent) onOk?.();
+    feedback(sent ? `${label} 已注入` : `${label} 注入失败`);
   };
 
   // 真实设备控制操作（需投屏中）：统一做 embedded 校验与结果反馈。
-  const runDeviceAction = async (label: string, fn: () => Promise<boolean>) => {
-    if (!embedded) {
+  const runDeviceAction = async (label: string, fn: (requestId: string) => Promise<boolean>) => {
+    const requestId = activeRequestRef.current;
+    if (!embedded || !requestId) {
       feedback("请先启动真机视频");
       return;
     }
-    const ok = await fn();
-    feedback(ok ? `${label}已执行` : `${label}失败`);
+    const ok = await fn(requestId);
+    if (activeRequestRef.current === requestId) feedback(ok ? `${label}已执行` : `${label}失败`);
   };
 
   const submitText = async () => {
-    if (!embedded) {
+    const requestId = activeRequestRef.current;
+    if (!embedded || !requestId) {
       feedback("请先启动真机视频");
       return;
     }
@@ -510,7 +625,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
       feedback("请输入要注入的文本");
       return;
     }
-    const ok = await nativeText(value);
+    const ok = await nativeText(requestId, value);
+    if (activeRequestRef.current !== requestId) return;
     feedback(ok ? `文本已注入 · ${value}` : "文本注入失败");
     if (ok) {
       setTextInput("");
@@ -520,7 +636,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "F9" || embedded) return;
+      if (event.key !== "F9" || event.defaultPrevented || event.isComposing || embedded || !nativeListenersReady) return;
       event.preventDefault();
       void embedRealDevice();
     };
@@ -528,66 +644,65 @@ export function MirrorPanel({ state, dispatch }: Props) {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
-  // 投屏后键盘直接操作真机：功能键映射为 Android keycode，可打印字符（含中文）走文本/剪贴板注入。
-  useEffect(() => {
-    if (!embedded) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (textInputOpen || event.isComposing) return;
-      // Ctrl+V：把电脑剪贴板文本粘贴到手机（走 scrcpy set_clipboard+paste / inject_text）。
-      // 其余组合键走 keycode + META_STATE，与 scrcpy 一致。
-      if ((event.ctrlKey || event.metaKey) && (event.key === "v" || event.key === "V")) {
-        event.preventDefault();
-        void navigator.clipboard
-          .readText()
-          .then((text) => {
-            if (text) void nativeText(text);
-            else feedback("系统剪贴板为空");
-          })
-          .catch(() => feedback("无法读取系统剪贴板 · 请用注入文本框"));
+  // 键盘只在投屏舞台取得焦点时工作，不干扰 Inspector、工具按钮或系统输入法。
+  const onMirrorKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const requestId = activeRequestRef.current;
+    const inputStillTargetsDevice = () =>
+      activeRequestRef.current === requestId && isMirrorInputTarget(serialRef.current, selectedSerialRef.current);
+    if (!requestId || !videoSession || !inputStillTargetsDevice() || !canForwardMirrorKey(embedded && !textInputOpen, {
+      target: event.target,
+      currentTarget: event.currentTarget,
+      key: event.key,
+      defaultPrevented: event.defaultPrevented,
+      isComposing: event.nativeEvent.isComposing,
+      keyCode: event.nativeEvent.keyCode
+    })) return;
+    if (event.getModifierState("AltGraph") && event.key.length === 1) {
+      event.preventDefault();
+      void nativeText(requestId, event.key);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") {
+      event.preventDefault();
+      const stage = event.currentTarget;
+      if (!navigator.clipboard) {
+        feedback("无法读取系统剪贴板 · 请用注入文本框");
         return;
       }
-      let meta = 0;
-      if (event.shiftKey) meta |= META_SHIFT;
-      if (event.altKey) meta |= META_ALT;
-      if (event.ctrlKey) meta |= META_CTRL;
-      if (event.metaKey) meta |= META_META;
-      const keycode = ANDROID_KEY_MAP[event.key] ?? ANDROID_KEY_MAP[event.key.toLowerCase()];
-      // 有修饰键或已在映射表里的键走 keycode；down/up 必须带相同 meta，
-      // 否则 Android 状态机错乱、组合键不生效。
-      if (keycode !== undefined && (meta !== 0 || event.key.length !== 1)) {
-        event.preventDefault();
-        void nativeKey("down", keycode, meta).then((down) => {
-          if (down) void nativeKey("up", keycode, meta);
-        });
-        return;
-      }
-      if (event.key.length === 1) {
-        event.preventDefault();
-        void nativeText(event.key);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [embedded, textInputOpen]);
-
-  // 设备剪贴板变化 → 写入电脑剪贴板（scrcpy 的"手机复制 → 电脑粘贴"）。
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<string>("device-clipboard-changed", event => {
-      void navigator.clipboard?.writeText(event.payload).catch(() => {
-        feedback("设备已复制 · 电脑剪贴板写入失败");
+      void navigator.clipboard.readText().then((text) => {
+        if (!inputStillTargetsDevice() || document.activeElement !== stage || !document.hasFocus()) return;
+        if (text) void nativeText(requestId, text);
+        else feedback("系统剪贴板为空");
+      }).catch(() => {
+        if (activeRequestRef.current === requestId && document.activeElement === stage) {
+          feedback("无法读取系统剪贴板 · 请用注入文本框");
+        }
       });
-    }).then(fn => {
-      unlisten = fn;
-    });
-    return () => unlisten?.();
-  }, []);
+      return;
+    }
+    let meta = 0;
+    if (event.shiftKey) meta |= META_SHIFT;
+    if (event.altKey) meta |= META_ALT;
+    if (event.ctrlKey) meta |= META_CTRL;
+    if (event.metaKey) meta |= META_META;
+    const keycode = ANDROID_KEY_MAP[event.key] ?? ANDROID_KEY_MAP[event.key.toLowerCase()];
+    if (keycode !== undefined && (meta !== 0 || event.key.length !== 1)) {
+      event.preventDefault();
+      void nativeTapKey(requestId, keycode, meta);
+      return;
+    }
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      void nativeText(requestId, event.key);
+    }
+  };
 
   useEffect(() => {
     const releaseInputs = () => {
-      if (!embedded) return;
-      void nativeReleaseInputs().then((count) => {
-        if (count > 0) feedback("输入已释放 · 视频继续");
+      const requestId = activeRequestRef.current;
+      if (!embedded || !requestId) return;
+      void nativeReleaseInputs(requestId).then((count) => {
+        if (activeRequestRef.current === requestId && count > 0) feedback("输入已释放 · 视频继续");
       });
     };
     const onVisibilityChange = () => {
@@ -774,74 +889,84 @@ export function MirrorPanel({ state, dispatch }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [embedded, videoSession]);
 
-  useEffect(() => () => detachVideoRef.current?.(), []);
-
-  // 投屏流在后端意外结束（server 退出 / 控制通道断开）时自动重连（最多 2 次，
-  // 流存活 8s 后重置计数）。重连前必须真正停掉后端流：否则旧会话的 adb
-  // reverse 隧道和 server 残留，下一次投屏会连到旧连接上，表现为反复自动断开。
+  // 在允许启动投屏前完成注册，避免启动命令返回前的首帧或错误丢失。
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<string>("native-video-error", ({ payload }) => {
-      // 关闭透明洞并销毁视频层，回到默认占位页——否则断开后洞仍打开，
-      // 最后一帧透过洞残留，看起来像"停在断开前的画面"。
-      updateVideoHole(null);
-      void stopNativeScrcpy();
-      void destroyNativeSurface();
-      setEmbedded(false);
-      setVideoSession(null);
-      setVideoStats(null);
-      setDiag(null);
-      const reconnect = reconnectRef.current;
-      window.clearTimeout(reconnect.resetTimer);
-      if (reconnect.attempts < 2) {
-        reconnect.attempts += 1;
-        feedback(`投屏流中断 · ${payload} · 自动重连（${reconnect.attempts}/2）…`);
-        window.clearTimeout(reconnect.timer);
-        reconnect.timer = window.setTimeout(() => void embedRef.current(), 800);
-      } else {
-        // 重连额度耗尽后视同手动停止：阻止自动投屏 effect 立刻又把流拉起。
-        manualStopRef.current = serialRef.current;
-        feedback(`投屏流中断 · ${payload} · 自动重连未成功，请手动重启投屏`);
+    const scope = Symbol("mirror listeners");
+    const cleanups: (() => void)[] = [];
+    let disposed = false;
+    const subscribe = async <T extends MirrorRequestEvent>(name: string, handle: (event: T) => void) => {
+      const unlisten = await listen<T>(name, ({ payload }) => {
+        if (!disposed && acceptsMirrorEvent(activeRequestRef.current, payload)) handle(payload);
+      });
+      if (disposed) unlisten();
+      else cleanups.push(unlisten);
+    };
+    const disposeListeners = () => {
+      disposed = true;
+      cleanups.splice(0).forEach(unlisten => unlisten());
+    };
+    const recordLocalInteraction = (event: Event) => {
+      if (event.target !== screenRef.current) lastLocalInteractionAtRef.current = Date.now();
+    };
+    document.addEventListener("pointerdown", recordLocalInteraction, true);
+    document.addEventListener("focusin", recordLocalInteraction, true);
+    void Promise.all([
+      subscribe<MirrorRequestEvent & { message: string }>("native-video-error", ({ requestId, message }) => {
+        onStreamFailed(requestId, message);
+      }),
+      subscribe("native-video-first-frame", () => {
+        if (!pendingHoleRef.current) return;
+        updateVideoHole(pendingHoleRef.current);
+        pendingHoleRef.current = null;
+      }),
+      subscribe<NativeVideoSession>("native-video-opened", (session) => {
+        layoutGeneration.current += 1;
+        setVideoSession(session);
+        // The IPC reply only means the worker was queued. Start the stability
+        // timer once this session has actually connected to the device.
+        const retry = reconnectRef.current;
+        window.clearTimeout(retry.resetTimer);
+        retry.resetTimer = window.setTimeout(() => {
+          if (activeRequestRef.current === session.requestId) retry.attempts = 0;
+        }, 8000);
+      }),
+      subscribe<NativeVideoStats>("native-video-stats", setVideoStats),
+      subscribe<MirrorRequestEvent & { occurredAtMs?: number }>("native-video-focus", ({ occurredAtMs }) => {
+        const stage = screenRef.current;
+        const focused = document.activeElement;
+        if (stage && document.hasFocus() && shouldFocusMirrorFromPopup(
+          occurredAtMs,
+          lastLocalInteractionAtRef.current,
+          focused !== null && focused !== document.body && focused !== stage
+        )) stage.focus({ preventScroll: true });
+      }),
+      subscribe<MirrorRequestEvent & { text: string }>("device-clipboard-changed", ({ text }) => {
+        void navigator.clipboard?.writeText(text).catch(() => {
+          feedback("设备已复制 · 电脑剪贴板写入失败");
+        });
+      })
+    ]).then(() => {
+      if (!disposed) {
+        listenerScopeRef.current = scope;
+        setNativeListenersReady(true);
       }
-    }).then(fn => {
-      unlisten = fn;
+    }, () => {
+      if (disposed) return;
+      disposeListeners();
+      setListenerFailed(true);
+      feedback("无法订阅桌面投屏事件 · 点击启动投屏重试");
     });
     return () => {
-      unlisten?.();
+      disposeListeners();
+      document.removeEventListener("pointerdown", recordLocalInteraction, true);
+      document.removeEventListener("focusin", recordLocalInteraction, true);
+      if (listenerScopeRef.current === scope) listenerScopeRef.current = null;
       window.clearTimeout(reconnectRef.current.timer);
       window.clearTimeout(reconnectRef.current.resetTimer);
+      if (activeRequestRef.current !== null) void stopTransport();
+      else detachVideoRef.current?.();
     };
-  }, []);
-
-  // 后端第一帧真正呈递后才打开透明洞；popup 模式不会收到该事件。
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen("native-video-first-frame", () => {
-      if (!pendingHoleRef.current) return;
-      updateVideoHole(pendingHoleRef.current);
-      pendingHoleRef.current = null;
-    }).then(fn => {
-      unlisten = fn;
-    });
-    return () => unlisten?.();
-  }, []);
-
-  // 合成/原生路径不经过 WebCodecs 的 onSession，nativePoint 只能用 1080x2340
-  // 回退值，而真实流可能是 590x1280 —— 点击坐标超出屏幕，设备完全无反应。
-  // 后端在流建立时 emit 带真实尺寸的事件，这里同步到同一状态。
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void listen<NativeVideoSession>("native-video-opened", event => {
-      layoutGeneration.current += 1;
-      setVideoSession(event.payload);
-    }).then(fn => {
-      unlisten = fn;
-    });
-    return () => unlisten?.();
-  }, []);
-
-  // 卸载兜底：摘除页面透明洞（正常停止路径已处理，这里防组件被直接卸载）。
-  useEffect(() => () => updateVideoHole(null), []);
+  }, [listenerAttempt]);
 
   // 把真实视频宽高比上报全局状态：精简模式的窗口适配（fitWindowForMode）优先用它，
   // 而非设备物理分辨率——scrcpy 裁掉导航栏等后两者不一致，窗口宽度按物理分辨率
@@ -894,7 +1019,19 @@ export function MirrorPanel({ state, dispatch }: Props) {
           } as CSSProperties}
           aria-label="示例设备画面"
         >
-          <div className="dc-screen" ref={screenRef}>
+          <div
+            className="dc-screen"
+            ref={screenRef}
+            tabIndex={embedded ? 0 : -1}
+            aria-label="投屏画面，聚焦后可用键盘操作设备"
+            onKeyDown={onMirrorKeyDown}
+            onBlur={(event) => {
+              const requestId = activeRequestRef.current;
+              if (requestId && !event.currentTarget.contains(event.relatedTarget)) {
+                void nativeReleaseInputs(requestId);
+              }
+            }}
+          >
             <canvas
               ref={canvasRef}
               width={1080}
@@ -911,6 +1048,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 touchAction: "none"
               }}
               onPointerDown={(event) => {
+                screenRef.current?.focus({ preventScroll: true });
                 event.currentTarget.setPointerCapture(event.pointerId);
                 pressStartRef.current = { x: event.clientX, y: event.clientY };
                 void sendTouch("down", event);
@@ -977,7 +1115,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
                   whiteSpace: "nowrap"
                 }}
               >
-                {videoStats.width}x{videoStats.height} · 包 {videoStats.packets} · 发 {videoStats.emitted} · 丢 {videoStats.dropped}
+                {videoStats.width}x{videoStats.height} · 包 {videoStats.packets} · 发 {videoStats.emitted} · 队列满 {videoStats.queueFull}
+                {!diag && (
+                  <>
+                    <br />
+                    P95 · 帧距 {videoStats.renderFrameIntervalP95Ms.toFixed(1)}ms
+                    {" · "}解码排队 {videoStats.decoderQueueDelayP95Ms.toFixed(1)}ms
+                    {" · "}缩放等锁 {videoStats.uiPresenterLockWaitP95Ms.toFixed(1)}ms
+                  </>
+                )}
               </div>
             )}
             {diag && (
@@ -1081,15 +1227,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("rotate", "旋转设备", () => void runDeviceAction("旋转", rotateDevice))}
           {pill("power", "电源键", () => void tapKey(26, "电源键", () => setScreenOn(on => !on)))}
-          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", () => expandPanel("notification")))}
+          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", (requestId) => expandPanel(requestId, "notification")))}
           {pill(
             screenOn ? "moon" : "sun",
             screenOn ? "息屏" : "亮屏",
             () =>
-              void runDeviceAction(screenOn ? "息屏" : "亮屏", async () => {
+              void runDeviceAction(screenOn ? "息屏" : "亮屏", async (requestId) => {
                 const next = !screenOn;
-                const ok = await setScreenPower(next);
-                if (ok) setScreenOn(next);
+                const ok = await setScreenPower(requestId, next);
+                if (ok && activeRequestRef.current === requestId) setScreenOn(next);
                 return ok;
               })
           )}
@@ -1123,15 +1269,15 @@ export function MirrorPanel({ state, dispatch }: Props) {
           {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
           {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"))}
           {pill("power", "电源键", () => void tapKey(26, "电源键", () => setScreenOn(on => !on)))}
-          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", () => expandPanel("notification")))}
+          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", (requestId) => expandPanel(requestId, "notification")))}
           {pill(
             screenOn ? "moon" : "sun",
             screenOn ? "息屏" : "亮屏",
             () =>
-              void runDeviceAction(screenOn ? "息屏" : "亮屏", async () => {
+              void runDeviceAction(screenOn ? "息屏" : "亮屏", async (requestId) => {
                 const next = !screenOn;
-                const ok = await setScreenPower(next);
-                if (ok) setScreenOn(next);
+                const ok = await setScreenPower(requestId, next);
+                if (ok && activeRequestRef.current === requestId) setScreenOn(next);
                 return ok;
               })
           )}

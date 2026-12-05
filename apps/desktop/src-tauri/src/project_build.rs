@@ -1,18 +1,23 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 use crate::mcp_session::TaskView;
 use device_console_projects::artifacts::resolve_apks;
 use device_console_projects::discovery::inspect_project;
-use device_console_projects::project::{BuildTask, ProjectKind};
+use device_console_projects::project::{BuildTask, ProjectKind, ProjectRef};
 use device_console_projects::runner::BoundedBuildLog;
 use serde::Serialize;
 
 const LOG_CAPACITY: usize = 500;
+const GRADLE_WRAPPER: &str = if cfg!(windows) {
+    "gradlew.bat"
+} else {
+    "gradlew"
+};
 
 /// The single in-flight build, if any. Only builds started by this module are
 /// tracked, so cancellation never touches an unrelated process (an IDE's
@@ -139,17 +144,31 @@ fn task_label(task: &BuildTask) -> &'static str {
     }
 }
 
-/// Statically inspect a project path. Never executes anything; the returned
-/// plan is untrusted and the UI must show an explicit trust step before build.
+fn canonical_project_root(path: &str) -> Result<PathBuf, String> {
+    if path.trim().is_empty() {
+        return Err("project path must not be empty".to_string());
+    }
+    std::fs::canonicalize(path).map_err(|error| format!("cannot resolve project path: {error}"))
+}
+
+fn project_path_str(root: &Path) -> Result<&str, String> {
+    root.to_str()
+        .ok_or_else(|| "canonical project path is not valid UTF-8".to_string())
+}
+
+/// Statically inspect a project path. The UI shows the canonical root for
+/// confirmation; inspection itself never executes anything or grants trust.
 #[tauri::command]
 pub fn device_console_inspect_project(path: String) -> Result<ProjectPlanView, String> {
-    let project = inspect_project(&path)?;
+    let root = canonical_project_root(&path)?;
+    let canonical_path = project_path_str(&root)?;
+    let project = inspect_project(canonical_path)?;
     let kind = match project.kind() {
         ProjectKind::Gradle => "gradle",
         ProjectKind::Xcode => "xcode",
     };
     Ok(ProjectPlanView {
-        path: path.clone(),
+        path: canonical_path.to_string(),
         kind: kind.to_string(),
         trusted: false,
         tasks: Vec::new(),
@@ -193,48 +212,47 @@ fn parse_task(task: &str) -> Result<BuildTask, String> {
     }
 }
 
-/// Run a project build after explicit user trust.
-///
-/// Safety: only a whitelisted task may run, the executable must be the
-/// project's own `gradlew.bat` (Windows) inside the given path, and arguments
-/// are fixed. No shell is used and no global process cleanup is performed.
-#[tauri::command]
-pub async fn device_console_build_project(
-    path: String,
-    task: String,
-    trusted: bool,
-) -> Result<BuildRunView, String> {
-    if !trusted {
-        return Err("project must be explicitly trusted before build".to_string());
+/// Validate the UI's project-specific confirmation before preparing a command.
+fn prepare_gradle_command(
+    path: &str,
+    task: &str,
+    confirmed_project_path: Option<&str>,
+) -> Result<(PathBuf, BuildTask, Command), String> {
+    let confirmed = confirmed_project_path
+        .ok_or_else(|| "project must be explicitly trusted before build".to_string())?;
+    let root = canonical_project_root(path)?;
+    let canonical_path = project_path_str(&root)?;
+    // The confirmation is a snapshot of the canonical path shown in the UI,
+    // not another path to resolve. In particular, a link that now points at
+    // another project cannot carry the confirmation over to its new target.
+    if confirmed != canonical_path {
+        return Err("build target does not match the explicitly trusted project path".to_string());
     }
-    let project = inspect_project(&path)?;
+    let project = inspect_project(canonical_path)?;
     if project.kind() != ProjectKind::Gradle {
         return Err("only Gradle builds are currently executable".to_string());
     }
-    let build_task = parse_task(&task)?;
-    let available = project.build_tasks().map_err(|e| e.to_string())?;
+    let build_task = parse_task(task)?;
+    let trusted = ProjectRef::new(project.kind(), canonical_path, true).map_err(str::to_string)?;
+    let available = trusted.build_tasks().map_err(str::to_string)?;
     if !available.contains(&build_task) {
         return Err("task is not available for this project".to_string());
     }
 
-    let root = PathBuf::from(&path);
-    let wrapper: PathBuf = if cfg!(windows) {
-        root.join("gradlew.bat")
-    } else {
-        root.join("gradlew")
-    };
+    // Execute the resolved in-project wrapper, not a symlink that might be
+    // redirected after validation.
+    let wrapper = root
+        .join(GRADLE_WRAPPER)
+        .canonicalize()
+        .map_err(|_| "gradle wrapper not found".to_string())?;
     if !wrapper.is_file() {
         return Err("gradle wrapper not found".to_string());
     }
-    if active_build()
-        .lock()
-        .map_err(|_| "build registry poisoned".to_string())?
-        .is_some()
-    {
-        return Err("another build is already running; cancel it first".to_string());
+    if !wrapper.starts_with(&root) {
+        return Err("gradle wrapper resolves outside the confirmed project".to_string());
     }
 
-    let mut command = Command::new(&wrapper);
+    let mut command = Command::new(wrapper);
     command
         .current_dir(&root)
         .arg(task_label(&build_task))
@@ -244,6 +262,26 @@ pub async fn device_console_build_project(
         .stderr(Stdio::piped());
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
+    Ok((root, build_task, command))
+}
+
+/// Run only a whitelisted task with fixed arguments from the confirmed root.
+#[tauri::command]
+pub async fn device_console_build_project(
+    path: String,
+    task: String,
+    confirmed_project_path: Option<String>,
+) -> Result<BuildRunView, String> {
+    let (root, build_task, mut command) =
+        prepare_gradle_command(&path, &task, confirmed_project_path.as_deref())?;
+    let path = project_path_str(&root)?.to_string();
+    if active_build()
+        .lock()
+        .map_err(|_| "build registry poisoned".to_string())?
+        .is_some()
+    {
+        return Err("another build is already running; cancel it first".to_string());
+    }
 
     let mut child = command
         .spawn()
@@ -531,6 +569,212 @@ pub fn device_console_install_build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TempProject(PathBuf);
+
+    impl TempProject {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "Slate Gradle-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&dir).expect("create temp project");
+            let project = Self(dir);
+            std::fs::write(project.0.join("build.gradle"), "").expect("Gradle marker");
+            project
+        }
+
+        fn marker(&self, name: &str) {
+            std::fs::write(self.0.join(name), "").expect("wrapper marker");
+        }
+
+        fn path(&self) -> String {
+            self.0.to_str().expect("UTF-8 temp directory").to_owned()
+        }
+    }
+
+    impl Drop for TempProject {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn gradle_inspection_returns_the_canonical_path_but_no_trust_or_tasks() {
+        let project = TempProject::new();
+        project.marker("gradlew");
+        let alias = project.0.join(".");
+        let plan = device_console_inspect_project(alias.to_str().unwrap().into()).unwrap();
+        assert!(!plan.trusted);
+        assert!(plan.tasks.is_empty());
+        assert_eq!(
+            plan.path,
+            project.0.canonicalize().unwrap().to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn confirmed_gradle_build_passes_the_task_gate() {
+        let project = TempProject::new();
+        // Discovery recognizes the marker, but there is deliberately no
+        // wrapper for this platform; the build cannot spawn a process.
+        project.marker(if cfg!(windows) {
+            "gradlew"
+        } else {
+            "gradlew.bat"
+        });
+        let path = project.path();
+        let plan = device_console_inspect_project(path.clone()).unwrap();
+        let error = tauri::async_runtime::block_on(device_console_build_project(
+            path,
+            "assembleDebug".into(),
+            Some(plan.path),
+        ))
+        .expect_err("no platform wrapper");
+        assert_eq!(error, "gradle wrapper not found");
+    }
+
+    #[test]
+    fn unconfirmed_and_cross_project_gradle_builds_never_prepare_a_command() {
+        let other = TempProject::new();
+        other.marker("gradlew");
+        let other_plan = device_console_inspect_project(other.path()).unwrap();
+        let project = TempProject::new();
+        project.marker(GRADLE_WRAPPER);
+        for confirmation in [None, Some(other_plan.path.as_str())] {
+            let error = prepare_gradle_command(&project.path(), "assembleDebug", confirmation)
+                .expect_err("confirmation must belong to the target project");
+            assert!(error.contains("trusted"), "{error}");
+        }
+    }
+
+    #[test]
+    fn gradle_confirmation_must_be_the_absolute_canonical_snapshot() {
+        let project = TempProject::new();
+        project.marker(GRADLE_WRAPPER);
+        let plan = device_console_inspect_project(project.path()).unwrap();
+        // PathBuf::join may normalize away "." for a Windows verbatim path.
+        let with_dot = format!("{}{}.", plan.path, std::path::MAIN_SEPARATOR);
+        for confirmation in [".", with_dot.as_str()] {
+            let error = prepare_gradle_command(&project.path(), "assembleDebug", Some(confirmation))
+                .expect_err("noncanonical confirmation");
+            assert!(error.contains("trusted project path"), "{error}");
+        }
+    }
+
+    #[test]
+    fn confirmed_gradle_prepares_only_the_existing_allowlist_for_mock_execution() {
+        let project = TempProject::new();
+        project.marker(GRADLE_WRAPPER);
+        let plan = device_console_inspect_project(project.path()).unwrap();
+        let path = project.0.join(".");
+        let path = path.to_str().unwrap();
+        for task in ["assembleDebug", "installDebug"] {
+            prepare_gradle_command(path, task, Some(&plan.path))
+                .map(|(root, _, command)| {
+                    // Capture what the real runner will spawn, without running it.
+                    assert_eq!(root.as_os_str(), plan.path.as_str());
+                    assert_eq!(command.get_current_dir(), Some(root.as_path()));
+                    assert_eq!(command.get_program(), root.join(GRADLE_WRAPPER));
+                    assert_eq!(
+                        command.get_args().collect::<Vec<_>>(),
+                        [task, "--no-daemon"]
+                    );
+                })
+                .expect("same confirmed canonical project");
+        }
+        for task in [
+            "test",
+            "xcodebuild",
+            ":app:assembleDebug",
+            "assembleRelease",
+        ] {
+            assert!(prepare_gradle_command(path, task, Some(&plan.path)).is_err());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gradle_windows_path_alias_uses_the_on_disk_case_for_confirmation() {
+        let project = TempProject::new();
+        project.marker(GRADLE_WRAPPER);
+        let alias = project.0.with_file_name(
+            project
+                .0
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_ascii_lowercase(),
+        );
+        let canonical = project.0.canonicalize().unwrap();
+        let alias = alias.to_str().unwrap();
+        let plan = device_console_inspect_project(alias.into()).unwrap();
+        assert_eq!(plan.path, canonical.to_str().unwrap());
+        let (root, _, _) =
+            prepare_gradle_command(alias, "assembleDebug", Some(&plan.path)).unwrap();
+        assert_eq!(root, canonical);
+        assert!(prepare_gradle_command(alias, "assembleDebug", Some(alias)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gradle_windows_prepared_command_runs_a_batch_fixture_from_the_confirmed_root() {
+        let project = TempProject::new();
+        // This fixture never invokes Gradle or adb. It checks for a unique
+        // relative marker so it can verify cwd without decoding console text.
+        let cwd_probe = format!("{}.cwd", project.0.file_name().unwrap().to_str().unwrap());
+        project.marker(&cwd_probe);
+        std::fs::write(
+            project.0.join(GRADLE_WRAPPER),
+            "@echo off\r\n\
+             if not \"%~1\"==\"assembleDebug\" exit /b 21\r\n\
+             if not \"%~2\"==\"--no-daemon\" exit /b 22\r\n\
+             if not \"%~3\"==\"\" exit /b 23\r\n\
+             if not exist \"%SLATE_TEST_CWD_PROBE%\" exit /b 24\r\n\
+             if not exist \"%~dp0%SLATE_TEST_CWD_PROBE%\" exit /b 25\r\n\
+             exit /b 0\r\n",
+        )
+        .unwrap();
+        let plan = device_console_inspect_project(project.path()).unwrap();
+        assert!(plan.path.starts_with(r"\\?\"));
+        let (_, _, mut command) =
+            prepare_gradle_command(&plan.path, "assembleDebug", Some(&plan.path)).unwrap();
+        let output = command
+            .env("SLATE_TEST_CWD_PROBE", cwd_probe)
+            .output()
+            .expect("run only the temporary batch fixture");
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[cfg_attr(
+        windows,
+        ignore = "file symlinks require Developer Mode or elevated privileges"
+    )]
+    #[test]
+    fn gradle_rejects_a_wrapper_link_outside_the_confirmed_root() {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as symlink_file;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file;
+
+        let outside = TempProject::new();
+        outside.marker(GRADLE_WRAPPER);
+        let project = TempProject::new();
+        symlink_file(
+            outside.0.join(GRADLE_WRAPPER),
+            project.0.join(GRADLE_WRAPPER),
+        )
+        .expect("create wrapper symlink in the temp project");
+        let plan = device_console_inspect_project(project.path()).unwrap();
+        let error = prepare_gradle_command(&plan.path, "assembleDebug", Some(&plan.path))
+            .expect_err("an external wrapper must not enter the executor");
+        assert!(error.contains("outside the confirmed project"), "{error}");
+    }
 
     #[test]
     fn install_requires_an_explicit_serial() {

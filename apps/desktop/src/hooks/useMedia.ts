@@ -95,58 +95,59 @@ export interface NativeStreamView {
 
 export async function startNativeScrcpy(
   serial: string,
-  serverPath: string
+  serverPath: string,
+  requestId: string
 ): Promise<NativeStreamView | null> {
   try {
     return await invoke<NativeStreamView>("device_console_start_native_scrcpy", {
       serial,
-      serverPath
+      serverPath,
+      requestId
     });
   } catch {
     return null;
   }
 }
 
-export async function stopNativeScrcpy(): Promise<boolean> {
+export async function stopNativeScrcpy(requestId: string | null): Promise<boolean> {
   try {
-    const value = await invoke<boolean>("device_console_stop_native_scrcpy");
+    const value = await invoke<boolean>("device_console_stop_native_scrcpy", { requestId });
     return value === true;
   } catch {
     return false;
   }
 }
 
-// 最近一次触摸注入失败的真实原因（之前被吞掉，界面只显示笼统"注入失败"）。
-export let lastNativeError = "";
-
 export async function nativeTouch(
+  requestId: string,
   action: "down" | "move" | "up",
   x: number,
   y: number,
   pointerId = 0
-): Promise<boolean> {
+): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const value = await invoke<boolean>("device_console_native_touch", {
+      requestId,
       action,
       x: Math.round(x),
       y: Math.round(y),
       pointerId
     });
-    return value === true;
+    return value === true ? { ok: true } : { ok: false, error: "触摸未发送" };
   } catch (error) {
-    lastNativeError = String(error);
-    return false;
+    return { ok: false, error: String(error) };
   }
 }
 
-export async function nativeKey(
-  action: "down" | "up",
+export async function nativeTapKey(
+  requestId: string,
   keycode: number,
   metaState = 0
 ): Promise<boolean> {
   try {
     const value = await invoke<boolean>("device_console_native_key", {
-      action,
+      requestId,
+      action: "tap",
       keycode,
       metaState
     });
@@ -156,9 +157,9 @@ export async function nativeKey(
   }
 }
 
-export async function nativeText(text: string): Promise<boolean> {
+export async function nativeText(requestId: string, text: string): Promise<boolean> {
   try {
-    const value = await invoke<boolean>("device_console_native_text", { text });
+    const value = await invoke<boolean>("device_console_native_text", { requestId, text });
     return value === true;
   } catch {
     return false;
@@ -167,6 +168,7 @@ export async function nativeText(text: string): Promise<boolean> {
 
 // 滚轮注入：hscroll/vscroll 为 16.16 定点数（1.0 == 65536）。
 export async function nativeScroll(
+  requestId: string,
   x: number,
   y: number,
   hscroll: number,
@@ -174,6 +176,7 @@ export async function nativeScroll(
 ): Promise<boolean> {
   try {
     const value = await invoke<boolean>("device_console_native_scroll", {
+      requestId,
       x: Math.round(x),
       y: Math.round(y),
       hscroll: Math.round(hscroll),
@@ -186,46 +189,47 @@ export async function nativeScroll(
 }
 
 export async function expandPanel(
+  requestId: string,
   kind: "notification" | "settings" | "collapse"
 ): Promise<boolean> {
   try {
-    const value = await invoke<boolean>("device_console_expand_panel", { kind });
+    const value = await invoke<boolean>("device_console_expand_panel", { requestId, kind });
     return value === true;
   } catch {
     return false;
   }
 }
 
-export async function setScreenPower(on: boolean): Promise<boolean> {
+export async function setScreenPower(requestId: string, on: boolean): Promise<boolean> {
   try {
-    const value = await invoke<boolean>("device_console_set_screen_power", { on });
+    const value = await invoke<boolean>("device_console_set_screen_power", { requestId, on });
     return value === true;
   } catch {
     return false;
   }
 }
 
-export async function rotateDevice(): Promise<boolean> {
+export async function rotateDevice(requestId: string): Promise<boolean> {
   try {
-    const value = await invoke<boolean>("device_console_rotate_device");
+    const value = await invoke<boolean>("device_console_rotate_device", { requestId });
     return value === true;
   } catch {
     return false;
   }
 }
 
-export async function getClipboard(): Promise<boolean> {
+export async function getClipboard(requestId: string): Promise<boolean> {
   try {
-    const value = await invoke<boolean>("device_console_get_clipboard");
+    const value = await invoke<boolean>("device_console_get_clipboard", { requestId });
     return value === true;
   } catch {
     return false;
   }
 }
 
-export async function nativeReleaseInputs(): Promise<number> {
+export async function nativeReleaseInputs(requestId: string): Promise<number> {
   try {
-    const value = await invoke<number>("device_console_native_release_inputs");
+    const value = await invoke<number>("device_console_native_release_inputs", { requestId });
     return typeof value === "number" ? value : 0;
   } catch {
     return 0;

@@ -2,40 +2,42 @@
 
 use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
 use std::fs;
-use std::path::PathBuf;
-
-fn captured(name: &str) -> Option<Vec<u8>> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../evidence/local/h264-dump")
-        .join(name);
-    fs::read(&path).ok()
-}
+use std::io::ErrorKind;
+use std::path::Path;
 
 /// Feed packets exactly as the live loop does: config once at construction,
 /// then key frame and deltas as separate packets.
-fn decode_like_live_loop() -> Option<DecodedFrame> {
-    let config = captured("config.bin")?;
-    let key = captured("key.bin")?;
+fn decode_like_live_loop(capture_dir: &Path) -> DecodedFrame {
+    let required = |name| {
+        let path = capture_dir.join(name);
+        fs::read(&path)
+            .unwrap_or_else(|err| panic!("cannot read capture {}: {err}", path.display()))
+    };
+    let config = required("config.bin");
+    let key = required("key.bin");
     let mut decoder = H264Decoder::new(1080, 2340, &config).expect("decoder init");
     let mut frame = decoder.decode(&key).expect("decode key frame");
     for index in 1..=10 {
         if frame.is_some() {
             break;
         }
-        let Some(delta) = captured(&format!("delta-{index:02}.bin")) else {
-            break;
+        let path = capture_dir.join(format!("delta-{index:02}.bin"));
+        let delta = match fs::read(&path) {
+            Ok(delta) => delta,
+            Err(err) if err.kind() == ErrorKind::NotFound => break,
+            Err(err) => panic!("cannot read capture {}: {err}", path.display()),
         };
         frame = decoder.decode(&delta).expect("decode delta");
     }
-    Some(frame.expect("captured scrcpy stream produced no decoded output"))
+    frame.expect("captured scrcpy stream produced no decoded output")
 }
 
+/// Run with `cargo test -p device-console-host-windows --test h264_decode_from_capture -- --ignored`.
 #[test]
+#[ignore = "requires local scrcpy packets in evidence/local/h264-dump; run manually"]
 fn decodes_captured_scrcpy_stream_to_visible_pixels() {
-    let Some(frame) = decode_like_live_loop() else {
-        eprintln!("skipping: evidence/local/h264-dump not present");
-        return;
-    };
+    let capture_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/local/h264-dump");
+    let frame = decode_like_live_loop(&capture_dir);
     assert_eq!((frame.width, frame.height), (1080, 2340));
     assert!(frame.plane_height >= frame.height);
 

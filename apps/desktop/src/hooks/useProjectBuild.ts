@@ -36,9 +36,9 @@ export async function inspectProject(path: string): Promise<ProjectPlanView> {
 export async function buildProject(
   path: string,
   task: string,
-  trusted: boolean
+  confirmedProjectPath: string
 ): Promise<BuildRunView> {
-  return invoke<BuildRunView>("device_console_build_project", { path, task, trusted });
+  return invoke<BuildRunView>("device_console_build_project", { path, task, confirmedProjectPath });
 }
 
 /** Cancel the in-flight build, killing only the process tree this app started. */
