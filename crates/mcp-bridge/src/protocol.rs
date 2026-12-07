@@ -1,3 +1,7 @@
+use std::collections::BTreeMap;
+
+use serde_json::{value::RawValue, Value};
+
 use crate::manifest::{internal_name, ToolManifest};
 
 /// Minimal JSON-RPC 2.0 request fields needed by the stdio bridge.
@@ -5,154 +9,96 @@ use crate::manifest::{internal_name, ToolManifest};
 /// than being silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RpcRequest {
-    /// `id` fields carry the raw JSON token (quoted string or bare number) so
-    /// responses can echo them byte-for-byte, as JSON-RPC requires. Real hosts
-    /// (Claude Code, Codex) send numeric ids.
+    /// Keep the raw JSON id (string or number) to echo it without changing its
+    /// type, precision, or escaping.
     Initialize { id: String, protocol: Option<String> },
+    Ping { id: String },
     ToolsList { id: String },
     ToolsCall { id: String, name: String, arguments: String },
     Unknown { id: Option<String>, method: String },
+    InvalidParams { id: String, message: &'static str },
     Invalid,
 }
 
-fn json_string_field(line: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let pos = line.find(&needle)? + needle.len();
-    let rest = &line[pos..];
-    let colon = rest.find(':')?;
-    let rest = rest[colon + 1..].trim_start();
-    if !rest.starts_with('"') {
-        return None;
-    }
-    let rest = &rest[1..];
-    let mut result = String::new();
-    let mut escaped = false;
-    for ch in rest.chars() {
-        if escaped {
-            result.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' {
-            return Some(result);
-        }
-        result.push(ch);
-    }
-    None
-}
+type JsonFields<'a> = BTreeMap<String, &'a RawValue>;
 
-/// Extract a raw JSON value (object/array) following a top-level key.
-fn json_raw_field(line: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let pos = line.find(&needle)? + needle.len();
-    let rest = &line[pos..];
-    let colon = rest.find(':')?;
-    let rest = rest[colon + 1..].trim_start();
-    let open = rest.chars().next()?;
-    if open != '{' && open != '[' {
-        return None;
-    }
-    let mut depth = 0i32;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (idx, ch) in rest.char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '{' | '[' => depth += 1,
-            '}' | ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(rest[..=idx].to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Extract the raw JSON token of the request `id` (quoted string with escapes
-/// preserved, or a number literal). Numeric ids are what real MCP hosts send;
-/// treating them as absent previously made `initialize` look like a
-/// notification and the host time out waiting for a response.
-fn json_id_field(line: &str) -> Option<String> {
-    let needle = "\"id\"";
-    let pos = line.find(needle)? + needle.len();
-    let rest = line[pos..].trim_start().strip_prefix(':')?.trim_start();
-    if let Some(after_quote) = rest.strip_prefix('"') {
-        let mut out = String::from("\"");
-        let mut escaped = false;
-        for ch in after_quote.chars() {
-            if escaped {
-                out.push('\\');
-                out.push(ch);
-                escaped = false;
-                continue;
-            }
-            match ch {
-                '\\' => escaped = true,
-                '"' => {
-                    out.push('"');
-                    return Some(out);
-                }
-                _ => out.push(ch),
-            }
-        }
-        return None;
-    }
-    let token: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '-')
-        .collect();
-    if token.is_empty() || token.ends_with('-') || token == "-" {
-        return None;
-    }
-    Some(token)
+fn string_field(fields: &JsonFields<'_>, key: &str) -> Option<String> {
+    serde_json::from_str(fields.get(key)?.get()).ok()
 }
 
 pub fn parse_request(line: &str) -> RpcRequest {
-    let trimmed = line.trim();
-    if !trimmed.starts_with('{') || !trimmed.contains("jsonrpc") {
+    // Parse by field scope, but keep the wire representation of the id and
+    // tool arguments when echoing/forwarding them.
+    let Ok(fields) = serde_json::from_str::<JsonFields<'_>>(line) else {
+        return RpcRequest::Invalid;
+    };
+    if string_field(&fields, "jsonrpc").as_deref() != Some("2.0") {
         return RpcRequest::Invalid;
     }
-    let method = match json_string_field(trimmed, "method") {
-        Some(value) => value,
-        None => return RpcRequest::Invalid,
+    let Some(method) = string_field(&fields, "method") else {
+        return RpcRequest::Invalid;
     };
-    let id = json_id_field(trimmed);
-    match (method.as_str(), id) {
-        ("initialize", Some(id)) => RpcRequest::Initialize {
-            id,
-            protocol: json_string_field(trimmed, "protocolVersion"),
+    let id = match fields.get("id") {
+        Some(value) => match value.get().as_bytes().first() {
+            Some(b'"') if serde_json::from_str::<String>(value.get()).is_ok() => value.get(),
+            Some(b'-' | b'0'..=b'9') => value.get(),
+            _ => return RpcRequest::Invalid,
         },
-        ("tools/list", Some(id)) => RpcRequest::ToolsList { id },
-        ("tools/call", Some(id)) => {
-            let name = json_string_field(trimmed, "name").unwrap_or_default();
-            let arguments = json_raw_field(trimmed, "arguments").unwrap_or_else(|| "{}".to_string());
+        None => return RpcRequest::Unknown { id: None, method },
+    }
+    .to_string();
+    let params = || -> Result<JsonFields<'_>, serde_json::Error> {
+        match fields.get("params") {
+            Some(value) => serde_json::from_str(value.get()),
+            None => Ok(BTreeMap::new()),
+        }
+    };
+    match method.as_str() {
+        "initialize" => {
+            let Ok(params) = params() else {
+                return RpcRequest::InvalidParams {
+                    id,
+                    message: "initialize params must be a JSON object",
+                };
+            };
+            let protocol = string_field(&params, "protocolVersion");
+            if protocol.is_none() && params.contains_key("protocolVersion") {
+                return RpcRequest::InvalidParams {
+                    id,
+                    message: "protocolVersion must be a string",
+                };
+            }
+            RpcRequest::Initialize { id, protocol }
+        }
+        "ping" => RpcRequest::Ping { id },
+        "tools/list" => RpcRequest::ToolsList { id },
+        "tools/call" => {
+            let Ok(params) = params() else {
+                return RpcRequest::InvalidParams {
+                    id,
+                    message: "tools/call params must be a JSON object",
+                };
+            };
+            let Some(name) = string_field(&params, "name") else {
+                return RpcRequest::InvalidParams {
+                    id,
+                    message: "tools/call requires a string name in params",
+                };
+            };
+            let arguments = params.get("arguments").map_or("{}", |value| value.get());
+            if !matches!(serde_json::from_str::<Value>(arguments), Ok(Value::Object(_))) {
+                return RpcRequest::InvalidParams {
+                    id,
+                    message: "tools/call arguments must be a JSON object",
+                };
+            }
             RpcRequest::ToolsCall {
                 id,
                 name,
-                arguments,
+                arguments: arguments.to_string(),
             }
         }
-        (method, id) => RpcRequest::Unknown {
-            id,
-            method: method.to_string(),
-        },
+        _ => RpcRequest::Unknown { id: Some(id), method },
     }
 }
 
@@ -362,6 +308,7 @@ pub fn argument_digest(arguments: &str) -> String {
 
 pub const ERR_PROTOCOL: i64 = -32600;
 pub const ERR_METHOD: i64 = -32601;
+pub const ERR_INVALID_PARAMS: i64 = -32602;
 pub const ERR_TOOL_UNAVAILABLE: i64 = -32001;
 
 /// Protocol generation boundary. The roadmap targets 2025-11-25 (legacy) and
@@ -391,11 +338,11 @@ impl ProtocolGeneration {
 /// are JSON objects; anything else is wrapped so the field stays an object
 /// (matching the declared `{"type":"object"}` outputSchema).
 fn structured_content_json(payload: &str) -> String {
-    let trimmed = payload.trim();
-    if trimmed.starts_with('{') && trimmed.ends_with('}') {
-        trimmed.to_string()
-    } else {
-        format!("{{\"value\":{}}}", quote_json(payload))
+    match serde_json::from_str::<Value>(payload) {
+        // Serialize compactly so pretty-printed payloads cannot split a
+        // single response across multiple stdio frames.
+        Ok(value @ Value::Object(_)) => value.to_string(),
+        _ => format!("{{\"value\":{}}}", quote_json(payload)),
     }
 }
 
@@ -429,6 +376,9 @@ impl BridgeSession {
             RpcRequest::Initialize { id, protocol } => {
                 self.generation = ProtocolGeneration::for_protocol(protocol.as_deref());
                 initialize_response(&id, protocol.as_deref())
+            }
+            RpcRequest::Ping { id } => {
+                format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{}}}}")
             }
             RpcRequest::ToolsList { id } => tools_list_response(&id, manifest),
             RpcRequest::ToolsCall {
@@ -480,6 +430,9 @@ impl BridgeSession {
             ),
             RpcRequest::Invalid => {
                 error_response(None, ERR_PROTOCOL, "invalid JSON-RPC request")
+            }
+            RpcRequest::InvalidParams { id, message } => {
+                error_response(Some(&id), ERR_INVALID_PARAMS, message)
             }
         }
     }

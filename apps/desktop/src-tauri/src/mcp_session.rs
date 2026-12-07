@@ -158,7 +158,7 @@ pub fn start_recording(task_id: &str, serial: &str, seconds: u64) -> Result<Task
     };
 
     if use_scrcpy {
-        let exe = crate::media::scrcpy_exe().map_err(|e| {
+        let exe = crate::scrcpy_tools::scrcpy_exe().map_err(|e| {
             format!("device lacks screenrecord and the bundled scrcpy is unavailable: {e}")
         })?;
         let seconds = seconds.max(5);

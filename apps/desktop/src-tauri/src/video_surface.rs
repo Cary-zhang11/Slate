@@ -2851,6 +2851,23 @@ pub(crate) fn native_input_request_id(state: &NativeSurfaceState, serial: &str) 
     Some(session.id.request_id.clone())
 }
 
+/// Read the dimensions and socket readiness from the same target session.
+pub(crate) fn native_mirror_dimensions(
+    state: &NativeSurfaceState,
+    serial: &str,
+) -> (Option<(u32, u32)>, bool) {
+    let Some(session) = state.sessions.current().filter(|session| session.serial == serial) else {
+        return (None, false);
+    };
+    let size = session.video_size();
+    let ready = session.control.is_open();
+    if session.is_cancelled() {
+        (None, false)
+    } else {
+        (size, ready)
+    }
+}
+
 fn current_session(
     state: &NativeSurfaceState,
     expected: Option<&str>,
@@ -3294,6 +3311,22 @@ mod tests {
         // An already-snapshotted handle may still own its socket during cleanup.
         session.cancel.store(true, Ordering::Release);
         assert!(native_input_request_id(&state, "device-a").is_none());
+    }
+
+    #[test]
+    fn mirror_dimensions_cannot_leak_to_another_target_or_stopped_session() {
+        let state = NativeSurfaceState::default();
+        let session = Arc::new(test_session("gui:a", "11111111"));
+        state.sessions.0.lock().unwrap().current = Some(session.clone());
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false));
+
+        *session.video_size.lock().unwrap() = Some((1280, 720));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), false));
+        session.control.open().unwrap();
+        assert_eq!(native_mirror_dimensions(&state, "device-b"), (None, false));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), true));
+        assert!(state.sessions.stop(Some("gui:a")));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false));
     }
 
     #[test]

@@ -18,8 +18,11 @@ export interface DeviceInfoView {
   rotation: string | null;
 }
 
-export async function listDevices(): Promise<DiscoveredDeviceView[]> {
-  return invoke<DiscoveredDeviceView[]>("device_console_list_devices");
+let discoveryInFlight: Promise<DiscoveredDeviceView[]> | null = null;
+
+export function listDevices(): Promise<DiscoveredDeviceView[]> {
+  return discoveryInFlight ??= invoke<DiscoveredDeviceView[]>("device_console_list_devices")
+    .finally(() => { discoveryInFlight = null; });
 }
 
 export async function readDeviceInfo(serial: string): Promise<DeviceInfoView> {

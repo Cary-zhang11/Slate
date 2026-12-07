@@ -930,6 +930,34 @@ body.dc-composition-video {
 .dc-center.dc-compact-mode .dc-mirror-space { padding: 0; background: #000; }
 .dc-center.dc-compact-mode .dc-phone { border: 0; border-radius: 0; padding: 0; box-shadow: none; background: transparent; }
 .dc-center.dc-compact-mode .dc-screen { border-radius: 0; }
+
+/* Capture target is the main HWND, not an owned popup. The viewport has no
+   Slate frame; the mirror still contains the whole video if manually resized. */
+.dc-demo[data-video-only="true"] {
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+.dc-demo[data-video-only="true"] .dc-phone {
+  transition: none;
+}
+.dc-demo[data-video-only="true"] .dc-screen:focus-visible {
+  outline: none;
+}
+.dc-demo .dc-exit-video-only {
+  position: absolute;
+  inset: 8px auto auto 8px;
+  z-index: 22;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #161719;
+  color: #fff;
+}
+.dc-exit-video-only:not(:focus-visible) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
 /* 挖洞同步改直角：默认洞的 SVG mask 带 21px 圆角（配合手机框），去框后必须改直角，否则视频四角仍被裁圆。 */
 body.dc-composition-video:has(.dc-demo[data-view-mode="compact"]) {
   mask-image: linear-gradient(#000 0 0), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100%25' height='100%25'%3E%3Crect x='0' y='0' width='100%25' height='100%25' fill='white'/%3E%3C/svg%3E");
@@ -986,10 +1014,11 @@ body.dc-composition-video:has(.dc-demo[data-view-mode="compact"]) {
 }
 .dc-signal.on { background: var(--dc-green); box-shadow: 0 0 4px var(--dc-green); }
 
-.dc-compact-device-wrap { position: relative; display: inline-flex; align-items: center; margin-right: 6px; }
+.dc-compact-device-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; margin-right: 6px; }
 .dc-compact-device-wrap > svg { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); z-index: 1; color: var(--dc-soft); pointer-events: none; }
 .dc-compact-device {
   appearance: none;
+  min-width: 0;
   max-width: 150px;
   padding: 3px 22px 3px 6px; /* 右侧留白给下拉图标 */
   border: 1px solid var(--dc-line);

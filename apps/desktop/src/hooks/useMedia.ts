@@ -72,9 +72,9 @@ export async function setCompactLayout(
   titlebarH: number,
   railW: number,
   footerH: number
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await invoke("device_console_set_compact_layout", {
+    return await invoke<boolean>("device_console_set_compact_layout", {
       enabled,
       titlebarH,
       railW,
@@ -82,6 +82,7 @@ export async function setCompactLayout(
     });
   } catch {
     // 非 Windows 或后端未就绪：忽略，退回前端矩形推送
+    return false;
   }
 }
 

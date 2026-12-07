@@ -4,6 +4,7 @@ export interface AppStatus {
   name: string;
   phase: string;
   devicesReady: boolean;
+  liveMirrorSupported?: boolean;
 }
 
 const FALLBACK: AppStatus = {
@@ -21,7 +22,8 @@ export async function readAppStatus(): Promise<AppStatus> {
       devicesReady:
         typeof value.devicesReady === "boolean"
           ? value.devicesReady
-          : FALLBACK.devicesReady
+          : FALLBACK.devicesReady,
+      liveMirrorSupported: typeof value.liveMirrorSupported === "boolean" ? value.liveMirrorSupported : undefined
     };
   } catch {
     return FALLBACK;

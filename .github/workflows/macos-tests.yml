@@ -1,0 +1,33 @@
+name: macOS compile and MCP
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-and-stdio:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Build frontend for Tauri
+        working-directory: apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Check workspace and test targets on macOS
+        run: cargo check --workspace --all-targets --locked
+      - name: Exercise real stdio bridge on a mock Unix socket
+        run: |
+          cargo build --locked --offline -p device-console-mcp-bridge
+          SLATE_TEST_MCP_BRIDGE="$PWD/target/debug/device-console-mcp-bridge" node --test tests/release/mcp-bridge-restart.test.mjs

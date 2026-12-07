@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import test from "node:test";
+
+const source = new URL("../../apps/desktop/src/hooks/useNativeVideo.ts", import.meta.url);
+const js = stripTypeScriptTypes(readFileSync(source, "utf8"))
+  .replace('import { listen } from "@tauri-apps/api/event";',
+    "const listen = (...args) => globalThis.mockVideoListen(...args);")
+  .replace('"../features/mirror/interaction"',
+    JSON.stringify(new URL("../features/mirror/interaction.ts", source).href));
+const { attachNativeVideo } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
+
+const config = Buffer.from([0, 0, 1, 0x67, 0x42, 0, 30, 0, 0, 1, 0x68, 1]).toString("base64");
+const frameData = Buffer.from([0, 0, 1, 0x65, 0xff]).toString("base64");
+
+async function fixture(t) {
+  const listeners = new Map(), callbacks = new Map(), instances = [], errors = [];
+  let raf = 0, time = 0;
+  const context = { drawImage: () => {} };
+  const canvas = { getContext: () => context, style: {} };
+  const settings = { configureThrows: false };
+  const restore = [];
+  let stop;
+  t.after(() => {
+    try { stop?.(); }
+    finally { restore.reverse().forEach((callback) => callback()); }
+  });
+  const install = (name, value) => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    restore.push(() => descriptor
+      ? Object.defineProperty(globalThis, name, descriptor)
+      : Reflect.deleteProperty(globalThis, name));
+  };
+  install("performance", { now: () => time });
+  install("window", {
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: (cb) => { callbacks.set(++raf, cb); return raf; },
+    cancelAnimationFrame: (id) => callbacks.delete(id)
+  });
+  install("mockVideoListen", async (name, cb) => {
+    listeners.set(name, cb);
+    return () => listeners.delete(name);
+  });
+  install("VideoDecoder", class {
+    state = "unconfigured";
+    decodeQueueSize = 0;
+    chunks = [];
+    constructor(init) { this.init = init; instances.push(this); }
+    configure() {
+      if (settings.configureThrows) throw Error("configure rejected");
+      this.state = "configured";
+    }
+    decode(chunk) { this.chunks.push(chunk); this.decodeQueueSize++; }
+    close() { this.state = "closed"; }
+  });
+  install("EncodedVideoChunk", class { constructor(init) { Object.assign(this, init); } });
+  stop = await attachNativeVideo(canvas, "request", { onPlaybackError: (reason) => errors.push(reason) });
+  return {
+    callbacks, context, errors, instances, settings, stop,
+    send: (extra = {}, advance = 20) => {
+      time += advance;
+      listeners.get("native-scrcpy-packet")?.({
+        payload: { requestId: "request", pts: time * 1000, key: false, data: frameData, ...extra }
+      });
+    },
+    output: (decoder) => {
+      const frame = { displayWidth: 1080, displayHeight: 1920, close: t.mock.fn() };
+      decoder.init.output(frame);
+      return frame;
+    },
+    paint: () => {
+      for (const [id, callback] of callbacks) {
+        callbacks.delete(id);
+        callback();
+      }
+    }
+  };
+}
+
+test("overloaded WebCodecs abandons its reference chain and resumes only on an IDR", async (t) => {
+  const f = await fixture(t);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  for (let i = 0; i < 16; i++) f.send();
+  assert.equal(f.instances[0].state, "closed");
+  assert.ok(f.instances[0].chunks.length < 17);
+  assert.equal(f.instances.length, 1);
+  f.send({ key: true });
+  assert.equal(f.instances.length, 2);
+  assert.deepEqual(f.instances[1].chunks.map((chunk) => chunk.type), ["key"]);
+  const stale = f.output(f.instances[0]);
+  assert.equal(stale.close.mock.callCount(), 1);
+  assert.equal(f.callbacks.size, 0);
+});
+
+test("synchronous codec failure reports one fault instead of escaping the event handler", async (t) => {
+  const f = await fixture(t);
+  f.settings.configureThrows = true;
+  f.send({ config: true, data: config });
+  for (let i = 0; i < 6; i++) f.send({ key: true });
+  assert.equal(f.errors.length, 1);
+  assert.match(f.errors[0], /configure rejected/);
+  assert.ok(f.instances.every((decoder) => decoder.state === "closed"));
+});
+
+test("idle frames do not fail, but sustained input without a presentable frame does", async (t) => {
+  const f = await fixture(t);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  f.output(f.instances[0]);
+  f.paint();
+  for (let i = 0; i < 4; i++) f.send({ key: true }, 8000);
+  assert.deepEqual(f.errors, []);
+  for (let i = 0; i < 16; i++) f.send({ key: true }, 200);
+  assert.equal(f.errors.length, 1);
+});
+
+test("draw faults and detach always release the latest frame and cancel scheduled work", async (t) => {
+  const f = await fixture(t);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  f.context.drawImage = () => { throw Error("lost canvas"); };
+  const first = f.output(f.instances[0]);
+  const latest = f.output(f.instances[0]);
+  assert.equal(first.close.mock.callCount(), 1);
+  assert.doesNotThrow(f.paint);
+  assert.equal(latest.close.mock.callCount(), 1);
+  assert.match(f.errors[0], /lost canvas/);
+});
+
+test("detach releases a pending frame without drawing it", async (t) => {
+  const f = await fixture(t);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  const pending = f.output(f.instances[0]);
+  f.stop();
+  assert.equal(pending.close.mock.callCount(), 1);
+  assert.equal(f.callbacks.size, 0);
+});

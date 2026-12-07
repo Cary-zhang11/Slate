@@ -128,9 +128,11 @@ const ANDROID_KEY_MAP: Record<string, number> = {
 interface Props {
   state: ConsoleState;
   dispatch: Dispatch<ConsoleAction>;
+  videoOnly: boolean;
+  liveMirrorSupported?: boolean;
 }
 
-export function MirrorPanel({ state, dispatch }: Props) {
+export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }: Props) {
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const pushEvent = (name: string, detail: string, time: string) =>
     dispatch({ type: "push-event", value: { name, detail, time } });
@@ -353,7 +355,8 @@ export function MirrorPanel({ state, dispatch }: Props) {
         const detach = await attachNativeVideo(canvas, requestId, {
           onDiagnostics: (value) => {
             if (activeRequestRef.current === requestId) setDiag(value);
-          }
+          },
+          onPlaybackError: reason => onStreamFailed(requestId, reason)
         });
         if (!listening()) {
           detach();
@@ -385,6 +388,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 会销毁重建覆盖层与流（建窗+D3D11 初始化是重操作），直接丢弃后来者。
   const embeddingRef = useRef(false);
   const embedRealDevice = async () => {
+    if (liveMirrorSupported === false) {
+      feedback("当前平台尚未接入实时投屏 · Android 设备工具需本机 ADB");
+      return;
+    }
     const scope = listenerScopeRef.current;
     if (listenerFailed) {
       retryStartAfterListenRef.current = true;
@@ -458,7 +465,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 设备连接/选中后默认自动开始投屏，无需再点"启动投屏"按钮。
   // 例外：用户手动停止过的设备不自动拉起（manualStopRef），改选另一台设备时恢复自动投屏。
   useEffect(() => {
-    if (!nativeListenersReady) return;
+    if (!nativeListenersReady || liveMirrorSupported === false) return;
     if (retryStartAfterListenRef.current) {
       retryStartAfterListenRef.current = false;
       void embedRef.current();
@@ -475,7 +482,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
     if (manualStopRef.current === target) return;
     void embedRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nativeListenersReady, state.selectedSerial, embedded]);
+  }, [nativeListenersReady, liveMirrorSupported, state.selectedSerial, embedded]);
 
   // clampOutside：move/up 时指针可能已拖出画面（含黑边），把点夹回视频区域边缘，
   // 保证手势收尾的 UP 一定送达设备，避免"滑出一半卡死"。down 仍要求点必须在画面内。
@@ -501,13 +508,14 @@ export function MirrorPanel({ state, dispatch }: Props) {
   };
 
   const handleCapture = async () => {
-    if (!serialRef.current) {
-      feedback("截图需要已连接真实设备 · 请先投屏");
+    const serial = serialRef.current;
+    if (!embedded || !activeRequestRef.current || !serial || !isMirrorInputTarget(serial, selectedSerialRef.current)) {
+      feedback("请先投屏到当前设备，再截取原图");
       return;
     }
     feedback("正在截取原分辨率画面…");
     try {
-      const shot = await captureScreenshot(serialRef.current);
+      const shot = await captureScreenshot(serial);
       pushEvent("take_screenshot", `${shot.width}×${shot.height} · 已保存`, "刚完成");
       feedback(`截图并复制成功 · 已存至 ${shot.path}`);
     } catch (error) {
@@ -642,6 +650,24 @@ export function MirrorPanel({ state, dispatch }: Props) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  useEffect(() => {
+    if (state.viewMode !== "compact") return;
+    const onCaptureShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229
+        || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey
+        || event.key.toLowerCase() !== "s") return;
+      const focused = event.target;
+      if (focused instanceof HTMLElement
+        && (focused.isContentEditable || focused.closest("input, textarea, select"))) return;
+      // This belongs to Slate, not the focused Android screen.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) void handleCapture();
+    };
+    window.addEventListener("keydown", onCaptureShortcut, true);
+    return () => window.removeEventListener("keydown", onCaptureShortcut, true);
   });
 
   // 键盘只在投屏舞台取得焦点时工作，不干扰 Inspector、工具按钮或系统输入法。
@@ -858,7 +884,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
   // 会留在旧位置。videoSession 也要进：native-video-opened 后 frameAspect 才
   // 应用、框宽高比随之变化，需重新 schedule+settle 用稳定后的矩形，否则开启
   // 投屏瞬间视频矩形偏窄、左右露白（手动缩放窗口才被修正）。
-  }, [embedded, state.zoom, state.rotated, state.sideHidden, state.inspectorHidden, state.scale, videoSession]);
+  }, [embedded, state.zoom, state.rotated, state.sideHidden, state.inspectorHidden, state.scale, videoSession, videoOnly]);
 
   // 视频真实分辨率到达（native-video-opened → frameAspect 应用）后手机框宽高比
   // 才最终确定；而启动期布局（宽高比应用、窗口适配、侧栏动画）可能超出布局
@@ -889,6 +915,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
 
   // 在允许启动投屏前完成注册，避免启动命令返回前的首帧或错误丢失。
   useEffect(() => {
+    if (liveMirrorSupported === false) return;
     const scope = Symbol("mirror listeners");
     const cleanups: (() => void)[] = [];
     let disposed = false;
@@ -964,7 +991,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
       if (activeRequestRef.current !== null) void stopTransport();
       else detachVideoRef.current?.();
     };
-  }, [listenerAttempt]);
+  }, [listenerAttempt, liveMirrorSupported === false]);
 
   // 把真实视频宽高比上报全局状态：精简模式的窗口适配（fitWindowForMode）优先用它，
   // 而非设备物理分辨率——scrcpy 裁掉导航栏等后两者不一致，窗口宽度按物理分辨率
@@ -1012,10 +1039,10 @@ export function MirrorPanel({ state, dispatch }: Props) {
         <div
           className={landscape ? "dc-phone landscape" : "dc-phone"}
           style={{
-            transform: `scale(${state.zoom})`,
+            transform: videoOnly ? "none" : `scale(${state.zoom})`,
             "--dc-ar": `${videoAspect}`
           } as CSSProperties}
-          aria-label="示例设备画面"
+          aria-label="设备投屏画面"
         >
           <div
             className="dc-screen"
@@ -1095,8 +1122,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 void tapKey(4, "返回键");
               }}
             />
-            {videoStats && (
+            {!videoOnly && videoStats && (
               <div
+                data-mirror-diagnostics
                 style={{
                   position: "absolute",
                   left: 6,
@@ -1124,8 +1152,9 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 )}
               </div>
             )}
-            {diag && (
+            {!videoOnly && diag && (
               <div
+                data-mirror-diagnostics
                 style={{
                   position: "absolute",
                   left: 6,
@@ -1143,18 +1172,18 @@ export function MirrorPanel({ state, dispatch }: Props) {
                 }}
               >
                 解 {diag.fps.toFixed(1)}fps · 帧距 p95 {diag.p95FrameIntervalMs.toFixed(1)}ms
-                <br />队列峰 {diag.queuePeak} · 绘制累计 {diag.drawMsTotal.toFixed(0)}ms · 包/秒 {diag.packetsPerSec.toFixed(0)}
+                <br />队列峰 {diag.queuePeak} · 重同步 {diag.queueResets} · 绘制累计 {diag.drawMsTotal.toFixed(0)}ms · 包/秒 {diag.packetsPerSec.toFixed(0)}
                 <br />读包 p95 {diag.rustReadP95Ms.toFixed(1)}ms · 投递均 {diag.rustEmitAvgMs.toFixed(2)}ms · 读/秒 {diag.rustReadPerSec.toFixed(0)}
               </div>
             )}
-            {!embedded && (
+            {!videoOnly && !embedded && (
               <div className="dc-screen-empty">
                 <span className="dc-screen-empty-icon" aria-hidden="true">
                   <Icon name="phone" size={38} />
                 </span>
-                <strong>{serial ? "未投屏" : "未连接设备"}</strong>
+                <strong>{liveMirrorSupported === false ? "当前平台未接入实时投屏" : serial ? "未投屏" : "未连接设备"}</strong>
                 <span className="dc-screen-empty-hint">
-                  {serial
+                  {liveMirrorSupported === false ? "可使用依赖本机 ADB 的 Android 设备工具" : serial
                     ? manualStopRef.current === serial
                       ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
                       : `正在把「${headerTitle}」自动投屏到此处…`
@@ -1173,7 +1202,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
           {pill("zoomOut", "缩小", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
         </div>
 
-        {textInputOpen && (
+        {!videoOnly && textInputOpen && (
           <div
             style={{
               position: "absolute",
@@ -1215,7 +1244,7 @@ export function MirrorPanel({ state, dispatch }: Props) {
         )}
       </div>
 
-      {compact && !state.compactRailHidden && (
+      {compact && !videoOnly && !state.compactRailHidden && (
         <aside className="dc-compact-rail" aria-label="设备操作">
           {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice)}
           <span className="dc-rail-sep" aria-hidden="true" />
@@ -1241,7 +1270,6 @@ export function MirrorPanel({ state, dispatch }: Props) {
           {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
           {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"))}
           <span className="dc-rail-sep" aria-hidden="true" />
-          {pill("camera", "截图", () => void handleCapture())}
           {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("chevronRight", "收起操作栏", () => dispatch({ type: "toggle-compact-rail" }))}

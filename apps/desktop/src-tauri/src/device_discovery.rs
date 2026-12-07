@@ -30,7 +30,7 @@ pub struct DeviceView {
 /// (`device` / `offline` / `unauthorized` / `recovery` / `sideload` /
 /// `no permissions` / unknown). This is the Stage 03 replacement for the
 /// demo device list; it is read-only and never mutates device state.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn device_console_list_devices() -> Result<Vec<DeviceView>, String> {
     let output = adb_command()
         .args(["devices"])
@@ -98,7 +98,7 @@ fn adb_getprop(serial: &str, field: &str) -> Option<String> {
 /// them, returning `None` for any field that is absent or unreadable rather
 /// than guessing. Only `getprop` keys that are explicitly whitelisted are
 /// requested; no other device data is read.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn device_console_device_info(serial: String) -> Result<DeviceInfoView, String> {
     let model = adb_getprop(&serial, "ro.product.model");
     let api_level = adb_getprop(&serial, "ro.build.version.sdk");
@@ -160,7 +160,7 @@ fn adb_shell(serial: &str, args: &[&str]) -> Option<String> {
 /// List third-party packages installed for the given serial using
 /// `pm list packages -3`. Read-only; system packages are intentionally excluded
 /// so the UI does not present hundreds of framework entries as user apps.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn device_console_list_apps(serial: String) -> Result<Vec<String>, String> {
     if serial.trim().is_empty() {
         return Err("serial must not be empty".to_string());
@@ -239,7 +239,7 @@ fn parse_app_listing_line(line: &str) -> Option<(String, String, bool)> {
 /// 带展示名的第三方应用列表：集合仍以 `pm -3` 为准，名称借内置 scrcpy server
 /// 的 list_apps 模式（以 shell 身份调 PackageManager）补齐。只读；首次调用需要
 /// 推送 server jar，且 list_apps 冷启动需要数秒，调用方需给出加载态。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn device_console_list_apps_detailed(
     serial: String,
     server_path: String,

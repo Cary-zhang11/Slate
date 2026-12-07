@@ -1,26 +1,42 @@
 //! Windows AVD management through the official Android SDK CLI.
 //!
-//! Safety: only AVDs started by this product (tracked in memory) can be stopped.
-//! Existing instances started by other tools are never terminated. All paths
-//! are resolved from SDK environment variables or standard user locations, and
-//! no shell is used.
+//! Named AVD stop is limited to children tracked by this product. An explicit
+//! stop-by-serial from the connected-device list is a separate operation.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::collections::{HashMap, HashSet};
+use std::net::{Ipv4Addr, TcpListener};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use device_console_android::avd::{parse_avd_list, parse_virtualization};
+use device_console_android::avd::parse_avd_list;
+#[cfg(windows)]
+use device_console_android::avd::parse_virtualization;
 #[cfg(not(windows))]
 use device_console_android::avd::VirtualizationState;
+use device_console_android::discovery::{parse_adb_devices, DiscoveredDevice};
 use serde::Serialize;
 
 #[derive(Debug, Default)]
 pub struct AvdState {
-    /// AVD name -> child process, only for instances this product started.
-    owned: Mutex<HashMap<String, Child>>,
+    owned: Mutex<HashMap<String, OwnedAvd>>,
+    next_launch_id: AtomicU32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AvdLaunch {
+    port: u16,
+    id: u32,
+}
+
+#[derive(Debug)]
+struct OwnedAvd {
+    child: Child,
+    launch: AvdLaunch,
 }
 
 #[derive(Debug, Serialize)]
@@ -28,6 +44,10 @@ pub struct AvdState {
 pub struct AvdInfo {
     pub name: String,
     pub owned_by_us: bool,
+    pub serial: Option<String>,
+    pub launch_id: Option<u32>,
+    pub ready: bool,
+    pub external_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -36,11 +56,165 @@ pub struct AvdStartResult {
     pub name: String,
     pub started: bool,
     pub reason: Option<String>,
+    pub serial: Option<String>,
+    pub launch_id: Option<u32>,
 }
 
 fn command_no_window(command: &mut Command) {
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
+}
+
+fn headless_args<'a>(name: &'a str, port: &'a str) -> [&'a str; 5] {
+    ["-avd", name, "-no-window", "-port", port]
+}
+
+fn emulator_serial(port: u16) -> String {
+    format!("emulator-{port}")
+}
+
+fn emulator_port(serial: &str) -> Option<u16> {
+    let digits = serial.strip_prefix("emulator-")?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn choose_console_port(occupied: &HashSet<u16>, available: impl Fn(u16) -> bool) -> Option<u16> {
+    // Use even console ports within the conventional ADB local scan range.
+    (5554..=5584)
+        .step_by(2)
+        .find(|port| !occupied.contains(port) && available(*port) && available(*port + 1))
+}
+
+fn prune_exited(owned: &mut HashMap<String, OwnedAvd>) {
+    owned.retain(|_, instance| !matches!(instance.child.try_wait(), Ok(Some(_))));
+}
+
+/// A deadline on the small read-only probes keeps an unresponsive console from
+/// backing up the discovery loop. Do not use adb wait-for-device.
+fn adb_probe(args: &[&str], deadline: Instant) -> Result<String, String> {
+    if Instant::now() >= deadline {
+        return Err("ADB probe deadline exceeded".into());
+    }
+    let mut command = Command::new("adb");
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    command_no_window(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("failed to run adb: {error}"))?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let output = child
+                    .wait_with_output()
+                    .map_err(|error| format!("read adb output: {error}"))?;
+                return if output.status.success() {
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                } else {
+                    Err(format!(
+                        "adb {} exited with {}",
+                        args.join(" "),
+                        output.status
+                    ))
+                };
+            }
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(error) => format!("wait for adb: {error}"),
+                    _ => format!("adb {} timed out", args.join(" ")),
+                });
+            }
+        }
+    }
+}
+
+fn adb_devices(deadline: Instant) -> Result<Vec<DiscoveredDevice>, String> {
+    adb_probe(&["devices"], deadline).map(|stdout| parse_adb_devices(&stdout))
+}
+
+fn parse_console_avd_name(stdout: &str) -> Option<&str> {
+    let mut lines = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let name = lines.next()?;
+    (validate_avd_name(name).is_ok() && lines.next() == Some("OK") && lines.next().is_none())
+        .then_some(name)
+}
+
+#[derive(Debug)]
+struct ObservedAvd {
+    name: String,
+    port: u16,
+    ready: bool,
+}
+
+fn observe_emulators(
+    devices: &[DiscoveredDevice],
+    check_boot: bool,
+    deadline: Instant,
+) -> Vec<ObservedAvd> {
+    devices
+        .iter()
+        .filter_map(|device| {
+            let serial = device.serial();
+            let port = emulator_port(serial)?;
+            let probe_deadline = || deadline.min(Instant::now() + Duration::from_millis(750));
+            let response =
+                adb_probe(&["-s", serial, "emu", "avd", "name"], probe_deadline()).ok()?;
+            let name = parse_console_avd_name(&response)?.to_string();
+            let ready = check_boot
+                && device.state().is_usable()
+                && adb_probe(
+                    &["-s", serial, "shell", "getprop", "sys.boot_completed"],
+                    probe_deadline(),
+                )
+                .is_ok_and(|value| value.trim() == "1");
+            Some(ObservedAvd { name, port, ready })
+        })
+        .collect()
+}
+
+fn owned_ready(name: &str, port: u16, observed: &[ObservedAvd]) -> bool {
+    observed
+        .iter()
+        .any(|item| item.port == port && item.name == name && item.ready)
+}
+
+fn avd_info(name: String, launch: Option<AvdLaunch>, observed: &[ObservedAvd]) -> AvdInfo {
+    if let Some(launch) = launch {
+        return AvdInfo {
+            ready: owned_ready(&name, launch.port, observed),
+            name,
+            owned_by_us: true,
+            serial: Some(emulator_serial(launch.port)),
+            launch_id: Some(launch.id),
+            external_count: 0,
+        };
+    }
+    let mut external = observed.iter().filter(|item| item.name == name);
+    let first = external.next();
+    let external_count = usize::from(first.is_some()) + external.count();
+    let unique = first.filter(|_| external_count == 1);
+    AvdInfo {
+        name,
+        owned_by_us: false,
+        serial: unique.map(|item| emulator_serial(item.port)),
+        launch_id: None,
+        ready: unique.is_some_and(|item| item.ready),
+        external_count,
+    }
 }
 
 /// 轮询 `adb devices` 直到指定序列号消失（或超时）。返回是否已消失。
@@ -51,7 +225,7 @@ fn wait_emulator_gone(serial: &str, timeout: std::time::Duration) -> bool {
         command.arg("devices");
         command_no_window(&mut command);
         let gone = match command.output() {
-            Ok(output) => {
+            Ok(output) if output.status.success() => {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 !stdout
                     .lines()
@@ -60,7 +234,7 @@ fn wait_emulator_gone(serial: &str, timeout: std::time::Duration) -> bool {
                     .any(|candidate| candidate == serial)
             }
             // adb 自己出错时不要把"没查到"误判成"已退出"。
-            Err(_) => false,
+            _ => false,
         };
         if gone {
             return true;
@@ -117,12 +291,12 @@ fn validate_avd_name(name: &str) -> Result<(), String> {
     }
 }
 
-/// List installed AVDs via `emulator -list-avds` (read-only).
-#[tauri::command]
-pub fn device_console_list_avds(
-    state: tauri::State<'_, AvdState>,
-) -> Result<Vec<AvdInfo>, String> {
-    let output = Command::new(emulator_path()?)
+/// List definitions plus observed emulator identity and Android boot readiness.
+#[tauri::command(async)]
+pub fn device_console_list_avds(state: tauri::State<'_, AvdState>) -> Result<Vec<AvdInfo>, String> {
+    let mut command = Command::new(emulator_path()?);
+    command_no_window(&mut command);
+    let output = command
         .arg("-list-avds")
         .output()
         .map_err(|e| format!("failed to list AVDs: {e}"))?;
@@ -131,96 +305,201 @@ pub fn device_console_list_avds(
         return Err(format!("emulator -list-avds failed: {}", stderr.trim()));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // 对账：本产品启动的子进程可能已被外部关闭（如直接关模拟器窗口），
-    // 用 try_wait 探测退出并移除，避免侧栏把已停止的实例误报为"运行中"。
-    let mut owned = state.owned.lock().map_err(|_| "avd state poisoned".to_string())?;
-    let exited: Vec<String> = owned
-        .iter_mut()
-        .filter_map(|(name, child)| match child.try_wait() {
-            Ok(Some(_)) => Some(name.clone()),
-            _ => None,
-        })
+    let names = parse_avd_list(&stdout);
+    let owned_before_probe: HashMap<_, _> = {
+        let mut owned = state
+            .owned
+            .lock()
+            .map_err(|_| "avd state poisoned".to_string())?;
+        prune_exited(&mut owned);
+        owned
+            .iter()
+            .map(|(name, instance)| (name.clone(), instance.launch))
+            .collect()
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut devices = adb_devices(deadline).unwrap_or_default();
+    // An unrelated slow console must not block the usual Slate launch case.
+    let owned_ports: HashSet<_> = owned_before_probe
+        .values()
+        .map(|launch| launch.port)
         .collect();
-    for name in exited {
-        owned.remove(&name);
-    }
-    Ok(parse_avd_list(&stdout)
+    devices.sort_by_key(|device| {
+        !emulator_port(device.serial()).is_some_and(|port| owned_ports.contains(&port))
+    });
+    let observed = observe_emulators(&devices, true, deadline);
+    let mut owned = state
+        .owned
+        .lock()
+        .map_err(|_| "avd state poisoned".to_string())?;
+    prune_exited(&mut owned);
+    Ok(names
         .into_iter()
-        .map(|name| AvdInfo {
-            owned_by_us: owned.contains_key(&name),
-            name,
+        .map(|name| {
+            let launch = owned.get(&name).map(|instance| instance.launch);
+            // Do not use a readiness observation taken across a concurrent launch.
+            let matching_observations = match launch {
+                Some(launch)
+                    if owned_before_probe.get(&name).map(|previous| previous.id)
+                        != Some(launch.id) =>
+                {
+                    &[][..]
+                }
+                _ => &observed,
+            };
+            avd_info(name, launch, matching_observations)
         })
         .collect())
 }
 
 /// Start an AVD. The child process is tracked so only this instance can be
 /// stopped later; no existing emulator is touched.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn device_console_start_avd(
     state: tauri::State<'_, AvdState>,
     name: String,
 ) -> Result<AvdStartResult, String> {
     validate_avd_name(&name)?;
-    {
-        let owned = state.owned.lock().map_err(|_| "avd state poisoned".to_string())?;
-        if owned.contains_key(&name) {
-            return Ok(AvdStartResult {
-                name,
-                started: true,
-                reason: Some("already started by this app".to_string()),
-            });
-        }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    // Start ADB discovery before the emulator claims its explicit port.
+    let devices = adb_devices(deadline)?;
+    let observed = observe_emulators(&devices, false, deadline);
+    // Serialize the check, port choice and spawn (including starts from MCP).
+    let mut owned = state
+        .owned
+        .lock()
+        .map_err(|_| "avd state poisoned".to_string())?;
+    prune_exited(&mut owned);
+    if let Some(instance) = owned.get(&name) {
+        return Ok(AvdStartResult {
+            name,
+            started: true,
+            reason: Some("already started by this app".into()),
+            serial: Some(emulator_serial(instance.launch.port)),
+            launch_id: Some(instance.launch.id),
+        });
     }
+    if observed.iter().any(|item| item.name == name) {
+        return Ok(AvdStartResult {
+            name,
+            started: false,
+            reason: Some("该 AVD 已在 Slate 外部运行；请选择已连接的实例，不会接管其窗口".into()),
+            serial: None,
+            launch_id: None,
+        });
+    }
+    let occupied: HashSet<_> = devices
+        .iter()
+        .filter_map(|device| emulator_port(device.serial()))
+        .chain(owned.values().map(|instance| instance.launch.port))
+        .collect();
+    let port = choose_console_port(&occupied, |port| {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+    })
+    .ok_or("no free emulator console/ADB port pair in 5554–5585")?;
     let mut command = Command::new(emulator_path()?);
-    // 无窗口模式：不弹出独立的模拟器窗口，画面经由 adb 投屏内嵌到本产品内
-    // （与 Device MCP 的嵌入式一致）；CREATE_NO_WINDOW 只压制宿主控制台。
     command
-        .arg("-avd")
-        .arg(&name)
-        .arg("-no-window")
+        .args(headless_args(&name, &port.to_string()))
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     command_no_window(&mut command);
     let child = command
         .spawn()
         .map_err(|e| format!("failed to start AVD: {e}"))?;
-    let mut owned = state.owned.lock().map_err(|_| "avd state poisoned".to_string())?;
-    owned.insert(name.clone(), child);
+    let id = state.next_launch_id.fetch_add(1, Ordering::Relaxed);
+    owned.insert(
+        name.clone(),
+        OwnedAvd {
+            child,
+            launch: AvdLaunch { port, id },
+        },
+    );
     Ok(AvdStartResult {
         name,
         started: true,
         reason: None,
+        serial: Some(emulator_serial(port)),
+        launch_id: Some(id),
     })
 }
 
-/// Stop an AVD that this product started. Returns an error for AVDs owned by
-/// other tools instead of killing them.
-#[tauri::command]
+/// Stop a tracked AVD through its verified console, not by killing the SDK
+/// launcher process (which can leave its QEMU child behind on Windows).
+#[tauri::command(async)]
 pub fn device_console_stop_avd(
     state: tauri::State<'_, AvdState>,
     name: String,
 ) -> Result<bool, String> {
     validate_avd_name(&name)?;
-    let mut owned = state.owned.lock().map_err(|_| "avd state poisoned".to_string())?;
-    match owned.get_mut(&name) {
-        Some(child) => {
-            child
-                .kill()
-                .map_err(|e| format!("failed to stop owned AVD: {e}"))?;
-            let _ = child.wait();
+    let launch_id = {
+        let mut owned = state
+            .owned
+            .lock()
+            .map_err(|_| "avd state poisoned".to_string())?;
+        let instance = owned
+            .get_mut(&name)
+            .ok_or("AVD was not started by this app; refusing to stop it")?;
+        if child_exited(&mut instance.child)? {
             owned.remove(&name);
-            Ok(true)
+            return Ok(true);
         }
-        None => Err("AVD was not started by this app; refusing to stop it".to_string()),
+        let serial = emulator_serial(instance.launch.port);
+        let response = adb_probe(
+            &["-s", &serial, "emu", "avd", "name"],
+            Instant::now() + Duration::from_secs(1),
+        );
+        if child_exited(&mut instance.child)? {
+            owned.remove(&name);
+            return Ok(true);
+        }
+        if response.as_deref().ok().and_then(parse_console_avd_name) != Some(name.as_str()) {
+            return Err(format!(
+                "cannot verify {name} on {serial}; its emulator console may still be starting"
+            ));
+        }
+        adb_probe(
+            &["-s", &serial, "emu", "kill"],
+            Instant::now() + Duration::from_secs(2),
+        )?;
+        instance.launch.id
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut owned = state
+            .owned
+            .lock()
+            .map_err(|_| "avd state poisoned".to_string())?;
+        let Some(instance) = owned
+            .get_mut(&name)
+            .filter(|instance| instance.launch.id == launch_id)
+        else {
+            return Ok(true); // Already reaped, possibly by a concurrent list.
+        };
+        if child_exited(&mut instance.child)? {
+            owned.remove(&name);
+            return Ok(true);
+        }
+        drop(owned);
+        if Instant::now() >= deadline {
+            return Err(format!("emulator {name} did not exit within 30s"));
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+fn child_exited(child: &mut Child) -> Result<bool, String> {
+    child
+        .try_wait()
+        .map(|status| status.is_some())
+        .map_err(|error| format!("check emulator launcher: {error}"))
 }
 
 /// 关闭一个**任意来源**的模拟器实例（本产品的、Android Studio 的、命令行的）。
 ///
-/// 与 `device_console_stop_avd` 的分工：那个只杀本产品自己 spawn 的子进程
-/// （安全限制：不终止其他工具的进程）。但用户看到的是「已连接设备」列表，
-/// 只要它是模拟器就该能关——这里走 adb 的 `emu kill`，由模拟器自己的控制台
-/// 优雅退出，不涉及跨工具的进程终止，因此对任何来源都成立。
+/// 与 `device_console_stop_avd` 不同，这个操作按用户在「已连接设备」列表
+/// 明确选择的序列号关闭实例，不要求 Slate 持有该实例；不会在启动时自动调用。
 #[tauri::command]
 pub async fn device_console_stop_emulator(
     state: tauri::State<'_, AvdState>,
@@ -229,11 +508,7 @@ pub async fn device_console_stop_emulator(
     let serial = serial.trim().to_string();
     // 只接受 emulator-<port>：真机没有「关闭」语义（adb 关不掉手机），
     // 白名单式字符校验同时挡掉把奇怪参数塞进 adb 命令行的可能。
-    if !serial.starts_with("emulator-")
-        || !serial
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-    {
+    if emulator_port(&serial).is_none() {
         return Err("only emulator serials can be stopped this way".to_string());
     }
     // 全程可能阻塞数十秒，必须放到阻塞线程池，别占住同步命令线程
@@ -291,26 +566,25 @@ pub async fn device_console_stop_emulator(
     // 若是本产品启动的子进程，顺手对账 owned，免得侧栏一直显示"运行中"
     // 直到下一次 list_avds 才纠正。
     if let Ok(mut owned) = state.owned.lock() {
-        let exited: Vec<String> = owned
-            .iter_mut()
-            .filter_map(|(name, child)| match child.try_wait() {
-                Ok(Some(_)) => Some(name.clone()),
-                _ => None,
-            })
-            .collect();
-        for name in exited {
-            owned.remove(&name);
-        }
+        prune_exited(&mut owned);
     }
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "avd_embedded_offline_tests.rs"]
+mod avd_embedded_offline_tests;
 
 fn avdmanager_path() -> Result<PathBuf, String> {
     let path = sdk_root()?
         .join("cmdline-tools")
         .join("latest")
         .join("bin")
-        .join(if cfg!(windows) { "avdmanager.bat" } else { "avdmanager" });
+        .join(if cfg!(windows) {
+            "avdmanager.bat"
+        } else {
+            "avdmanager"
+        });
     if path.is_file() {
         Ok(path)
     } else {

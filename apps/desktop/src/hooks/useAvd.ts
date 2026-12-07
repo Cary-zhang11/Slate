@@ -1,14 +1,59 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DiscoveredDeviceView } from "./useDevices";
 
 export interface AvdInfo {
   name: string;
   ownedByUs: boolean;
+  serial: string | null;
+  launchId: number | null;
+  ready: boolean;
+  externalCount: number;
 }
 
 export interface AvdStartResult {
   name: string;
   started: boolean;
   reason: string | null;
+  serial: string | null;
+  launchId: number | null;
+}
+
+export interface AvdLaunchWatch {
+  name: string;
+  serial: string;
+  launchId: number;
+  deadline: number;
+}
+
+export function isEmulatorSerial(serial: string): boolean {
+  return /^emulator-[1-9]\d{0,4}$/.test(serial);
+}
+
+export function avdDeviceSerial(avd: AvdInfo, devices: DiscoveredDeviceView[]): string | null {
+  return avd.ready && avd.serial && isEmulatorSerial(avd.serial)
+    && devices.some(device => device.serial === avd.serial && device.usable)
+    ? avd.serial
+    : null;
+}
+
+export function observeAvdLaunch(
+  watch: AvdLaunchWatch,
+  avds: AvdInfo[] | null,
+  devices: DiscoveredDeviceView[] | null,
+  now: number
+): "waiting" | "ready" | "exited" | "timeout" {
+  if (now >= watch.deadline) return "timeout";
+  if (!avds) return "waiting";
+  const target = avds.find(avd => avd.ownedByUs && avd.name === watch.name
+    && avd.serial === watch.serial && avd.launchId === watch.launchId);
+  if (!target) return "exited";
+  return devices && avdDeviceSerial(target, devices) ? "ready" : "waiting";
+}
+
+export function defaultDeviceSerial(selected: string | null, devices: DiscoveredDeviceView[]): string | null {
+  if (selected && devices.some(device => device.serial === selected)) return selected;
+  // Emulator selection is an explicit row click or an exact ready launch, not an ADB-order fallback.
+  return devices.find(device => device.usable && !isEmulatorSerial(device.serial))?.serial ?? null;
 }
 
 export async function listAvds(): Promise<AvdInfo[]> {

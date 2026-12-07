@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MouseEvent } from "react";
 import type { ConsoleAction, ConsoleState } from "../../consoleState";
 import { listDevices, type DiscoveredDeviceView } from "../../hooks/useDevices";
-import { listAvds, startAvd, stopAvd, stopEmulator, type AvdInfo } from "../../hooks/useAvd";
+import {
+  avdDeviceSerial, defaultDeviceSerial, isEmulatorSerial, listAvds, observeAvdLaunch,
+  startAvd, stopAvd, stopEmulator, type AvdInfo, type AvdLaunchWatch
+} from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 import { deviceTransport, repairHintForState } from "./transport";
 
@@ -11,92 +14,132 @@ interface Props {
   onResizeStart: (event: MouseEvent<HTMLDivElement>) => void;
 }
 
-/** adb 中模拟器实例的序列号前缀。 */
-const isEmulatorSerial = (serial: string) => serial.startsWith("emulator-");
+interface Discovery {
+  scan: number;
+  devices: DiscoveredDeviceView[];
+  avds: AvdInfo[];
+  deviceError: string;
+  avdError: string;
+}
+
+interface BootWatch extends AvdLaunchWatch {
+  firstScan: number;
+  selectionRevision: number;
+}
 
 export function DeviceList({ state, dispatch, onResizeStart }: Props) {
-  const [devices, setDevices] = useState<DiscoveredDeviceView[]>([]);
-  const [avds, setAvds] = useState<AvdInfo[]>([]);
-  const [discoveryError, setDiscoveryError] = useState<string>("");
+  const [discovery, setDiscovery] = useState<Discovery>({
+    scan: 0, devices: [], avds: [], deviceError: "", avdError: ""
+  });
+  const { devices, avds, deviceError, avdError } = discovery;
   const [refreshing, setRefreshing] = useState(false);
   const [avdBusy, setAvdBusy] = useState<string | null>(null);
-  const bootWatch = useRef<{ name: string; deadline: number } | null>(null);
+  const [bootWatch, setBootWatch] = useState<BootWatch | null>(null);
+  const scanRef = useRef(0);
+  const scanning = useRef(false);
+  const lastSelectionScan = useRef(0);
+  const selectionRevision = useRef(0);
 
-  const refresh = async (silent = true) => {
+  const refresh = useCallback(async (silent = true) => {
     if (!silent) setRefreshing(true);
+    if (scanning.current) return;
+    scanning.current = true;
+    const scan = ++scanRef.current;
     try {
-      const [found, foundAvds] = await Promise.all([
-        listDevices(),
-        listAvds().catch(() => [] as AvdInfo[])
-      ]);
-      setDevices(found);
-      setAvds(foundAvds);
-      setDiscoveryError("");
-    } catch (error) {
-      setDiscoveryError(String(error));
+      const [found, foundAvds] = await Promise.allSettled([listDevices(), listAvds()]);
+      setDiscovery(previous => ({
+        scan,
+        devices: found.status === "fulfilled" ? found.value : previous.devices,
+        avds: foundAvds.status === "fulfilled" ? foundAvds.value : previous.avds,
+        deviceError: found.status === "rejected" ? String(found.reason) : "",
+        avdError: foundAvds.status === "rejected" ? String(foundAvds.reason) : ""
+      }));
     } finally {
+      scanning.current = false;
       setRefreshing(false);
     }
-  };
+  }, []);
 
-  // 初次加载 + 定时刷新，设备插拔/模拟器启停自动反映。
   useEffect(() => {
     void refresh(false);
     const timer = window.setInterval(() => void refresh(true), 3000);
     return () => window.clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refresh]);
 
-  // 选中保护：仅在「未选中」或「选中项已从列表消失」时才改选，绝不覆盖用户手动选择。
+  // Detect a selection change from the compact picker too, and never steal it back.
   useEffect(() => {
-    if (devices.length === 0) {
-      if (state.selectedSerial !== null) dispatch({ type: "select-device", value: null });
-      return;
-    }
-    const stillThere = devices.some(device => device.serial === state.selectedSerial);
-    if (stillThere) return;
-    const usable = devices.find(device => device.usable);
-    dispatch({ type: "select-device", value: (usable ?? devices[0]).serial });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [devices]);
+    selectionRevision.current += 1;
+  }, [state.selectedSerial]);
 
-  // 模拟器启动守望：等待 adb 枚举到新的 emulator-* 实例并自动选中它。
+  // A deadline still fires if discovery errors or never resolves.
   useEffect(() => {
-    const watch = bootWatch.current;
-    if (!watch) return;
-    if (Date.now() > watch.deadline) {
-      bootWatch.current = null;
-      setAvdBusy(null);
+    if (!bootWatch) return;
+    const timeout = window.setTimeout(() => {
+      setBootWatch(null);
       dispatch({
         type: "feedback",
-        value: `模拟器 ${watch.name} 尚未上线 · 首次冷启动较慢，可稍后点刷新重试`
+        value: `模拟器 ${bootWatch.name} 尚未就绪 · 冷启动可能较慢，可稍后从设备列表选中`
       });
+    }, Math.max(0, bootWatch.deadline - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [bootWatch, dispatch]);
+
+  useEffect(() => {
+    if (avdBusy) return;
+    if (bootWatch) {
+      if (discovery.scan < bootWatch.firstScan) return;
+      const status = observeAvdLaunch(bootWatch, avdError ? null : avds, deviceError ? null : devices, Date.now());
+      if (status === "ready") {
+        setBootWatch(null);
+        const autoSelect = selectionRevision.current === bootWatch.selectionRevision;
+        if (autoSelect) dispatch({ type: "select-device", value: bootWatch.serial });
+        dispatch({
+          type: "feedback",
+          value: `模拟器 ${bootWatch.name} 已就绪 · ${bootWatch.serial}${autoSelect ? " · 已选中" : " · 保留当前设备选择"}`
+        });
+      } else if (status === "exited") {
+        setBootWatch(null);
+        dispatch({ type: "feedback", value: `模拟器 ${bootWatch.name} 在就绪前退出 · 未切换设备` });
+      }
       return;
     }
-    const online = devices.find(device => isEmulatorSerial(device.serial) && device.usable);
-    if (online) {
-      bootWatch.current = null;
-      setAvdBusy(null);
-      dispatch({ type: "select-device", value: online.serial });
-      dispatch({ type: "feedback", value: `模拟器已上线 · ${online.serial} · 已自动选中，点投屏即可在窗口内查看` });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [devices]);
+    if (deviceError || discovery.scan === lastSelectionScan.current) return;
+    lastSelectionScan.current = discovery.scan;
+    const next = defaultDeviceSerial(state.selectedSerial, devices);
+    if (next !== state.selectedSerial) dispatch({ type: "select-device", value: next });
+  }, [avdBusy, bootWatch, discovery, avds, avdError, devices, deviceError, state.selectedSerial, dispatch]);
+
+  const selectDevice = (serial: string) => {
+    selectionRevision.current += 1;
+    dispatch({ type: "select-device", value: serial });
+  };
 
   const handleStartAvd = async (name: string) => {
-    if (avdBusy) return;
+    if (avdBusy || bootWatch) return;
+    const revision = selectionRevision.current;
     setAvdBusy(name);
     try {
       const result = await startAvd(name);
-      // 无窗口后台启动：画面经 adb 投屏内嵌显示。启动守望等它进入 adb 设备列表后自动选中。
-      bootWatch.current = { name, deadline: Date.now() + 90_000 };
+      if (!result.started) {
+        dispatch({ type: "feedback", value: result.reason ?? `未启动模拟器 ${name}` });
+        return;
+      }
+      if (result.name !== name || !result.serial || !isEmulatorSerial(result.serial) || result.launchId == null) {
+        throw new Error("启动命令未返回可验证的实例标识");
+      }
+      setBootWatch({
+        name, serial: result.serial, launchId: result.launchId, deadline: Date.now() + 90_000,
+        firstScan: scanRef.current + 1, selectionRevision: revision
+      });
       dispatch({
         type: "feedback",
-        value: result.reason ?? `已后台启动模拟器 ${name}（无独立窗口）· 等待上线后自动选中…`
+        value: `模拟器 ${name} · 无窗口后台运行 · 等待 Android 启动完成…`
       });
     } catch (error) {
-      setAvdBusy(null);
       dispatch({ type: "feedback", value: `启动模拟器失败 · ${String(error)}` });
+    } finally {
+      setAvdBusy(null);
+      void refresh(true);
     }
   };
 
@@ -105,6 +148,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
     setAvdBusy(name);
     try {
       await stopAvd(name);
+      setBootWatch(watch => watch?.name === name ? null : watch);
       dispatch({ type: "feedback", value: `已停止模拟器 ${name}` });
     } catch (error) {
       dispatch({ type: "feedback", value: `停止模拟器失败 · ${String(error)}` });
@@ -124,6 +168,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
       dispatch({ type: "feedback", value: `正在关闭模拟器 ${serial} …` });
       // 后端返回即代表实例已从 adb 消失，不用再慢慢等。
       await stopEmulator(serial);
+      setBootWatch(watch => watch?.serial === serial ? null : watch);
       dispatch({ type: "feedback", value: `已关闭模拟器 ${serial}` });
     } catch (error) {
       // 到点还没退：模拟器可能卡死，或仍处于冷启动、控制台端口还没就绪。
@@ -139,14 +184,6 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
       setAvdBusy(null);
       void refresh(true);
     }
-  };
-
-  // 点击运行中的 AVD：选中对应的 emulator-* 设备。
-  const handleSelectAvd = (avd: AvdInfo) => {
-    const online = devices.filter(device => isEmulatorSerial(device.serial));
-    if (online.length === 0) return;
-    const target = online.find(device => device.usable) ?? online[0];
-    dispatch({ type: "select-device", value: target.serial });
   };
 
   const usableCount = devices.filter(device => device.usable).length;
@@ -179,115 +216,119 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
           {devices.length === 0 ? (
             <div className="dc-empty-list">
               <span className="dc-empty-hint">
-                {discoveryError ? `发现失败 · ${discoveryError}` : "未发现 ADB 设备"}
+                {deviceError ? `发现失败 · ${deviceError}` : "未发现 ADB 设备"}
               </span>
               <small>请连接 USB 真机并授权调试，或在下方启动模拟器</small>
             </div>
           ) : (
-            devices.map(device => (
-              <div key={device.serial} className="dc-device-row">
-                <button
-                  type="button"
-                  className="dc-device"
-                  aria-pressed={state.selectedSerial === device.serial}
-                  onClick={() => dispatch({ type: "select-device", value: device.serial })}
-                >
-                  <span className="dc-device-symbol">
-                    <Icon name={isEmulatorSerial(device.serial) ? "monitor" : "phone"} />
-                    <i className={`dc-led${device.usable ? "" : " muted"}`} aria-hidden="true" />
-                  </span>
-                  <span className="dc-device-id">
-                    <strong>{device.serial}</strong>
-                    <small>
-                      {device.state}
-                      {isEmulatorSerial(device.serial)
-                        ? " · 模拟器"
-                        : ` · ${deviceTransport(device.serial)}`}
-                      {!device.usable && repairHintForState(device.state)
-                        ? ` · ${repairHintForState(device.state)}`
-                        : ""}
-                    </small>
-                  </span>
-                  <span className={`dc-device-version${device.usable ? "" : " muted"}`}>
-                    {device.usable ? "可用" : "受限"}
-                  </span>
-                </button>
-                {isEmulatorSerial(device.serial) ? (
+            devices.map(device => {
+              const emulator = isEmulatorSerial(device.serial);
+              const knownAvd = avds.find(avd => avd.serial === device.serial);
+              const booting = bootWatch?.serial === device.serial
+                || (!!knownAvd?.ownedByUs && (!!avdError || !knownAvd.ready));
+              const ready = device.usable && !booting;
+              return (
+                <div key={device.serial} className="dc-device-row">
                   <button
                     type="button"
-                    className="dc-small-button danger"
-                    disabled={avdBusy !== null}
-                    title="关闭此模拟器（adb emu kill）"
-                    onClick={() => void handleStopEmulator(device.serial)}
+                    className="dc-device"
+                    aria-pressed={state.selectedSerial === device.serial}
+                    disabled={booting || !!deviceError}
+                    onClick={() => selectDevice(device.serial)}
                   >
-                    {avdBusy === device.serial ? "关闭中…" : "关闭"}
+                    <span className="dc-device-symbol">
+                      <Icon name={emulator ? "monitor" : "phone"} />
+                      <i className={`dc-led${ready ? "" : " muted"}`} aria-hidden="true" />
+                    </span>
+                    <span className="dc-device-id">
+                      <strong>{device.serial}</strong>
+                      <small>
+                        {device.state}
+                        {emulator
+                          ? ` · ${knownAvd && !avdError ? knownAvd.name : "模拟器"}`
+                          : ` · ${deviceTransport(device.serial)}`}
+                        {!device.usable && repairHintForState(device.state)
+                          ? ` · ${repairHintForState(device.state)}`
+                          : ""}
+                      </small>
+                    </span>
+                    <span className={`dc-device-version${ready ? "" : " muted"}`}>
+                      {ready ? "可用" : booting ? "等待启动" : "受限"}
+                    </span>
                   </button>
-                ) : null}
-              </div>
-            ))
+                  {emulator && (
+                    <button
+                      type="button"
+                      className="dc-small-button danger"
+                      disabled={avdBusy !== null || !!deviceError}
+                      title="关闭此模拟器（adb emu kill）"
+                      onClick={() => void handleStopEmulator(device.serial)}
+                    >
+                      {avdBusy === device.serial ? "关闭中…" : "关闭"}
+                    </button>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
 
         <div className="dc-device-group">
           <div className="dc-group-label">模拟器（AVD）</div>
-          {avds.length === 0 ? (
+          {avdError && <div className="dc-empty-list" role="status">读取 AVD 失败 · {avdError}</div>}
+          {!avdError && avds.length === 0 ? (
             <div className="dc-empty-list">
               <span className="dc-empty-hint">未发现已安装的 AVD</span>
               <small>用 Android SDK 创建虚拟设备后出现在这里</small>
             </div>
           ) : (
             avds.map(avd => {
-              const runningOnline = avd.ownedByUs && devices.some(device => isEmulatorSerial(device.serial));
+              const target = avdError || deviceError ? null : avdDeviceSerial(avd, devices);
+              const description = avd.ownedByUs
+                ? target ? `${target} · 无窗口 · 已就绪` : "无窗口 · 等待 Android 就绪"
+                : avd.externalCount > 1
+                  ? `外部实例 ${avd.externalCount} 个 · 请按序列号选择`
+                  : avd.externalCount === 1
+                    ? `${avd.serial} · 外部实例${target ? "" : " · 未就绪"}`
+                    : "未检测到运行实例 · 无窗口启动";
               return (
-                <div
-                  key={avd.name}
-                  className="dc-device dc-device-avd"
-                  role={avd.ownedByUs ? "button" : undefined}
-                  tabIndex={avd.ownedByUs ? 0 : undefined}
-                  onClick={() => avd.ownedByUs && handleSelectAvd(avd)}
-                  onKeyDown={event => {
-                    if (avd.ownedByUs && (event.key === "Enter" || event.key === " ")) {
-                      event.preventDefault();
-                      handleSelectAvd(avd);
-                    }
-                  }}
-                >
-                  <span className="dc-device-symbol">
-                    <Icon name="monitor" />
-                    <i className={`dc-led${runningOnline ? "" : " muted"}`} aria-hidden="true" />
-                  </span>
-                  <span className="dc-device-id">
-                    <strong>{avd.name}</strong>
-                    <small>
-                      {avd.ownedByUs
-                        ? runningOnline
-                          ? "运行中 · 点击选中"
-                          : "启动中 · 无窗口后台运行"
-                        : "本机虚拟设备 · 未运行"}
-                    </small>
-                  </span>
+                <div key={avd.name} className="dc-device-row">
+                  <button
+                    type="button"
+                    className={target ? "dc-device" : "dc-device dc-device-avd"}
+                    disabled={!target}
+                    aria-pressed={!!target && state.selectedSerial === target}
+                    title={description}
+                    onClick={() => { if (target) selectDevice(target); }}
+                  >
+                    <span className="dc-device-symbol">
+                      <Icon name="monitor" />
+                      <i className={`dc-led${target ? "" : " muted"}`} aria-hidden="true" />
+                    </span>
+                    <span className="dc-device-id">
+                      <strong>{avd.name}</strong>
+                      <small>{description}</small>
+                    </span>
+                  </button>
                   {avd.ownedByUs ? (
                     <button
                       type="button"
                       className="dc-small-button danger"
-                      disabled={avdBusy !== null}
-                      onClick={event => {
-                        event.stopPropagation();
-                        void handleStopAvd(avd.name);
-                      }}
+                      disabled={avdBusy !== null || !!avdError}
+                      onClick={() => void handleStopAvd(avd.name)}
                     >
-                      停止
+                      {avdBusy === avd.name ? "停止中…" : "停止"}
                     </button>
-                  ) : (
+                  ) : avd.externalCount === 0 ? (
                     <button
                       type="button"
                       className="dc-small-button"
-                      disabled={avdBusy !== null}
+                      disabled={avdBusy !== null || !!bootWatch || !!avdError}
                       onClick={() => void handleStartAvd(avd.name)}
                     >
-                      {avdBusy === avd.name ? "启动中…" : "启动"}
+                      {avdBusy === avd.name || bootWatch?.name === avd.name ? "启动中…" : "启动"}
                     </button>
-                  )}
+                  ) : null}
                 </div>
               );
             })

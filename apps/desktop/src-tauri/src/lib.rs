@@ -16,6 +16,7 @@ mod mcp_session;
 mod project_build;
 mod recording;
 mod screenshot;
+mod scrcpy_tools;
 mod service;
 #[cfg(target_os = "windows")]
 mod mirror_control_queue;
@@ -28,6 +29,7 @@ struct AppStatus {
     name: String,
     phase: String,
     devices_ready: bool,
+    live_mirror_supported: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -117,8 +119,14 @@ fn host_capability_views() -> Vec<CapabilityView> {
 fn device_console_status() -> AppStatus {
     AppStatus {
         name: "Device Console".to_string(),
-        phase: "live-preview-controlled".to_string(),
-        devices_ready: true,
+        phase: if cfg!(windows) {
+            "live-preview-controlled"
+        } else {
+            "android-adb-preview"
+        }
+        .to_string(),
+        devices_ready: cfg!(windows),
+        live_mirror_supported: cfg!(windows),
     }
 }
 
@@ -232,10 +240,13 @@ pub fn run() {
         eprintln!("[renderer] DirectComposition 合成模式已开启");
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "windows")]
+    let builder = builder
         .manage(media::ScrcpyState::default())
+        .manage(video_surface::NativeSurfaceState::default());
+    builder
         .manage(service::CommandServiceState::default())
-        .manage(video_surface::NativeSurfaceState::default())
         .manage(accessibility::AccessibilityState::default())
         .manage(avd_manager::AvdState::default())
         .invoke_handler(tauri::generate_handler![

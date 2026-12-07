@@ -29,6 +29,7 @@ use crate::device_logs::device_console_device_logs;
 use crate::mcp_session;
 use crate::screenshot::capture_screenshot_to;
 use crate::service::CommandServiceState;
+#[cfg(windows)]
 use crate::video_surface::{
     native_input_request_id, native_key_blocking, native_rotate_blocking, native_screen_power_blocking,
     native_scroll_blocking, native_text_blocking, native_touch_blocking, NativeSurfaceState,
@@ -86,7 +87,8 @@ fn execute_tool(
             "tools": device_console_mcp_bridge::manifest::ToolManifest::standard()
                 .map(|manifest| manifest.names().len())
                 .unwrap_or(0),
-            "note": "every manifest tool executes over this IPC channel"
+            "liveMirrorSupported": cfg!(windows),
+            "note": "Tool availability depends on host, target and approvals. Use slate_get_mirror_stats for a target's live input state."
         })),
         "device.list" => {
             let devices =
@@ -121,39 +123,32 @@ fn execute_tool(
         }
         "device.screenshot" | "take_screenshot" => {
             let chosen = serial()?;
-            // Prefer the mirror pipe; fall back to `exec-out screencap` so the
-            // tool also works while no mirror window is open.
-            match capture_screenshot_to(data_dir, &chosen, false) {
-                Ok(view) => Ok(json!({
-                    "path": view.path,
-                    "width": view.width,
-                    "height": view.height,
-                    "bytes": view.bytes,
-                    "channel": "mirror",
-                })),
-                Err(_) => {
-                    let path = data_dir
-                        .join(format!(
-                            "screenshot-{}.png",
-                            std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|d| d.as_secs())
-                                .unwrap_or(0)
-                        ))
-                        .to_string_lossy()
-                        .to_string();
-                    let bytes = crate::app_control::do_save_screenshot(&chosen, &path)?;
-                    Ok(json!({ "path": path, "bytes": bytes, "channel": "adb" }))
+            // The PNG comes from Android screencap, not the live (possibly
+            // resized) mirror. Don't retry the same ADB command under a new path.
+            let view = capture_screenshot_to(data_dir, &chosen, false)?;
+            Ok(json!({
+                "path": view.path,
+                "serial": chosen,
+                "width": view.width,
+                "height": view.height,
+                "bytes": view.bytes,
+                "channel": "adb",
+                "coordinateSpace": {
+                    "kind": "device-display-pixels", "origin": "top-left",
+                    "width": view.width, "height": view.height
                 }
-            }
+            }))
         }
-        "get_mirror_stats" => Ok(json!({
-            "source": "webcodecs",
-            "maxSize": std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string()),
-            "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string()),
-            "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string()),
-            "note": "live fps/frame-interval values are emitted via GUI diagnostics only"
-        })),
+        "get_mirror_stats" => {
+            let target = serial().ok();
+            #[cfg(windows)]
+            let (size, control_ready) = target.as_deref()
+                .map(|serial| crate::video_surface::native_mirror_dimensions(&app.state::<NativeSurfaceState>(), serial))
+                .unwrap_or((None, false));
+            #[cfg(not(windows))]
+            let (size, control_ready) = (None::<(u32, u32)>, false);
+            Ok(mirror_stats_payload(target, size, control_ready, cfg!(windows)))
+        }
         // Read-only probes: all backed by adb, no GUI state needed.
         "get_foreground_app" => Ok(json!({
             "foreground": crate::app_control::do_foreground_app(&serial()?)?
@@ -388,6 +383,28 @@ fn execute_tool(
     }
 }
 
+fn mirror_stats_payload(
+    target: Option<String>,
+    size: Option<(u32, u32)>,
+    control_ready: bool,
+    live_supported: bool,
+) -> serde_json::Value {
+    json!({
+        "serial": target,
+        "source": if size.is_some() { "scrcpy" } else { "none" },
+        "liveMirrorSupported": live_supported,
+        "videoSizeKnown": size.is_some(),
+        "controlReady": control_ready,
+        "coordinateSpace": size.filter(|_| control_ready).map(|(width, height)| json!({
+            "kind": "mirror-video-pixels", "origin": "top-left", "width": width, "height": height
+        })),
+        "maxSize": std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string()),
+        "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string()),
+        "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string()),
+        "note": "Mirror coordinates are session-local; refresh after rotation or switching devices. When no mirror control is available, supported ADB actions use device-display pixels. Encoder limits are configuration, not measured FPS/resolution."
+    })
+}
+
 /// Execute a risky tool after approval (or with the switch off). Routes to the
 /// lease-free `do_*` implementations shared with the GUI command service.
 fn execute_risky_tool(
@@ -425,6 +442,7 @@ fn execute_risky_tool(
 }
 
 /// Execute an approved input tool via the real native commands.
+#[cfg(windows)]
 fn execute_input_tool(
     app: &tauri::AppHandle,
     tool: &str,
@@ -518,6 +536,17 @@ fn execute_input_tool(
     Ok(json!({ "tool": external_name(tool), "ok": native_ok, "channel": "native" }))
 }
 
+#[cfg(not(windows))]
+fn execute_input_tool(
+    _: &tauri::AppHandle,
+    tool: &str,
+    arguments: &serde_json::Value,
+    serial: &str,
+) -> Result<serde_json::Value, String> {
+    let ok = adb_input_fallback(tool, arguments, serial)?;
+    Ok(json!({ "tool": external_name(tool), "ok": ok, "channel": "adb" }))
+}
+
 /// adb-based gesture fallback used when the mirror control socket is down.
 fn adb_input_fallback(
     tool: &str,
@@ -589,7 +618,24 @@ fn adb_input_fallback(
 
 #[cfg(test)]
 mod coverage_tests {
+    use super::mirror_stats_payload;
     use device_console_mcp_bridge::coverage;
+
+    #[test]
+    fn mirror_status_distinguishes_fallback_from_target_bound_video_pixels() {
+        let starting = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), false, true);
+        assert_eq!(starting["videoSizeKnown"], true);
+        assert_eq!(starting["controlReady"], false);
+        assert!(starting["coordinateSpace"].is_null());
+        let ready = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), true, true);
+        assert_eq!(ready["serial"], "device-a");
+        assert_eq!(ready["coordinateSpace"]["kind"], "mirror-video-pixels");
+        assert_eq!(ready["coordinateSpace"]["height"], 1280);
+        let unsupported = mirror_stats_payload(None, None, false, false);
+        assert_eq!(unsupported["liveMirrorSupported"], false);
+        assert_eq!(unsupported["source"], "none");
+        assert!(unsupported["coordinateSpace"].is_null());
+    }
     use device_console_mcp_bridge::manifest::{internal_name, ToolManifest};
 
     /// Derive the dispatched internal names by scanning this source. The

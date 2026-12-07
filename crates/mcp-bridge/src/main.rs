@@ -25,7 +25,7 @@ fn ipc_dir() -> PathBuf {
 /// MCP stdio bridge.
 ///
 /// stdout carries JSON-RPC protocol messages only. Diagnostics go to stderr.
-/// initialize/tools-list are answered locally; tools/call is forwarded over
+/// initialize/ping/tools-list are answered locally; tools/call is forwarded over
 /// current-user IPC to the running desktop app's command service. If the app is
 /// not running or IPC is unavailable, calls fail explicitly (no fake results).
 fn main() {
@@ -37,6 +37,23 @@ fn main() {
         }
     };
     let dir = ipc_dir();
+    let backend = |tool: &str, arguments: &str| -> Result<String, String> {
+        let approval = extract_approval(arguments);
+        eprintln!(
+            "mcp audit: tool={tool} digest={} session={:?} lease={:?} gen={:?} expires={:?}",
+            argument_digest(arguments),
+            approval.session_id,
+            approval.control_lease,
+            approval.snapshot_generation,
+            approval.approver_expires_at,
+        );
+        let response = call_tool(&dir, tool, arguments)?;
+        if response.ok {
+            Ok(response.payload)
+        } else {
+            Err(response.payload)
+        }
+    };
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -56,37 +73,17 @@ fn main() {
                 break;
             }
         };
-        let frames = match reader.push(&buffer[..count]) {
-            Ok(frames) => frames,
-            Err(error) => {
-                let response =
-                    error_response(None, ERR_PROTOCOL, &format!("framing error: {error}"));
-                let _ = writeln!(out, "{response}");
-                let _ = out.flush();
-                eprintln!("mcp bridge: framing error: {error}");
-                continue;
-            }
-        };
-        for frame in frames {
-            let text = String::from_utf8_lossy(&frame);
-            let backend = |tool: &str, arguments: &str| -> Result<String, String> {
-                let approval = extract_approval(arguments);
-                eprintln!(
-                    "mcp audit: tool={tool} digest={} session={:?} lease={:?} gen={:?} expires={:?}",
-                    argument_digest(arguments),
-                    approval.session_id,
-                    approval.control_lease,
-                    approval.snapshot_generation,
-                    approval.approver_expires_at,
-                );
-                let response = call_tool(&dir, tool, arguments)?;
-                if response.ok {
-                    Ok(response.payload)
-                } else {
-                    Err(response.payload)
+        for frame in reader.push(&buffer[..count]) {
+            let response = match frame {
+                Err(error) => {
+                    eprintln!("mcp bridge: framing error: {error}");
+                    error_response(None, ERR_PROTOCOL, &format!("framing error: {error}"))
+                }
+                Ok(frame) => {
+                    let text = String::from_utf8_lossy(&frame);
+                    session.handle(&manifest, &text, &backend)
                 }
             };
-            let response = session.handle(&manifest, &text, &backend);
             if response.is_empty() {
                 // Notification: JSON-RPC forbids responding.
                 continue;

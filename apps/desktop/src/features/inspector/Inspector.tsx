@@ -21,7 +21,7 @@ import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, cancelBuild, inspectProject, installBuild, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { exportDiagnostics, readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
-import { listAvds, startAvd, stopAvd, virtualizationStatus, type AvdInfo } from "../../hooks/useAvd";
+import { virtualizationStatus } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 
 interface Props {
@@ -49,9 +49,8 @@ export function Inspector({ state, dispatch }: Props) {
   const [appsError, setAppsError] = useState<string | null>(null);
   const [appBusy, setAppBusy] = useState<string | null>(null);
   const [apkPath, setApkPath] = useState("");
-  const [avds, setAvds] = useState<AvdInfo[] | null>(null);
   const [virtualization, setVirtualization] = useState<string | null>(null);
-  const [avdBusy, setAvdBusy] = useState<string | null>(null);
+  const [virtualizationBusy, setVirtualizationBusy] = useState(false);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [approvalEnabled, setApprovalEnabledState] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -239,45 +238,16 @@ export function Inspector({ state, dispatch }: Props) {
     }
   };
 
-  const handleRefreshAvds = async () => {
-    setAvdBusy("refresh");
+  const handleCheckVirtualization = async () => {
+    setVirtualizationBusy(true);
     try {
-      const [items, virt] = await Promise.all([listAvds(), virtualizationStatus()]);
-      setAvds(items);
+      const virt = await virtualizationStatus();
       setVirtualization(virt);
-      feedback(`已读取 ${items.length} 个 AVD · 虚拟化 ${virt}`);
+      feedback(`虚拟化 ${virt}`);
     } catch (error) {
-      feedback(`读取 AVD 失败 · ${String(error)}`);
+      feedback(`检测虚拟化失败 · ${String(error)}`);
     } finally {
-      setAvdBusy(null);
-    }
-  };
-
-  const handleStartAvd = async (name: string) => {
-    setAvdBusy(name);
-    try {
-      const result = await startAvd(name);
-      feedback(result.reason ?? `已启动模拟器 ${name}`);
-      const items = await listAvds();
-      setAvds(items);
-    } catch (error) {
-      feedback(`启动 AVD 失败 · ${String(error)}`);
-    } finally {
-      setAvdBusy(null);
-    }
-  };
-
-  const handleStopAvd = async (name: string) => {
-    setAvdBusy(name);
-    try {
-      await stopAvd(name);
-      feedback(`已停止本产品启动的模拟器 ${name}`);
-      const items = await listAvds();
-      setAvds(items);
-    } catch (error) {
-      feedback(`停止 AVD 失败 · ${String(error)}`);
-    } finally {
-      setAvdBusy(null);
+      setVirtualizationBusy(false);
     }
   };
 
@@ -368,23 +338,16 @@ export function Inspector({ state, dispatch }: Props) {
     <div className="dc-group">
       <div className="dc-row">
         <span>虚拟化 {virtualization ?? "未检测"} · 官方 SDK CLI</span>
-        <button type="button" className="dc-small-button" disabled={avdBusy !== null} onClick={() => void handleRefreshAvds()}>
-          {avdBusy === "refresh" ? "读取中…" : "读取 AVD"}
+        <button type="button" className="dc-small-button" disabled={virtualizationBusy} onClick={() => void handleCheckVirtualization()}>
+          {virtualizationBusy ? "检测中…" : "检测虚拟化"}
         </button>
       </div>
-      {avds && (
-        avds.length === 0 ? <div className="dc-runtime">未找到已安装的 AVD</div> :
-        avds.map(avd => (
-          <div key={avd.name} className="dc-row">
-            <span className="dc-runtime">{avd.name}{avd.ownedByUs ? " · 本产品启动" : ""}</span>
-            <span className="dc-app-actions">
-              <button type="button" className="dc-small-button" disabled={avdBusy !== null} onClick={() => void handleStartAvd(avd.name)}>启动</button>
-              <button type="button" className="dc-small-button" disabled={avdBusy !== null || !avd.ownedByUs} onClick={() => void handleStopAvd(avd.name)}>停止</button>
-            </span>
-          </div>
-        ))
-      )}
-      <div className="dc-runtime">仅管理本产品启动的实例 · 不会终止其他工具启动的模拟器</div>
+      <div className="dc-row">
+        <span className="dc-runtime">在设备列表无窗口启动 AVD；Windows 可在中央舞台投屏。外部实例的窗口保持不变。</span>
+        {state.sideHidden && (
+          <button type="button" className="dc-small-button" onClick={() => dispatch({ type: "toggle-side" })}>显示设备列表</button>
+        )}
+      </div>
     </div>
     </>
   );

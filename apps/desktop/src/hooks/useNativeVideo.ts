@@ -50,6 +50,7 @@ export interface WebCodecsDiagnostics {
   p95FrameIntervalMs: number;
   maxFrameIntervalMs: number;
   queuePeak: number;
+  queueResets: number;
   base64DecodeMsTotal: number;
   drawMsTotal: number;
   colorRange: string;
@@ -64,11 +65,21 @@ export interface WebCodecsDiagnostics {
 
 export interface NativeVideoHandlers {
   onDiagnostics?: (diagnostics: WebCodecsDiagnostics) => void;
+  onPlaybackError?: (reason: string) => void;
 }
 
-const KIND_CONFIG = "native-scrcpy-packet";
+const PACKET_EVENT = "native-scrcpy-packet";
+const MAX_DECODE_QUEUE = 12;
+const MAX_CONSECUTIVE_ERRORS = 3;
+const PACKET_IDLE_GAP_MS = 1000;
+const ACTIVE_STALL_MS = 2500;
+const ACTIVE_STALL_MIN_PACKETS = 8;
 
 function base64ToBytes(value: string): Uint8Array {
+  const fromBase64 = (Uint8Array as typeof Uint8Array & {
+    fromBase64?: (value: string) => Uint8Array;
+  }).fromBase64;
+  if (fromBase64) return fromBase64(value);
   const binary = atob(value);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -170,8 +181,12 @@ export async function attachNativeVideo(
   // 缓存最近一次 SPS/PPS 配置：scrcpy server 只在流开始发一次 config，
   // 解码器出错关闭后必须靠它在下一个关键帧重建，否则画面永久卡死。
   let lastConfig: { codec: string; description: Uint8Array } | null = null;
-  let waitingForKey = true;
   let disposed = false;
+  let failed = false;
+  let consecutiveErrors = 0;
+  let lastPacketAt: number | null = null;
+  let activeSince: number | null = null;
+  let activePackets = 0;
 
   const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
   let decodedFrames = 0;
@@ -179,6 +194,7 @@ export async function attachNativeVideo(
   let packetsReceived = 0;
   let packetsSinceTick = 0;
   let queuePeak = 0;
+  let queueResets = 0;
   let base64DecodeMsTotal = 0;
   let drawMsTotal = 0;
   let colorRange = "unknown";
@@ -189,20 +205,11 @@ export async function attachNativeVideo(
   const intervals: number[] = [];
 
   // 只画最新帧：解码回调只登记帧（过期帧立即 close），rAF 按显示周期取最新
-  // 帧绘制。解码器照常解每一帧（H.264 参考链不断），但渲染永不积压——
-  // 机器偶发卡顿时延迟以 1 个显示周期为上界，不会越拖越后。
+  // 帧绘制。正常情况下解码器仍处理完整的 H.264 参考链，但画布不排队。
   let pendingFrame: any = null;
-  let rafPending = false;
+  let drawRaf: number | null = null;
 
-  const drawLatest = () => {
-    rafPending = false;
-    const frame = pendingFrame;
-    pendingFrame = null;
-    if (!frame) return;
-    if (disposed) {
-      frame.close?.();
-      return;
-    }
+  const renderFrame = (frame: any) => {
     // scrcpy server 编码的是 limited range（SPS video_full_range_flag=0，
     // Y∈[16,235]，BT.709）。scrcpy 桌面客户端在渲染 shader 里做 limited→full
     // 拉伸；WebCodecs 解码后 drawImage 到 canvas 2d 时 Chromium 不做这一步，
@@ -239,11 +246,28 @@ export async function attachNativeVideo(
     const drawStart = now();
     context.drawImage(frame, 0, 0, targetWidth, targetHeight);
     drawMsTotal += now() - drawStart;
-    frame.close?.();
+  };
+
+  const drawLatest = () => {
+    drawRaf = null;
+    const frame = pendingFrame;
+    pendingFrame = null;
+    if (!frame) return;
+    try {
+      if (disposed || failed) return;
+      renderFrame(frame);
+      consecutiveErrors = 0;
+      activeSince = null;
+      activePackets = 0;
+    } catch (error) {
+      failPlayback("WebCodecs 画面呈现失败", error);
+    } finally {
+      frame.close?.();
+    }
   };
 
   const onDecoded = (frame: any) => {
-    if (disposed) {
+    if (disposed || failed) {
       frame.close?.();
       return;
     }
@@ -257,9 +281,8 @@ export async function attachNativeVideo(
     lastFrameAt = arrivedAt;
     if (pendingFrame) pendingFrame.close?.();
     pendingFrame = frame;
-    if (!rafPending) {
-      rafPending = true;
-      window.requestAnimationFrame(drawLatest);
+    if (drawRaf === null) {
+      drawRaf = window.requestAnimationFrame(drawLatest);
     }
   };
 
@@ -286,6 +309,7 @@ export async function attachNativeVideo(
       p95FrameIntervalMs: pick(0.95),
       maxFrameIntervalMs: sorted.length ? sorted[sorted.length - 1] : 0,
       queuePeak,
+      queueResets,
       base64DecodeMsTotal,
       drawMsTotal,
       colorRange,
@@ -300,58 +324,97 @@ export async function attachNativeVideo(
   };
 
   const stopDecoder = () => {
+    const previous = decoder;
+    decoder = null;
     try {
-      if (decoder && decoder.state !== "closed") decoder.close();
+      if (previous && previous.state !== "closed") previous.close();
     } catch {
       // ignore decoder close failure
     }
-    decoder = null;
-    waitingForKey = true;
+    if (drawRaf !== null) {
+      window.cancelAnimationFrame(drawRaf);
+      drawRaf = null;
+    }
+    pendingFrame?.close?.();
+    pendingFrame = null;
+  };
+
+  const failPlayback = (message: string, error?: unknown) => {
+    if (failed || disposed) return;
+    failed = true;
+    stopDecoder();
+    const detail = error instanceof Error ? error.message : "";
+    handlers.onPlaybackError?.(detail ? `${message}：${detail}` : message);
+  };
+
+  const onDecodeError = (error: unknown) => {
+    decodeErrors += 1;
+    consecutiveErrors += 1;
+    stopDecoder();
+    if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+      failPlayback("WebCodecs 持续解码失败", error);
+    }
+  };
+
+  const trackActiveInput = (receivedAt: number) => {
+    const idle = lastPacketAt === null || receivedAt - lastPacketAt >= PACKET_IDLE_GAP_MS;
+    lastPacketAt = receivedAt;
+    // 后台 rAF 可能暂停；静止的手机也不一定持续编码。两者都不应触发重连。
+    if (globalThis.document?.hidden) {
+      activeSince = null;
+      activePackets = 0;
+      return;
+    }
+    if (idle || activeSince === null) {
+      activeSince = receivedAt;
+      activePackets = 0;
+    }
+    activePackets += 1;
+    if (activePackets >= ACTIVE_STALL_MIN_PACKETS && receivedAt - activeSince >= ACTIVE_STALL_MS) {
+      failPlayback("WebCodecs 持续收到视频包，但未能呈现画面");
+    }
   };
 
   const createDecoder = (avc: { codec: string; description: Uint8Array }) => {
-    stopDecoder();
-    let instance: any = null;
-    instance = new VideoDecoderCtor({
-      output: onDecoded,
+    const instance = new VideoDecoderCtor({
+      output: (frame: any) => {
+        if (decoder === instance) onDecoded(frame);
+        else frame.close?.();
+      },
       error: (error: unknown) => {
-        decodeErrors += 1;
-        console.error("WebCodecs decode error", error);
-        // 出错后 decoder 已转入 closed，继续喂帧无效：置空等待关键帧自动重建，
-        // 避免画面永久冻结在最后一帧。
-        if (decoder === instance) {
-          decoder = null;
-          waitingForKey = true;
-        }
+        if (decoder === instance) onDecodeError(error);
       }
     });
+    // configure() 同步抛出时也能由 stopDecoder 关闭此实例。
+    decoder = instance;
     instance.configure({
       codec: avc.codec,
       description: avc.description,
       optimizeForLatency: true
     });
-    decoder = instance;
   };
 
-  const configureDecoder = (payload: Uint8Array) => {
-    const avc = avcConfigFromAnnexB(payload);
-    if (!avc) return;
-    lastConfig = avc;
-    createDecoder(avc);
+  const decodeBytes = (data: string) => {
+    const start = now();
+    const bytes = base64ToBytes(data);
+    base64DecodeMsTotal += now() - start;
+    return bytes;
   };
-
-  const handleFrame = (payload: Uint8Array, isKey: boolean, pts: number) => {
-    // 解码器崩溃关闭后：用缓存 config 在关键帧处自动重建，无需手动重连。
-    if (!decoder && isKey && lastConfig) createDecoder(lastConfig);
-    if (!decoder || decoder.state !== "configured") return;
-    if (waitingForKey) {
-      if (!isKey) return;
-      waitingForKey = false;
+  const handleFrame = (packet: NativeH264Packet) => {
+    // 不单独丢弃 delta（它可能是后续帧的参考）。积压时放弃整个旧参考链，
+    // 只在收到关键帧时用缓存的 SPS/PPS 重建；等待期间无需做 base64/AVCC 转换。
+    if (decoder && decoder.decodeQueueSize >= MAX_DECODE_QUEUE) {
+      queueResets += 1;
+      stopDecoder();
+    }
+    if (!decoder) {
+      if (!packet.key || !lastConfig) return;
+      createDecoder(lastConfig);
     }
     const chunk = new EncodedVideoChunkCtor({
-      type: isKey ? "key" : "delta",
-      timestamp: pts,
-      data: toLengthPrefixed(payload)
+      type: packet.key ? "key" : "delta",
+      timestamp: packet.pts,
+      data: toLengthPrefixed(decodeBytes(packet.data))
     });
     decoder.decode(chunk);
     if (typeof decoder.decodeQueueSize === "number") {
@@ -359,15 +422,26 @@ export async function attachNativeVideo(
     }
   };
 
-  const unlistenPacket = await listen<NativeH264Packet>(KIND_CONFIG, ({ payload }) => {
-    if (disposed || !acceptsMirrorEvent(requestId, payload)) return;
-    const decodeStart = now();
-    const bytes = base64ToBytes(payload.data);
-    base64DecodeMsTotal += now() - decodeStart;
+  const unlistenPacket = await listen<NativeH264Packet>(PACKET_EVENT, ({ payload }) => {
+    if (disposed || failed || !acceptsMirrorEvent(requestId, payload)) return;
     packetsReceived += 1;
     packetsSinceTick += 1;
-    if (payload.config) configureDecoder(bytes);
-    else handleFrame(bytes, payload.key, payload.pts);
+    try {
+      if (payload.config) {
+        stopDecoder();
+        lastConfig = null;
+        lastConfig = avcConfigFromAnnexB(decodeBytes(payload.data));
+        if (!lastConfig) throw new Error("无效的 AVC SPS/PPS");
+        // 新流配置也可能更换色彩范围，例如旋转后编码器重建。
+        colorRange = "unknown";
+        canvas.style.filter = "";
+      } else {
+        trackActiveInput(now());
+        if (!failed) handleFrame(payload);
+      }
+    } catch (error) {
+      onDecodeError(error);
+    }
   });
   let unlistenStats: () => void;
   try {
@@ -386,21 +460,19 @@ export async function attachNativeVideo(
 
   let lastTick = now();
   const diagTimer = window.setInterval(() => {
+    if (failed) return;
     const tick = now();
     emitDiagnostics(tick - lastTick);
     lastTick = tick;
   }, 1000);
 
   return () => {
+    if (disposed) return;
     disposed = true;
     window.clearInterval(diagTimer);
-    if (pendingFrame) {
-      pendingFrame.close?.();
-      pendingFrame = null;
-    }
+    stopDecoder();
     unlistenPacket();
     unlistenStats();
-    stopDecoder();
     canvas.style.filter = "";
   };
 }

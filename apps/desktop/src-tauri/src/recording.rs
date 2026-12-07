@@ -343,7 +343,7 @@ pub fn device_console_recording_support(serial: String) -> Result<bool, String> 
     if screenrecord_on_path(&serial)? {
         return Ok(true);
     }
-    Ok(crate::media::scrcpy_exe().is_ok())
+    Ok(crate::scrcpy_tools::scrcpy_exe().is_ok())
 }
 
 /// Record the device screen for up to `seconds` (bounded to 1..=180) into the
@@ -520,7 +520,7 @@ async fn record_screen_via_scrcpy(
     seconds: u64,
     dir: &Path,
 ) -> Result<RecordingView, String> {
-    let exe = crate::media::scrcpy_exe().map_err(|e| {
+    let exe = crate::scrcpy_tools::scrcpy_exe().map_err(|e| {
         format!("device lacks screenrecord and the bundled scrcpy is unavailable: {e}")
     })?;
     let seconds = seconds.max(SCRCPY_MIN_SECONDS);

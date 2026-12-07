@@ -1,5 +1,5 @@
-import { useEffect, useReducer, useRef, useState, type CSSProperties, type Dispatch, type MouseEvent } from "react";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type Dispatch, type MouseEvent } from "react";
+import { getCurrentWindow, LogicalSize, PhysicalSize } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { DeviceList } from "./features/devices/DeviceList";
 import { Inspector } from "./features/inspector/Inspector";
@@ -15,12 +15,22 @@ function CompactDevicePicker({ state, dispatch }: { state: ConsoleState; dispatc
   const [devices, setDevices] = useState<DiscoveredDeviceView[]>([]);
   useEffect(() => {
     let cancelled = false;
-    const load = () => listDevices()
-      .then(found => { if (!cancelled) setDevices(found); })
-      .catch(() => { /* 忽略枚举失败，保留下拉 */ });
-    load();
-    const timer = window.setInterval(load, 3000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    let timer = 0;
+    const load = async () => {
+      try {
+        const found = await listDevices();
+        if (!cancelled) setDevices(previous => previous.length === found.length
+          && previous.every((device, i) => device.serial === found[i].serial
+            && device.state === found[i].state && device.usable === found[i].usable)
+          ? previous : found);
+      } catch {
+        // 保留上次结果，下次轮询再试。
+      } finally {
+        if (!cancelled) timer = window.setTimeout(load, 3000);
+      }
+    };
+    void load();
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, []);
   const selected = devices.find(d => d.serial === state.selectedSerial);
   const connected = !!selected && selected.usable;
@@ -59,6 +69,12 @@ const FALLBACK_STATUS: AppStatus = {
 
 const appWindow = getCurrentWindow();
 
+interface VideoOnlyCapture {
+  restoreSize: PhysicalSize;
+  serial: string | null;
+  aspect: number;
+}
+
 const startTitlebarDrag = (event: MouseEvent<HTMLElement>) => {
   const target = event.target as HTMLElement;
   if (target.closest("button, select, input, a")) return;
@@ -78,10 +94,19 @@ const toggleMaximizeFromTitlebar = (event: MouseEvent<HTMLElement>) => {
 export default function App() {
   const [state, dispatch] = useReducer(consoleReducer, initialState);
   const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
-  // WebView2 冷启动期间点击无法进入 DOM；首屏挂载后先显示加载提示，
-  // 状态读取完成且至少 600ms 再撤掉，避免用户对着未就绪的界面操作。
+  // 启动提示只在读状态时显示，不以固定延时阻塞已就绪的界面。
   const [booting, setBooting] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
+  const [videoOnly, setVideoOnly] = useState<VideoOnlyCapture | null>(null);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const [captureError, setCaptureError] = useState("");
+  const captureLauncher = useRef<HTMLButtonElement>(null);
+  const captureInFlight = useRef(false);
+  const restoreCaptureFocus = useRef(false);
+  const captureRef = useRef<VideoOnlyCapture | null>(null);
+  const compactLayoutKey = useRef("");
+  const captureSourceRef = useRef(state);
+  captureSourceRef.current = state;
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches
   );
@@ -131,14 +156,121 @@ export default function App() {
     return () => { cancelled = true; };
   }, [state.selectedSerial]);
 
+  // Use the existing frameless top-level window as the selector target. Changing
+  // its client size and chrome leaves the stream, renderer and canvas mounted.
+  const captureWindowOwned = () => captureInFlight.current || captureRef.current !== null;
+  const enterVideoOnly = async () => {
+    const { viewMode, selectedSerial, videoAspect } = state;
+    if (booting || viewMode !== "compact" || !videoAspect || !Number.isFinite(videoAspect)
+      || videoAspect <= 0 || captureWindowOwned()) return;
+    const sourceIsCurrent = () => {
+      const current = captureSourceRef.current;
+      return current.viewMode === "compact" && current.selectedSerial === selectedSerial
+        && current.videoAspect === videoAspect;
+    };
+    captureInFlight.current = true;
+    setCaptureBusy(true);
+    setCaptureError("");
+    try {
+      if (await appWindow.isMaximized()) {
+        setCaptureError("无法进入纯画面模式 · 请先还原最大化窗口");
+        return;
+      }
+      const restoreSize = await appWindow.innerSize();
+      if (!sourceIsCurrent()) return;
+      const stage = document.querySelector(".dc-mirror-space")?.getBoundingClientRect();
+      if (!stage || stage.width <= 0 || stage.height <= 0) throw new Error("video area unavailable");
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.max(1, Math.round(Math.min(stage.width, stage.height * videoAspect) * dpr));
+      const height = Math.max(1, Math.round(Math.min(stage.height, stage.width / videoAspect) * dpr));
+      await appWindow.setSize(new PhysicalSize(width, height));
+      try {
+        const resized = await appWindow.innerSize();
+        if (Math.abs(resized.width - width) > 1 || Math.abs(resized.height - height) > 1) {
+          throw new Error("window did not fit the selected video size");
+        }
+        if (!sourceIsCurrent()) return;
+        const next = { restoreSize, serial: selectedSerial, aspect: videoAspect };
+        captureRef.current = next;
+        setVideoOnly(next);
+      } finally {
+        if (!captureRef.current) await appWindow.setSize(restoreSize);
+      }
+    } catch {
+      setCaptureError("无法调整窗口以进入纯画面模式 · 请重试");
+    } finally {
+      captureInFlight.current = false;
+      setCaptureBusy(false);
+    }
+  };
+
+  const leaveVideoOnly = useCallback(async () => {
+    const capture = captureRef.current;
+    if (!capture || captureInFlight.current) return;
+    captureInFlight.current = true;
+    setCaptureBusy(true);
+    // Restore the controls even if the OS rejects the old window size.
+    captureRef.current = null;
+    restoreCaptureFocus.current = true;
+    setVideoOnly(null);
+    try {
+      await appWindow.setSize(capture.restoreSize);
+    } catch {
+      setCaptureError("无法还原窗口尺寸 · 可手动调整窗口");
+    } finally {
+      captureInFlight.current = false;
+      setCaptureBusy(false);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!videoOnly && !captureBusy && restoreCaptureFocus.current) {
+      restoreCaptureFocus.current = false;
+      const button = captureLauncher.current;
+      const focusTarget = button && !button.disabled
+        ? button : document.querySelector<HTMLElement>(".dc-view-toggle:not(:disabled)");
+      focusTarget?.focus({ preventScroll: true });
+    }
+  }, [videoOnly, captureBusy]);
+
+  // A disconnected/replaced stream or a changed aspect is no longer the frame
+  // this window was fitted to. Return to normal rather than capturing blanks/bars.
+  useEffect(() => {
+    if (videoOnly && (state.viewMode !== "compact" || state.selectedSerial !== videoOnly.serial
+      || state.videoAspect !== videoOnly.aspect)) {
+      void leaveVideoOnly();
+    }
+  }, [videoOnly, state.viewMode, state.selectedSerial, state.videoAspect, leaveVideoOnly]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (captureRef.current && (event.key === "Escape" || event.key === "F10")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void leaveVideoOnly();
+      } else if (event.key === "F10" && !booting && state.viewMode === "compact" && state.videoAspect) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void enterVideoOnly();
+      }
+    };
+    // Capture phase: Escape/F10 are local, not Android input via MirrorPanel.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  });
+
   // 切换界面模式时调整窗口尺寸：精简版收窄贴合投屏画面（纯视频 + 右侧操作栏），完整版恢复宽窗口。
   // chrome 尺寸用设计定值（标题栏 38 / 操作栏 46，精简版 mirror-space 无 padding），不量 DOM、
   // 不等待渲染，dispatch 切布局的同时就 setSize，窗口与布局同步变化。
   const fitWindowForMode = async (toCompact: boolean, railHidden: boolean) => {
+    if (captureWindowOwned()) return;
     const win = appWindow;
     try {
-      if (await win.isMaximized()) await win.unmaximize();
+      if (await win.isMaximized() && !captureWindowOwned()) await win.unmaximize();
     } catch { /* 状态查询失败不阻塞后续 */ }
+    if (captureWindowOwned()) return;
 
     if (!toCompact) {
       // 完整版：窗口被压窄则拉宽到能容纳三栏。
@@ -182,8 +314,11 @@ export default function App() {
   // 不再依赖前端矩形推送（错位无窗口期）。zoom≠1（画面带 transform，后端
   // 无法复算）或非精简模式时关闭，退回前端推送。
   useEffect(() => {
+    if (status.liveMirrorSupported === false) return;
+    let raf: number | null = null;
     const apply = () => {
-      const enabled = state.viewMode === "compact" && state.zoom === 1;
+      raf = null;
+      const enabled = state.viewMode === "compact" && (videoOnly !== null || state.zoom === 1);
       const dpr = window.devicePixelRatio || 1;
       const bar = document.querySelector(".dc-systembar");
       const rail = document.querySelector(".dc-compact-rail");
@@ -193,27 +328,37 @@ export default function App() {
         fb && getComputedStyle(fb).display !== "none"
           ? Math.round(fb.getBoundingClientRect().height * dpr)
           : 0;
-      const titlebarH = Math.round((bar?.getBoundingClientRect().height ?? 38) * dpr);
-      const railW = Math.round((rail?.getBoundingClientRect().width ?? 0) * dpr);
-      void setCompactLayout(enabled, titlebarH, railW, footerH);
+      const titlebarH = videoOnly ? 0 : Math.round((bar?.getBoundingClientRect().height ?? 38) * dpr);
+      const railW = videoOnly ? 0 : Math.round((rail?.getBoundingClientRect().width ?? 0) * dpr);
+      const footer = videoOnly ? 0 : footerH;
+      const key = enabled ? `${titlebarH}:${railW}:${footer}` : "disabled";
+      if (key !== compactLayoutKey.current) {
+        compactLayoutKey.current = key;
+        void setCompactLayout(enabled, titlebarH, railW, footer).then(applied => {
+          if (!applied && compactLayoutKey.current === key) compactLayoutKey.current = "";
+        });
+      }
     };
-    // rAF 后测量：操作栏展开/收起的 DOM 变化已提交；resize 时重测覆盖 DPI 变化。
-    const raf = window.requestAnimationFrame(apply);
-    window.addEventListener("resize", apply);
+    // 同一帧多个 resize 合并为一次几何读取；DPI 跨屏后会按新的倍率重测。
+    const schedule = () => {
+      if (raf === null) raf = window.requestAnimationFrame(apply);
+    };
+    schedule();
+    window.addEventListener("resize", schedule);
     return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener("resize", apply);
+      if (raf !== null) window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", schedule);
     };
-  }, [state.viewMode, state.compactRailHidden, state.zoom, state.scale]);
+  }, [state.viewMode, state.compactRailHidden, state.zoom, state.scale, videoOnly, status.liveMirrorSupported]);
 
   useEffect(() => {
     let cancelled = false;
-    const started = performance.now();
+    const timeout = window.setTimeout(() => {
+      if (!cancelled) setBooting(false);
+    }, 2000);
     const finishBoot = () => {
-      const wait = Math.max(0, 600 - (performance.now() - started));
-      window.setTimeout(() => {
-        if (!cancelled) setBooting(false);
-      }, wait);
+      window.clearTimeout(timeout);
+      if (!cancelled) setBooting(false);
     };
     readAppStatus()
       .then(value => {
@@ -223,6 +368,7 @@ export default function App() {
       .catch(finishBoot);
     return () => {
       cancelled = true;
+      window.clearTimeout(timeout);
     };
   }, []);
 
@@ -242,9 +388,10 @@ export default function App() {
       data-contrast={state.contrast ? "true" : "false"}
       data-motion={state.motion ? "reduce" : "normal"}
       data-view-mode={state.viewMode}
-      style={{ zoom: state.scale / 100 }}
+      data-video-only={videoOnly ? "true" : undefined}
+      style={{ zoom: videoOnly ? 1 : state.scale / 100 }}
     >
-      <div className="dc-systembar" onMouseDown={startTitlebarDrag} onDoubleClick={toggleMaximizeFromTitlebar} title="双击最大化 / 还原">
+      <div className="dc-systembar" hidden={videoOnly !== null} onMouseDown={startTitlebarDrag} onDoubleClick={toggleMaximizeFromTitlebar} title="双击最大化 / 还原">
         <div className="dc-brand">
           <span className="dc-lights" aria-hidden="true"><i /><i /><i /></span>
           <span aria-hidden="true">▦</span>
@@ -258,11 +405,27 @@ export default function App() {
         <div className="dc-platform">
           {compact && (
             <button
+              ref={captureLauncher}
+              type="button"
+              className="dc-view-toggle"
+              aria-label="纯画面截图模式"
+              aria-description={captureError || "Ctrl+Shift+S 直接保存并复制原图"}
+              aria-keyshortcuts="F10"
+              title={captureError || "纯画面截图（F10，Esc 退出）· Ctrl+Shift+S 保存并复制原图"}
+              disabled={booting || captureBusy || !state.videoAspect}
+              onClick={() => void enterVideoOnly()}
+            >
+              <Icon name="camera" />
+            </button>
+          )}
+          {compact && (
+            <button
               type="button"
               className="dc-view-toggle"
               aria-label={state.compactRailHidden ? "展开操作栏" : "收起操作栏"}
               aria-pressed={!state.compactRailHidden}
               title={state.compactRailHidden ? "展开右侧操作栏" : "收起右侧操作栏"}
+              disabled={captureBusy}
               onClick={() => dispatch({ type: "toggle-compact-rail" })}
             >
               <Icon name="inspector" />
@@ -273,10 +436,11 @@ export default function App() {
             className="dc-view-toggle"
             aria-label={compact ? "切换到完整模式" : "切换到精简模式"}
             title={compact ? "切换到完整模式（三栏）" : "切换到精简模式（仅投屏 + 操作栏）"}
+            disabled={captureBusy}
             onClick={() => {
               const toCompact = state.viewMode === "full";
               dispatch({ type: "toggle-view" });
-              void fitWindowForMode(toCompact, state.compactRailHidden);
+              if (!toCompact) void fitWindowForMode(false, state.compactRailHidden);
             }}
           >
             <Icon name={compact ? "apps" : "phone"} />
@@ -289,12 +453,24 @@ export default function App() {
         </div>
       </div>
 
+      {videoOnly && (
+        <button
+          className="dc-exit-video-only"
+          type="button"
+          aria-label="退出纯画面截图模式"
+          aria-keyshortcuts="Escape"
+          onClick={() => void leaveVideoOnly()}
+        >
+          退出纯画面（Esc）
+        </button>
+      )}
       <div
         className={workspaceClass}
         style={sidebarWidth ? ({ "--dc-sidebar-width": `${sidebarWidth}px` } as CSSProperties) : undefined}
       >
         <DeviceList state={state} dispatch={dispatch} onResizeStart={handleResizeStart} />
-        <MirrorPanel state={state} dispatch={dispatch} />
+        <MirrorPanel state={state} dispatch={dispatch} videoOnly={videoOnly !== null}
+          liveMirrorSupported={status.liveMirrorSupported} />
         <Inspector state={state} dispatch={dispatch} />
       </div>
 

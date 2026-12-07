@@ -1,6 +1,8 @@
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
@@ -32,11 +34,13 @@ fn validate_serial(serial: &str) -> Result<(), String> {
 }
 
 fn timestamp_name() -> String {
-    let secs = std::time::SystemTime::now()
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
-    format!("screenshot-{secs}.png")
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("screenshot-{nanos}-{}-{sequence}.png", std::process::id())
 }
 
 /// 把 PNG 原始字节放进 Windows 剪贴板（注册 "PNG" 格式）。
@@ -109,8 +113,16 @@ pub fn capture_screenshot_to(dir: &std::path::Path, serial: &str, copy_clipboard
     let dir = dir.join("screenshots");
     fs::create_dir_all(&dir).map_err(|error| format!("cannot create screenshot dir: {error}"))?;
     let path: PathBuf = dir.join(timestamp_name());
-    fs::write(&path, &output.stdout)
-        .map_err(|error| format!("cannot write screenshot: {error}"))?;
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("cannot create screenshot: {error}"))?;
+    if let Err(error) = file.write_all(&output.stdout) {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(format!("cannot write screenshot: {error}"));
+    }
 
     // 用户主动截图时把 PNG 顺手复制到剪贴板；MCP 自动化截图传 false，不动剪贴板。
     #[cfg(windows)]
@@ -119,6 +131,8 @@ pub fn capture_screenshot_to(dir: &std::path::Path, serial: &str, copy_clipboard
             eprintln!("screenshot: copy to clipboard failed: {error}");
         }
     }
+    #[cfg(not(windows))]
+    let _ = copy_clipboard;
 
     let bytes = output.stdout.len() as u64;
     eprintln!(
@@ -135,7 +149,7 @@ pub fn capture_screenshot_to(dir: &std::path::Path, serial: &str, copy_clipboard
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn device_console_capture_screenshot(
     app: tauri::AppHandle,
     serial: String,
@@ -158,10 +172,19 @@ pub fn device_console_reveal_in_folder(path: String) -> Result<(), String> {
             .map_err(|error| format!("failed to reveal in folder: {error}"))?;
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(std::path::Path::new(&path).canonicalize().map_err(|e| e.to_string())?)
+            .spawn()
+            .map_err(|error| format!("failed to reveal in Finder: {error}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = path;
-        Err("reveal in folder is only supported on Windows".to_string())
+        Err("reveal in folder is not supported on this host".to_string())
     }
 }
 
@@ -179,5 +202,11 @@ mod tests {
     fn screenshot_name_has_png_extension() {
         assert!(timestamp_name().ends_with(".png"));
         assert!(timestamp_name().starts_with("screenshot-"));
+    }
+
+    #[test]
+    fn rapid_screenshots_have_distinct_artifact_names() {
+        let names: std::collections::HashSet<_> = (0..512).map(|_| timestamp_name()).collect();
+        assert_eq!(names.len(), 512);
     }
 }
