@@ -1244,8 +1244,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
         )}
       </div>
 
-      {compact && !videoOnly && !state.compactRailHidden && (
-        <aside className="dc-compact-rail" aria-label="设备操作">
+      {compact && !state.compactRailHidden && (
+        <aside className="dc-compact-rail" aria-label="设备操作" hidden={videoOnly}>
           {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice)}
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("back", "返回键", () => void tapKey(4, "返回键"))}
@@ -1270,6 +1270,15 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
           {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
           {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"))}
           <span className="dc-rail-sep" aria-hidden="true" />
+          <button
+            type="button"
+            aria-label="截图"
+            aria-keyshortcuts="Control+Shift+S"
+            title="保存并复制原图（Ctrl+Shift+S）· F10 进入纯画面"
+            onClick={() => void handleCapture()}
+          >
+            <Icon name="camera" />
+          </button>
           {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("chevronRight", "收起操作栏", () => dispatch({ type: "toggle-compact-rail" }))}

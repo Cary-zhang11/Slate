@@ -957,6 +957,23 @@ body.dc-composition-video {
   clip-path: inset(50%);
   pointer-events: none;
 }
+.dc-video-only-error {
+  position: absolute;
+  z-index: 22;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--dc-ink);
+  color: var(--dc-paper);
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+}
 
 /* 挖洞同步改直角：默认洞的 SVG mask 带 21px 圆角（配合手机框），去框后必须改直角，否则视频四角仍被裁圆。 */
 body.dc-composition-video:has(.dc-demo[data-view-mode="compact"]) {

@@ -95,7 +95,8 @@ test("compact video-only capture reuses the displayed stream and restores normal
             throw Error(message);
           };
           const isCapture = () => document.querySelector(".dc-demo")?.dataset.videoOnly === "true";
-          const button = () => read("纯画面截图模式");
+          const railScreenshot = () => document.querySelector('.dc-compact-rail [aria-label="截图"]');
+          const videoOnlyError = () => document.querySelector(".dc-video-only-error")?.textContent ?? "";
           const canvas = () => document.querySelector(".dc-screen canvas");
           const commands = (name) => calls.filter(([cmd]) => cmd === name);
           const run = async () => {
@@ -111,16 +112,21 @@ test("compact video-only capture reuses the displayed stream and restores normal
               renderFrameIntervalP95Ms: 0, decoderQueueDelayP95Ms: 0, uiPresenterLockWaitP95Ms: 0
             });
             read("切换到精简模式").click();
-            await wait(() => button() && !button().disabled, "capture launcher missing with the rail hidden");
+            await wait(() => read("展开操作栏") && !read("展开操作栏").disabled, "compact mode did not open");
             check(visible(".dc-systembar") && !visible(".dc-compact-rail") && !isCapture(), "normal compact default changed");
+            check(!read("纯画面截图模式") && !document.querySelector('.dc-systembar [aria-label="截图"]'),
+              "compact titlebar still has a second capture button");
             check(visible("[data-mirror-diagnostics]"), "fixture did not present diagnostics before capture");
             const streamCanvas = canvas();
             const ctx = streamCanvas.getContext("2d");
             ctx.fillStyle = "#ff0000";
             ctx.fillRect(0, 0, streamCanvas.width, streamCanvas.height);
             const normalSize = { ...size };
-            button().click();
-            await wait(isCapture, "click did not enter capture mode");
+            const railToggle = read("展开操作栏");
+            railToggle.focus();
+            press("F10");
+            await wait(isCapture, "F10 did not enter capture mode with the rail hidden");
+            check(commands("device_console_capture_screenshot").length === 0, "F10 unexpectedly took an original screenshot");
             for (const selector of [".dc-systembar", ".dc-compact-rail", ".dc-feedback", ".dc-screen [data-mirror-diagnostics]"]) {
               check(!visible(selector), "capture still shows " + selector);
             }
@@ -131,21 +137,25 @@ test("compact video-only capture reuses the displayed stream and restores normal
             check(Math.abs(size.width - size.height / 2) <= 1, "capture size does not fit the stream aspect");
             check(canvas() === streamCanvas && ctx.getImageData(0, 0, 1, 1).data[0] === 255, "original canvas/frame was replaced");
             press("Escape");
-            await wait(() => !isCapture() && document.activeElement === button(), "Escape did not restore title/focus");
+            await wait(() => !isCapture() && document.activeElement === railToggle, "Escape did not restore title/focus");
             check(size.width === normalSize.width && size.height === normalSize.height, "normal window size was not restored");
             check(visible(".dc-systembar") && !visible(".dc-compact-rail"), "hidden rail state was lost");
             read("展开操作栏").click();
             await wait(() => visible(".dc-compact-rail"), "rail could not be opened");
-            check(!visible('.dc-compact-rail [aria-label="截图"]'), "compact rail duplicates the titlebar capture button");
+            check(railScreenshot(), "the original screenshot button was removed from the rail");
             const stage = document.querySelector(".dc-screen");
             const originalSize = { ...size };
+            railScreenshot().click();
+            await wait(() => commands("device_console_capture_screenshot").length === 1, "rail screenshot did not directly capture the phone");
+            check(commands("device_console_capture_screenshot")[0][1].serial === "synthetic", "rail screenshot did not target the displayed device");
             stage.dispatchEvent(new KeyboardEvent("keydown", {
               key: "S", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true
             }));
-            await wait(() => commands("device_console_capture_screenshot").length === 1, "original capture shortcut did not run");
-            check(commands("device_console_capture_screenshot")[0][1].serial === "synthetic", "screenshot did not target the displayed device");
+            await wait(() => commands("device_console_capture_screenshot").length === 2, "original capture shortcut did not run");
+            check(commands("device_console_capture_screenshot")[1][1].serial === "synthetic", "shortcut did not target the displayed device");
             check(!isCapture() && size.width === originalSize.width && size.height === originalSize.height,
               "original capture unexpectedly resized the window");
+            railScreenshot().focus();
             press("F10");
             await wait(isCapture, "keyboard shortcut did not enter capture mode");
             check(!visible(".dc-compact-rail"), "previously open rail leaked into capture");
@@ -153,24 +163,26 @@ test("compact video-only capture reuses the displayed stream and restores normal
             exit.focus();
             check(document.activeElement === exit, "capture exit is not keyboard focusable");
             exit.click();
-            await wait(() => !isCapture() && visible(".dc-compact-rail"), "exit button did not restore rail");
+            await wait(() => !isCapture() && visible(".dc-compact-rail") && document.activeElement === railScreenshot(),
+              "exit button did not restore rail and focus");
             const beforeClampedResize = { ...size };
             clampResize = true;
-            button().click();
-            await wait(() => button()?.title.includes("无法"), "accepted but clamped resize was not rejected");
+            press("F10");
+            await wait(() => videoOnlyError().includes("无法"), "accepted but clamped resize was not rejected");
             check(!isCapture() && visible(".dc-systembar"), "clamped resize hid the controls");
             check(size.width === beforeClampedResize.width && size.height === beforeClampedResize.height, "clamped resize did not roll back geometry");
             maximized = true;
-            button().click();
-            await wait(() => button()?.title.includes("最大化"), "maximized window did not provide a recovery indication");
+            press("F10");
+            await wait(() => videoOnlyError().includes("最大化"), "maximized window did not provide a recovery indication");
             check(visible(".dc-systembar") && !isCapture(), "maximized window should remain normal");
             maximized = false;
             failResize = true;
-            button().click();
-            await wait(() => button()?.title.includes("无法调整"), "failed resize did not provide a recovery indication");
+            press("F10");
+            await wait(() => videoOnlyError().includes("无法调整"), "failed resize did not provide a recovery indication");
             check(!isCapture() && visible(".dc-systembar"), "failed resize left the user without controls");
-            button().click();
+            press("F10");
             await wait(isCapture, "retry after failed resize did not enter capture");
+            check(!visible(".dc-video-only-error"), "an old error would obscure the capture");
             check(commands("device_console_start_native_scrcpy").length === 1, "capture restarted the stream");
             check(commands("device_console_stop_native_scrcpy").length === 0, "capture stopped the stream");
             check(commands("device_console_create_video_surface").length === 0, "default Web capture opened a popup");

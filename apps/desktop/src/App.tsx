@@ -100,7 +100,7 @@ export default function App() {
   const [videoOnly, setVideoOnly] = useState<VideoOnlyCapture | null>(null);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureError, setCaptureError] = useState("");
-  const captureLauncher = useRef<HTMLButtonElement>(null);
+  const capturePreviousFocus = useRef<HTMLElement | null>(null);
   const captureInFlight = useRef(false);
   const restoreCaptureFocus = useRef(false);
   const captureRef = useRef<VideoOnlyCapture | null>(null);
@@ -168,6 +168,7 @@ export default function App() {
       return current.viewMode === "compact" && current.selectedSerial === selectedSerial
         && current.videoAspect === videoAspect;
     };
+    const activeElement = document.activeElement;
     captureInFlight.current = true;
     setCaptureBusy(true);
     setCaptureError("");
@@ -191,6 +192,7 @@ export default function App() {
         }
         if (!sourceIsCurrent()) return;
         const next = { restoreSize, serial: selectedSerial, aspect: videoAspect };
+        capturePreviousFocus.current = activeElement instanceof HTMLElement ? activeElement : null;
         captureRef.current = next;
         setVideoOnly(next);
       } finally {
@@ -226,12 +228,20 @@ export default function App() {
   useLayoutEffect(() => {
     if (!videoOnly && !captureBusy && restoreCaptureFocus.current) {
       restoreCaptureFocus.current = false;
-      const button = captureLauncher.current;
-      const focusTarget = button && !button.disabled
-        ? button : document.querySelector<HTMLElement>(".dc-view-toggle:not(:disabled)");
+      const previous = capturePreviousFocus.current;
+      capturePreviousFocus.current = null;
+      const focusTarget = previous && previous !== document.body && previous.isConnected
+        && previous.getClientRects().length > 0
+        ? previous : document.querySelector<HTMLElement>(".dc-view-toggle:not(:disabled)");
       focusTarget?.focus({ preventScroll: true });
     }
   }, [videoOnly, captureBusy]);
+
+  useEffect(() => {
+    if (!captureError) return;
+    const timer = window.setTimeout(() => setCaptureError(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [captureError]);
 
   // A disconnected/replaced stream or a changed aspect is no longer the frame
   // this window was fitted to. Return to normal rather than capturing blanks/bars.
@@ -405,26 +415,11 @@ export default function App() {
         <div className="dc-platform">
           {compact && (
             <button
-              ref={captureLauncher}
-              type="button"
-              className="dc-view-toggle"
-              aria-label="纯画面截图模式"
-              aria-description={captureError || "Ctrl+Shift+S 直接保存并复制原图"}
-              aria-keyshortcuts="F10"
-              title={captureError || "纯画面截图（F10，Esc 退出）· Ctrl+Shift+S 保存并复制原图"}
-              disabled={booting || captureBusy || !state.videoAspect}
-              onClick={() => void enterVideoOnly()}
-            >
-              <Icon name="camera" />
-            </button>
-          )}
-          {compact && (
-            <button
               type="button"
               className="dc-view-toggle"
               aria-label={state.compactRailHidden ? "展开操作栏" : "收起操作栏"}
               aria-pressed={!state.compactRailHidden}
-              title={state.compactRailHidden ? "展开右侧操作栏" : "收起右侧操作栏"}
+              title={`${state.compactRailHidden ? "展开" : "收起"}右侧操作栏 · F10 进入纯画面`}
               disabled={captureBusy}
               onClick={() => dispatch({ type: "toggle-compact-rail" })}
             >
@@ -453,6 +448,9 @@ export default function App() {
         </div>
       </div>
 
+      {compact && !videoOnly && captureError && (
+        <div className="dc-video-only-error" role="status">{captureError}</div>
+      )}
       {videoOnly && (
         <button
           className="dc-exit-video-only"
