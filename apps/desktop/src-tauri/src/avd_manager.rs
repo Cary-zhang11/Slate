@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, TcpListener};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -65,8 +65,39 @@ fn command_no_window(command: &mut Command) {
     command.creation_flags(0x0800_0000);
 }
 
-fn headless_args<'a>(name: &'a str, port: &'a str) -> [&'a str; 5] {
-    ["-avd", name, "-no-window", "-port", port]
+fn headless_args<'a>(name: &'a str, port: &'a str, skip_adb_auth: bool) -> Vec<&'a str> {
+    let mut args = vec!["-avd", name, "-no-window", "-port", port];
+    if skip_adb_auth {
+        args.push("-skip-adb-auth");
+    }
+    args
+}
+
+fn supports_skip_adb_auth(emulator: &Path) -> bool {
+    let mut command = Command::new(emulator);
+    command
+        .arg("-help-skip-adb-auth")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command_no_window(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 fn emulator_serial(port: u16) -> String {
@@ -360,6 +391,10 @@ pub fn device_console_start_avd(
     name: String,
 ) -> Result<AvdStartResult, String> {
     validate_avd_name(&name)?;
+    let emulator = emulator_path()?;
+    // Probe before taking the launch lock. Older SDKs keep their normal auth
+    // flow rather than rejecting an unknown option at startup.
+    let skip_adb_auth = supports_skip_adb_auth(&emulator);
     let deadline = Instant::now() + Duration::from_secs(3);
     // Start ADB discovery before the emulator claims its explicit port.
     let devices = adb_devices(deadline)?;
@@ -397,9 +432,9 @@ pub fn device_console_start_avd(
         TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
     })
     .ok_or("no free emulator console/ADB port pair in 5554–5585")?;
-    let mut command = Command::new(emulator_path()?);
+    let mut command = Command::new(emulator);
     command
-        .args(headless_args(&name, &port.to_string()))
+        .args(headless_args(&name, &port.to_string(), skip_adb_auth))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

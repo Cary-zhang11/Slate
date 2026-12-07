@@ -41,12 +41,15 @@ export function observeAvdLaunch(
   avds: AvdInfo[] | null,
   devices: DiscoveredDeviceView[] | null,
   now: number
-): "waiting" | "ready" | "exited" | "timeout" {
+): "waiting" | "ready" | "exited" | "timeout" | "unauthorized" {
   if (now >= watch.deadline) return "timeout";
   if (!avds) return "waiting";
   const target = avds.find(avd => avd.ownedByUs && avd.name === watch.name
     && avd.serial === watch.serial && avd.launchId === watch.launchId);
   if (!target) return "exited";
+  if (devices?.some(device => device.serial === watch.serial && device.state === "unauthorized")) {
+    return "unauthorized";
+  }
   return devices && avdDeviceSerial(target, devices) ? "ready" : "waiting";
 }
 

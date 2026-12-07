@@ -27,6 +27,8 @@ interface BootWatch extends AvdLaunchWatch {
   selectionRevision: number;
 }
 
+const avdAuthHint = "请停止后重试；若仍未授权，可在 Android Studio 的模拟器窗口内确认调试。";
+
 export function DeviceList({ state, dispatch, onResizeStart }: Props) {
   const [discovery, setDiscovery] = useState<Discovery>({
     scan: 0, devices: [], avds: [], deviceError: "", avdError: ""
@@ -39,6 +41,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
   const scanning = useRef(false);
   const lastSelectionScan = useRef(0);
   const selectionRevision = useRef(0);
+  const reportedUnauthorizedLaunch = useRef<number | null>(null);
 
   const refresh = useCallback(async (silent = true) => {
     if (!silent) setRefreshing(true);
@@ -78,7 +81,9 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
       setBootWatch(null);
       dispatch({
         type: "feedback",
-        value: `模拟器 ${bootWatch.name} 尚未就绪 · 冷启动可能较慢，可稍后从设备列表选中`
+        value: reportedUnauthorizedLaunch.current === bootWatch.launchId
+          ? `模拟器 ${bootWatch.name} 等待 ADB 授权超时 · ${avdAuthHint}`
+          : `模拟器 ${bootWatch.name} 尚未就绪 · 冷启动可能较慢，可稍后从设备列表选中`
       });
     }, Math.max(0, bootWatch.deadline - Date.now()));
     return () => window.clearTimeout(timeout);
@@ -100,6 +105,14 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
       } else if (status === "exited") {
         setBootWatch(null);
         dispatch({ type: "feedback", value: `模拟器 ${bootWatch.name} 在就绪前退出 · 未切换设备` });
+      } else if (status === "unauthorized" && reportedUnauthorizedLaunch.current !== bootWatch.launchId) {
+        reportedUnauthorizedLaunch.current = bootWatch.launchId;
+        dispatch({ type: "feedback", value: `模拟器 ${bootWatch.name} · ADB 未授权 · ${avdAuthHint}` });
+      } else if (status === "waiting" && !deviceError
+        && reportedUnauthorizedLaunch.current === bootWatch.launchId
+        && devices.some(device => device.serial === bootWatch.serial && device.usable)) {
+        reportedUnauthorizedLaunch.current = null;
+        dispatch({ type: "feedback", value: `模拟器 ${bootWatch.name} · ADB 已连接，等待 Android 启动完成…` });
       }
       return;
     }
@@ -224,6 +237,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
             devices.map(device => {
               const emulator = isEmulatorSerial(device.serial);
               const knownAvd = avds.find(avd => avd.serial === device.serial);
+              const unauthorized = emulator && !deviceError && device.state === "unauthorized";
               const booting = bootWatch?.serial === device.serial
                 || (!!knownAvd?.ownedByUs && (!!avdError || !knownAvd.ready));
               const ready = device.usable && !booting;
@@ -234,6 +248,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
                     className="dc-device"
                     aria-pressed={state.selectedSerial === device.serial}
                     disabled={booting || !!deviceError}
+                    title={unauthorized ? `ADB 未授权 · ${avdAuthHint}` : undefined}
                     onClick={() => selectDevice(device.serial)}
                   >
                     <span className="dc-device-symbol">
@@ -243,17 +258,17 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
                     <span className="dc-device-id">
                       <strong>{device.serial}</strong>
                       <small>
-                        {device.state}
+                        {unauthorized ? "ADB 未授权" : device.state}
                         {emulator
                           ? ` · ${knownAvd && !avdError ? knownAvd.name : "模拟器"}`
                           : ` · ${deviceTransport(device.serial)}`}
-                        {!device.usable && repairHintForState(device.state)
+                        {!unauthorized && !device.usable && repairHintForState(device.state)
                           ? ` · ${repairHintForState(device.state)}`
                           : ""}
                       </small>
                     </span>
                     <span className={`dc-device-version${ready ? "" : " muted"}`}>
-                      {ready ? "可用" : booting ? "等待启动" : "受限"}
+                      {unauthorized ? "待授权" : ready ? "可用" : booting ? "等待启动" : "受限"}
                     </span>
                   </button>
                   {emulator && (
@@ -284,8 +299,11 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
           ) : (
             avds.map(avd => {
               const target = avdError || deviceError ? null : avdDeviceSerial(avd, devices);
+              const unauthorized = !deviceError && devices.some(device =>
+                device.serial === avd.serial && device.state === "unauthorized");
               const description = avd.ownedByUs
-                ? target ? `${target} · 无窗口 · 已就绪` : "无窗口 · 等待 Android 就绪"
+                ? unauthorized ? "ADB 未授权 · 无法投屏"
+                  : target ? `${target} · 无窗口 · 已就绪` : "无窗口 · 等待 Android 就绪"
                 : avd.externalCount > 1
                   ? `外部实例 ${avd.externalCount} 个 · 请按序列号选择`
                   : avd.externalCount === 1
@@ -298,7 +316,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
                     className={target ? "dc-device" : "dc-device dc-device-avd"}
                     disabled={!target}
                     aria-pressed={!!target && state.selectedSerial === target}
-                    title={description}
+                    title={unauthorized ? `${description} · ${avdAuthHint}` : description}
                     onClick={() => { if (target) selectDevice(target); }}
                   >
                     <span className="dc-device-symbol">

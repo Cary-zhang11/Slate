@@ -44,6 +44,15 @@ test("failed discovery is not an exit and the launch deadline needs no discovery
   assert.equal(observeAvdLaunch(launch, [], [], 10), "exited");
 });
 
+test("a tracked AVD waiting for ADB authorization is not still booting", () => {
+  const unauthorized = serial => ({ ...device(serial, false), state: "unauthorized" });
+  const pending = [avd({ ready: false })];
+  assert.equal(observeAvdLaunch(launch, pending, [unauthorized(launch.serial)], 10), "unauthorized");
+  assert.equal(observeAvdLaunch(launch, pending, [unauthorized("emulator-5554")], 10), "waiting");
+  assert.equal(observeAvdLaunch(launch, [avd()], [unauthorized(launch.serial)], 10), "unauthorized");
+  assert.equal(observeAvdLaunch(launch, [avd()], [device(launch.serial)], 11), "ready");
+});
+
 test("generic discovery keeps an existing selection but never defaults to an arbitrary emulator", () => {
   const online = [device("emulator-5554"), device("phone-offline", false), device("phone")];
   assert.equal(defaultDeviceSerial("emulator-5554", online), "emulator-5554");

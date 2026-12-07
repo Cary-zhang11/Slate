@@ -3,8 +3,12 @@ use super::*;
 #[test]
 fn launch_args_are_headless_and_pin_the_console_port() {
     assert_eq!(
-        headless_args("Pixel", "5556"),
+        headless_args("Pixel", "5556", false),
         ["-avd", "Pixel", "-no-window", "-port", "5556"]
+    );
+    assert_eq!(
+        headless_args("Pixel", "5556", true),
+        ["-avd", "Pixel", "-no-window", "-port", "5556", "-skip-adb-auth"]
     );
     assert_eq!(emulator_serial(5556), "emulator-5556");
 }
