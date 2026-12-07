@@ -20,6 +20,8 @@ mod scrcpy_tools;
 mod service;
 #[cfg(target_os = "windows")]
 mod mirror_control_queue;
+#[cfg(any(target_os = "windows", test))]
+mod video_packet_queue;
 #[cfg(target_os = "windows")]
 mod video_surface;
 

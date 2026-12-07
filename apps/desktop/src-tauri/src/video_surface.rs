@@ -11,11 +11,11 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command as ProcessCommand, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::{Arc, Condvar, LockResult, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::video_packet_queue::{self, Limits as VideoQueueLimits, Packet as PacketMessage};
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
 use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
 use device_console_host_windows::presenter::{PresenterKind, VideoPresenter};
@@ -26,7 +26,7 @@ use device_console_host_windows::scrcpy_control::{
     COPY_KEY_COPY,
 };
 use device_console_host_windows::scrcpy_protocol::{
-    VideoCodec, VideoPacketHeader, PACKET_HEADER_SIZE,
+    VideoCodec, VideoPacketHeader, VideoSessionPacket, PACKET_HEADER_SIZE,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_LBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect,
@@ -231,7 +233,8 @@ impl NativeSessions {
                 .map_err(|error| format!("start native mirror worker: {error}"))?;
             state.worker_running = true;
         }
-        if let Some(old) = state.current.replace(handle.clone()) {
+        let old = state.current.replace(handle.clone());
+        if let Some(old) = &old {
             old.cancel.store(true, Ordering::Release);
         }
         let discarded = state.pending.replace(PendingSession {
@@ -239,6 +242,9 @@ impl NativeSessions {
             run: Box::new(run),
         });
         drop(state);
+        if let Some(old) = old {
+            old.control.close(); // Wake an idle writer to release its delivered input.
+        }
         drop(discarded);
         Ok(())
     }
@@ -247,16 +253,15 @@ impl NativeSessions {
         let Ok(mut state) = self.0.lock() else {
             return false;
         };
-        let Some(current) = state.current.as_ref() else {
+        let Some(current) = state.current.take_if(|session| {
+            request_id.is_none_or(|id| id == session.id.request_id)
+        }) else {
             return false;
         };
-        if request_id.is_some_and(|id| id != current.id.request_id) {
-            return false;
-        }
         current.cancel.store(true, Ordering::Release);
-        state.current = None;
         let discarded = state.pending.take();
         drop(state);
+        current.control.close();
         drop(discarded);
         true
     }
@@ -300,7 +305,10 @@ impl NativeSessions {
 struct NativeStreamHandle {
     id: NativeSessionId,
     serial: String,
+    input_token: String,
+    input_epoch: AtomicU64,
     cancel: AtomicBool,
+    native_frame_presented: AtomicBool,
     control: crate::mirror_control_queue::ControlQueue<SessionControl>,
     video_size: Mutex<Option<(u32, u32)>>,
     ui_presenter_wait: RecentMillis,
@@ -308,10 +316,15 @@ struct NativeStreamHandle {
 
 impl NativeStreamHandle {
     fn new(request_id: String, scid: String, serial: String) -> Self {
+        static NEXT_INPUT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let generation = NEXT_INPUT_TOKEN.fetch_add(1, Ordering::Relaxed);
         Self {
             id: NativeSessionId { request_id, scid },
             serial,
+            input_token: format!("{}:{generation}", device_console_mcp_bridge::ipc::generate_token()),
+            input_epoch: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
+            native_frame_presented: AtomicBool::new(false),
             control: Default::default(),
             video_size: Mutex::default(),
             ui_presenter_wait: RecentMillis::default(),
@@ -320,6 +333,14 @@ impl NativeStreamHandle {
 
     fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
+    }
+
+    fn geometry_token(&self, epoch: u64) -> String {
+        format!("{}:{epoch}", self.input_token)
+    }
+
+    fn matches_geometry(&self, size: (u32, u32), epoch: u64) -> bool {
+        self.video_size() == Some(size) && self.input_epoch.load(Ordering::Acquire) == epoch
     }
 
     fn video_size(&self) -> Option<(u32, u32)> {
@@ -356,7 +377,7 @@ impl NativeStreamHandle {
         })
     }
 
-    fn run_control_writer(&self, stream: TcpStream, size: (u32, u32)) -> Result<(), String> {
+    fn run_control_writer(&self, stream: TcpStream, _size: (u32, u32)) -> Result<(), String> {
         let mut control = SessionControl {
             stream: Some(stream),
             ..Default::default()
@@ -364,7 +385,7 @@ impl NativeStreamHandle {
         let result = self
             .control
             .run(&mut control, &self.cancel, |state| state.stream.is_some());
-        control.release_inputs(Some(size));
+        let _ = control.release_inputs(false);
         result
     }
 
@@ -423,13 +444,12 @@ pub struct NativeH264Packet {
     pub data: String,
 }
 
-struct PacketMessage {
-    config: bool,
-    key: bool,
-    pts: i64,
-    data: Vec<u8>,
-    queued_at: Instant,
-}
+const MAX_VIDEO_PAYLOAD: usize = 16 * 1024 * 1024;
+const VIDEO_QUEUE_LIMITS: VideoQueueLimits = VideoQueueLimits {
+    packets: 32,
+    bytes: 24 * 1024 * 1024,
+    age: Duration::from_millis(120),
+};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -453,7 +473,7 @@ pub struct NativeVideoStats {
     pub key_frames: u64,
     pub bytes: u64,
     pub emitted: u64,
-    pub queue_full: u64,
+    pub queue_full: u64, // Compatibility alias for host_queue_resyncs.
     /// 相邻两包"读完 payload"的间隔 p95（毫秒）。反映 socket/编码器侧的出帧抖动，
     /// 是我们这一侧管线之前的第一段。
     pub read_p95_ms: f64,
@@ -463,6 +483,12 @@ pub struct NativeVideoStats {
     pub render_frame_interval_p95_ms: f64,
     pub decoder_queue_delay_p95_ms: f64,
     pub ui_presenter_lock_wait_p95_ms: f64,
+    pub host_queue_resyncs: u64,
+    pub host_video_queue_p95_ms: f64,
+    pub native_decode_work_p95_ms: f64,
+    pub native_present_work_p95_ms: f64,
+    pub control_queue_p95_ms: f64,
+    pub control_job_p95_ms: f64,
     /// 本统计窗口内每秒读到的包数，用于和 JS 侧 `包/秒` 对照判断是否有积压。
     pub read_per_sec: f64,
 }
@@ -548,11 +574,30 @@ struct SurfaceInput {
 
 static SURFACE_INPUT: Mutex<Option<SurfaceInput>> = Mutex::new(None);
 
+struct SurfaceDrag {
+    hwnd: HWND,
+    session: Arc<NativeStreamHandle>,
+    captured: bool,
+}
+
+thread_local! {
+    // HWND capture belongs to the popup's UI thread. Don't hold a borrow
+    // across Win32 calls: releasing capture may reenter surface_proc.
+    static SURFACE_DRAG: std::cell::RefCell<Option<SurfaceDrag>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+const SURFACE_DRAG_TIMER: usize = 1;
+const SURFACE_DRAG_POLL_MS: u32 = 40;
+
 /// Android KEYCODE_BACK / KEYCODE_HOME：覆盖层右键=返回、中键=主页（scrcpy 约定）。
 const SURFACE_KEYCODE_BACK: i32 = 4;
 const SURFACE_KEYCODE_HOME: i32 = 3;
 /// 覆盖层鼠标用的固定指针 ID。
 const SURFACE_POINTER_ID: i64 = 1;
+// Queue coalescing keys are not scrcpy wire IDs. Keep the popup MOVE lane
+// separate even if the web view happens to use the same pointer ID.
+const SURFACE_MOVE_QUEUE_KEY: i64 = i64::MIN;
 
 unsafe extern "system" fn surface_proc(
     hwnd: HWND,
@@ -560,10 +605,28 @@ unsafe extern "system" fn surface_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_SWAPBUTTON, WM_CANCELMODE, WM_CAPTURECHANGED, WM_DESTROY, WM_TIMER,
+    };
     match message {
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             surface_mouse(hwnd, message, lparam);
             0
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            surface_finish_drag(hwnd, None);
+            0
+        }
+        WM_TIMER if wparam == SURFACE_DRAG_TIMER => {
+            // GetAsyncKeyState takes a physical button; WM_LBUTTONDOWN is
+            // the logical primary button, which can be swapped.
+            let button = if GetSystemMetrics(SM_SWAPBUTTON) == 0 { VK_LBUTTON } else { VK_RBUTTON };
+            surface_watch_drag(hwnd, GetAsyncKeyState(button as i32) < 0);
+            0
+        }
+        WM_DESTROY | WM_SHOWWINDOW if message == WM_DESTROY || wparam == 0 => {
+            surface_finish_drag(hwnd, None);
+            DefWindowProcW(hwnd, message, wparam, lparam)
         }
         // 窗口类没有注册光标，不设的话悬停时光标会残留成上一个窗口的形状。
         WM_SETCURSOR => {
@@ -575,6 +638,21 @@ unsafe extern "system" fn surface_proc(
 }
 
 fn surface_mouse(hwnd: HWND, message: u32, lparam: LPARAM) {
+    // GET_X_LPARAM/GET_Y_LPARAM: signed client coordinates even outside the popup.
+    let x = (lparam & 0xffff) as i16 as i32;
+    let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+    match message {
+        WM_LBUTTONUP => return surface_finish_drag(hwnd, Some((x, y))),
+        WM_MOUSEMOVE => {
+            let session = SURFACE_DRAG.with(|drag| drag.borrow().as_ref()
+                .filter(|drag| drag.hwnd == hwnd).map(|drag| drag.session.clone()));
+            if let Some(session) = session {
+                surface_send_touch(&session, hwnd, ACTION_MOVE, x, y);
+            }
+            return;
+        }
+        _ => {}
+    }
     let occurred_at_ms = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN)
         .then(|| {
             std::time::SystemTime::now()
@@ -582,9 +660,6 @@ fn surface_mouse(hwnd: HWND, message: u32, lparam: LPARAM) {
                 .unwrap_or_default()
                 .as_millis() as u64
         });
-    // GET_X_LPARAM/GET_Y_LPARAM：低/高 16 位按有符号取（多显示器负坐标安全）。
-    let x = (lparam & 0xffff) as i16 as i32;
-    let y = ((lparam >> 16) & 0xffff) as i16 as i32;
     let Some(input) = SURFACE_INPUT.lock().ok().and_then(|input| input.clone()) else {
         return;
     };
@@ -601,71 +676,112 @@ fn surface_mouse(hwnd: HWND, message: u32, lparam: LPARAM) {
         );
     }
     match message {
-        WM_LBUTTONDOWN => surface_send_touch(&session, hwnd, ACTION_DOWN, x, y),
-        WM_MOUSEMOVE => surface_send_touch(&session, hwnd, ACTION_MOVE, x, y),
-        WM_LBUTTONUP => surface_send_touch(&session, hwnd, ACTION_UP, x, y),
+        WM_LBUTTONDOWN => surface_begin_drag(hwnd, session, (x, y)),
         WM_RBUTTONDOWN => surface_send_key(&session, SURFACE_KEYCODE_BACK),
         WM_MBUTTONDOWN => surface_send_key(&session, SURFACE_KEYCODE_HOME),
         _ => {}
     }
 }
 
-/// 把覆盖层客户区坐标换算成视频像素坐标并注入触摸。
-fn surface_send_touch(session: &NativeStreamHandle, hwnd: HWND, action: u8, x: i32, y: i32) {
-    let Some((video_w, video_h)) = session.video_size() else {
+fn surface_begin_drag(hwnd: HWND, session: Arc<NativeStreamHandle>, (x, y): (i32, i32)) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetTimer;
+    if session.is_cancelled() || !session.native_frame_presented.load(Ordering::Acquire) {
         return;
+    }
+    let previous = SURFACE_DRAG.with(|drag| drag.borrow().as_ref().map(|drag| drag.hwnd));
+    if let Some(previous) = previous {
+        surface_finish_drag(previous, None);
+    }
+    let captured = unsafe {
+        SetCapture(hwnd);
+        GetCapture() == hwnd
+    };
+    // NOACTIVATE stays in effect. If capture is unavailable/limited to this
+    // popup, the timer still notices the physical release outside it.
+    if unsafe { SetTimer(hwnd, SURFACE_DRAG_TIMER, SURFACE_DRAG_POLL_MS, None) } == 0 {
+        surface_release_capture(hwnd);
+        return;
+    }
+    if !surface_send_touch(&session, hwnd, ACTION_DOWN, x, y) {
+        surface_stop_drag_timer(hwnd);
+        surface_release_capture(hwnd);
+        return;
+    }
+    SURFACE_DRAG.with(|drag| *drag.borrow_mut() = Some(SurfaceDrag { hwnd, session, captured }));
+}
+
+fn surface_watch_drag(hwnd: HWND, button_down: bool) {
+    let owns_capture = unsafe { GetCapture() == hwnd };
+    let ended = SURFACE_DRAG.with(|drag| {
+        drag.borrow().as_ref().is_some_and(|drag| {
+            drag.hwnd == hwnd && (!button_down || drag.session.is_cancelled()
+                || (drag.captured && !owns_capture))
+        })
+    });
+    if ended {
+        surface_finish_drag(hwnd, None);
+    }
+}
+
+fn surface_stop_drag_timer(hwnd: HWND) {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, SURFACE_DRAG_TIMER) };
+}
+
+fn surface_release_capture(hwnd: HWND) {
+    unsafe {
+        if GetCapture() == hwnd {
+            ReleaseCapture();
+        }
+    }
+}
+
+fn surface_finish_drag(hwnd: HWND, point: Option<(i32, i32)>) {
+    // Take first: a reentrant WM_CAPTURECHANGED or late WM_LBUTTONUP must
+    // not enqueue a second UP, and an old popup must not release a new owner.
+    let drag = SURFACE_DRAG.with(|drag| drag.borrow_mut().take_if(|drag| drag.hwnd == hwnd));
+    let Some(drag) = drag else { return };
+    surface_stop_drag_timer(hwnd);
+    let released = point.is_some_and(|(x, y)| {
+        surface_send_touch(&drag.session, hwnd, ACTION_UP, x, y)
+    });
+    if !released {
+        // No usable position on capture loss/cancel. Use the writer's last
+        // delivered point, and never release another source's touch.
+        let _ = drag.session.post_control(None, |control| {
+            control.release_touches(|source| source == TouchSource::Surface)
+        });
+    }
+    surface_release_capture(hwnd);
+}
+
+/// 把覆盖层客户区坐标换算成视频像素坐标并注入触摸。
+fn surface_send_touch(session: &NativeStreamHandle, hwnd: HWND, action: u8, x: i32, y: i32) -> bool {
+    if !session.native_frame_presented.load(Ordering::Acquire) {
+        return false;
+    }
+    let Some((video_w, video_h)) = session.video_size() else {
+        return false;
     };
     let mut rect: RECT = unsafe { std::mem::zeroed() };
-    unsafe {
-        GetClientRect(hwnd, &mut rect);
+    if unsafe { GetClientRect(hwnd, &mut rect) } == 0 {
+        return false;
     }
     let popup_w = (rect.right - rect.left).max(1);
     let popup_h = (rect.bottom - rect.top).max(1);
     let vx = x.clamp(0, popup_w - 1) * video_w as i32 / popup_w;
     let vy = y.clamp(0, popup_h - 1) * video_h as i32 / popup_h;
-    let active = action != ACTION_UP;
-    let message = inject_touch(
-        action,
-        SURFACE_POINTER_ID,
-        vx,
-        vy,
-        video_w as u16,
-        video_h as u16,
-        if active { 0xffff } else { 0 },
-        if action == ACTION_DOWN {
-            BUTTON_PRIMARY
-        } else {
-            0
-        },
-        if active { BUTTON_PRIMARY } else { 0 },
-    );
-    let move_pointer = (action == ACTION_MOVE).then_some(SURFACE_POINTER_ID);
-    let _ = session.post_control(move_pointer, move |control| {
-        let pressed = control.active_touches.contains(&SURFACE_POINTER_ID);
-        if action == ACTION_DOWN && pressed {
-            control.send(&inject_touch(
-                ACTION_UP,
-                SURFACE_POINTER_ID,
-                vx,
-                vy,
-                video_w as u16,
-                video_h as u16,
-                0,
-                0,
-                0,
-            ))?;
-            control.track_touch(ACTION_UP, SURFACE_POINTER_ID);
-        } else if action != ACTION_DOWN && !pressed {
-            return Ok(());
-        }
-        control.send(&message)?;
-        control.track_touch(action, SURFACE_POINTER_ID);
-        Ok(())
-    });
+    let position = TouchPosition { x: vx, y: vy, size: (video_w, video_h) };
+    let move_pointer = (action == ACTION_MOVE).then_some(SURFACE_MOVE_QUEUE_KEY);
+    session.post_control(move_pointer, move |control| {
+        control.touch(TouchSource::Surface, action, SURFACE_POINTER_ID, position).map(|_| ())
+    }).is_ok()
 }
 
 fn surface_send_key(session: &NativeStreamHandle, keycode: i32) {
-    let _ = session.post_control(None, move |control| control.tap_key(keycode, 0));
+    let _ = session.post_control(None, move |control| {
+        control.ensure_idle()?;
+        control.tap_key(keycode, 0)
+    });
 }
 
 /// 覆盖层创建/复用成功后挂上会话注册表；每次输入重新获取当前会话。
@@ -1155,11 +1271,39 @@ fn diag_log(message: &str) {
     eprintln!("{}", line.trim_end());
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TouchSource {
+    Web,
+    Surface,
+    Mcp,
+}
+
+#[derive(Clone, Copy)]
+struct TouchPosition {
+    x: i32,
+    y: i32,
+    size: (u32, u32),
+}
+
+impl TouchPosition {
+    fn message(self, source: TouchSource, action: u8, pointer_id: i64) -> [u8; 32] {
+        let mouse = source == TouchSource::Surface;
+        let active = action != ACTION_UP;
+        inject_touch(
+            action, pointer_id, self.x, self.y, self.size.0 as u16, self.size.1 as u16,
+            if active { 0xffff } else { 0 },
+            if mouse && action == ACTION_DOWN { BUTTON_PRIMARY } else { 0 },
+            if mouse && active { BUTTON_PRIMARY } else { 0 },
+        )
+    }
+}
+
 #[derive(Default)]
 struct SessionControl {
     stream: Option<TcpStream>,
-    active_touches: HashSet<i64>,
+    active_touches: std::collections::HashMap<i64, (TouchSource, TouchPosition)>,
     active_keys: HashSet<i32>,
+    mcp_gesture: bool,
 }
 
 impl SessionControl {
@@ -1184,16 +1328,71 @@ impl SessionControl {
         Ok(())
     }
 
-    fn track_touch(&mut self, action: u8, pointer_id: i64) {
-        match action {
-            ACTION_DOWN => {
-                self.active_touches.insert(pointer_id);
-            }
-            ACTION_UP => {
-                self.active_touches.remove(&pointer_id);
-            }
-            _ => {}
+    fn ensure_idle(&self) -> Result<(), String> {
+        if self.mcp_gesture || !self.active_touches.is_empty() {
+            return Err("native input is busy with an active touch gesture".into());
         }
+        Ok(())
+    }
+
+    fn begin_mcp_gesture(&mut self) -> Result<(), String> {
+        self.ensure_idle()?;
+        self.mcp_gesture = true;
+        Ok(())
+    }
+
+    fn finish_mcp_gesture(&mut self) -> Result<(), String> {
+        self.mcp_gesture = false;
+        self.release_touches(|source| source == TouchSource::Mcp)
+    }
+
+    fn touch(
+        &mut self,
+        source: TouchSource,
+        action: u8,
+        pointer_id: i64,
+        mut position: TouchPosition,
+    ) -> Result<bool, String> {
+        let mcp = source == TouchSource::Mcp;
+        if self.mcp_gesture != mcp {
+            return Ok(false);
+        }
+        let existing = self.active_touches.get(&pointer_id).copied();
+        let owned = existing.filter(|(owner, _)| *owner == source);
+        if action == ACTION_DOWN {
+            // The GUI has one active pointer. Recover a lost UP on a new
+            // DOWN for the *same* local pointer, never a different owner.
+            if let Some((owner, previous)) = owned {
+                if mcp {
+                    return Ok(false);
+                }
+                self.send(&previous.message(owner, ACTION_UP, pointer_id))?;
+                self.active_touches.remove(&pointer_id);
+            } else if !mcp && !self.active_touches.is_empty() {
+                return Ok(false);
+            }
+        } else if owned.is_none() {
+            return Ok(false);
+        }
+        // A resize/replacement closes this writer. If geometry is missing
+        // or different on a release, use the last successfully sent point.
+        if action == ACTION_UP {
+            if let Some((_, previous)) = owned.filter(|(_, previous)| previous.size != position.size) {
+                position = previous;
+            }
+        }
+        self.send(&position.message(source, action, pointer_id))?;
+        if action == ACTION_UP {
+            self.active_touches.remove(&pointer_id);
+        } else {
+            self.active_touches.insert(pointer_id, (source, position));
+        }
+        Ok(true)
+    }
+
+    fn send_idle(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.ensure_idle()?;
+        self.send(bytes)
     }
 
     fn key(&mut self, action: u8, keycode: i32, meta_state: i32) -> Result<(), String> {
@@ -1212,40 +1411,24 @@ impl SessionControl {
         self.key(ACTION_UP, keycode, meta_state)
     }
 
-    fn release_messages(&mut self, size: Option<(u32, u32)>) -> Vec<Vec<u8>> {
-        let (width, height) = size.unwrap_or_default();
-        let mut messages = Vec::new();
-        for pointer_id in self.active_touches.drain() {
-            messages.push(
-                inject_touch(
-                    ACTION_UP,
-                    pointer_id,
-                    0,
-                    0,
-                    width as u16,
-                    height as u16,
-                    0,
-                    0,
-                    0,
-                )
-                .to_vec(),
-            );
+    fn release_touches(&mut self, matches: impl Fn(TouchSource) -> bool) -> Result<(), String> {
+        let touches: Vec<_> = self.active_touches.iter()
+            .filter(|(_, (source, _))| matches(*source))
+            .map(|(&id, &(source, position))| (id, source, position))
+            .collect();
+        for (id, source, position) in touches {
+            self.send(&position.message(source, ACTION_UP, id))?;
+            self.active_touches.remove(&id);
         }
-        for keycode in self.active_keys.drain() {
-            messages.push(inject_keycode(ACTION_UP, keycode, 0, 0).to_vec());
-        }
-        messages
+        Ok(())
     }
 
-    fn release_inputs(&mut self, size: Option<(u32, u32)>) -> usize {
-        let messages = self.release_messages(size);
-        let count = messages.len();
-        for message in messages {
-            if self.send(&message).is_err() {
-                break;
-            }
+    fn release_inputs(&mut self, local_only: bool) -> Result<(), String> {
+        self.release_touches(|source| !local_only || source != TouchSource::Mcp)?;
+        for keycode in self.active_keys.clone() {
+            self.key(ACTION_UP, keycode, 0)?;
         }
-        count
+        Ok(())
     }
 }
 
@@ -1332,6 +1515,18 @@ fn take_emit_avg(cost: &Mutex<(f64, u64)>) -> f64 {
     match cost.lock().map(|mut cost| std::mem::take(&mut *cost)) {
         Ok((total, count)) if count > 0 => total / count as f64,
         _ => 0.0,
+    }
+}
+
+fn encoder_boundary_error(
+    header: &[u8; PACKET_HEADER_SIZE],
+    expected: (u32, u32),
+) -> String {
+    match VideoSessionPacket::parse(header) {
+        Some(meta) if (meta.width, meta.height) != expected =>
+            "设备投屏尺寸已改变 · 正在重新同步画面与操作坐标".into(),
+        Some(_) => "设备已重新配置视频编码 · 正在同步新画面与操作坐标".into(),
+        None => "invalid scrcpy video geometry header".into(),
     }
 }
 
@@ -1474,43 +1669,6 @@ fn run_native_stream(
     let server = device.server.insert(server);
     let _ = run_adb(&["-s", serial, "shell", "svc power stayon true"]);
 
-    let emitted = Arc::new(AtomicU64::new(0));
-    let emit_cost = Arc::new(Mutex::new((0.0, 0u64)));
-    // Keep packet queues bounded and preserve the H.264 reference chain on backpressure.
-    // Declare the join guard before the sender so unwind always closes the queue first.
-    let mut emitter = JoinOnDrop::default();
-    let (packet_tx, packet_rx) = sync_channel::<PacketMessage>(128);
-    if renderer_mode == RendererMode::WebCodecsFallback {
-        let worker_app = app.clone();
-        let worker_session = session.clone();
-        let worker_emitted = emitted.clone();
-        let worker_emit_cost = emit_cost.clone();
-        emitter.0 = Some(thread::spawn(move || {
-            while let Ok(message) = packet_rx.recv() {
-                if worker_session.is_cancelled() {
-                    break;
-                }
-                let started = Instant::now();
-                let _ = worker_app.emit(
-                    "native-scrcpy-packet",
-                    NativeH264Packet {
-                        id: worker_session.id.clone(),
-                        config: message.config,
-                        key: message.key,
-                        pts: message.pts,
-                        data: BASE64.encode(&message.data),
-                    },
-                );
-                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-                if let Ok(mut cost) = worker_emit_cost.lock() {
-                    cost.0 += elapsed_ms;
-                    cost.1 += 1;
-                }
-                worker_emitted.fetch_add(1, Ordering::Relaxed);
-            }
-        }));
-    }
-
     let connection = accept_connection(&listener, cancel, SCRCPY_CONNECT_TIMEOUT, || {
         if matches!(server.try_wait(), Ok(Some(_)) | Err(_)) {
             return Err("scrcpy server exited before connecting video".into());
@@ -1550,11 +1708,12 @@ fn run_native_stream(
     if let Err(error) = stream.read_exact(&mut session_meta) {
         return Err(format!("read session packet failed: {error}"));
     }
-    if session_meta[0] & 0x80 == 0 {
-        return Err("first packet is not a session packet".to_string());
+    let meta = VideoSessionPacket::parse(&session_meta)
+        .ok_or("first packet is not a session packet")?;
+    let (width, height) = (meta.width, meta.height);
+    if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX) {
+        return Err("invalid scrcpy video dimensions".into());
     }
-    let width = u32::from_be_bytes(session_meta[4..8].try_into().unwrap());
-    let height = u32::from_be_bytes(session_meta[8..12].try_into().unwrap());
     let Some(control_stream) =
         accept_connection(&listener, cancel, SCRCPY_CONNECT_TIMEOUT, || Ok(()))?
     else {
@@ -1741,7 +1900,8 @@ fn run_native_stream(
     let mut config_packets = 0u64;
     let mut key_frames = 0u64;
     let mut bytes = 0u64;
-    let mut queue_full = 0u64;
+    let emitted = Arc::new(AtomicU64::new(0));
+    let emit_cost = Arc::new(Mutex::new((0.0, 0u64)));
     let mut last_stats = Instant::now();
     // 统计样本（仅用于诊断，不影响数据流）：读包间隔，每 2 秒窗口重置。
     let read_intervals = RecentMillis::default();
@@ -1766,20 +1926,25 @@ fn run_native_stream(
     struct PipelineGuard {
         stop: Arc<AtomicBool>,
         latest: Arc<(Mutex<Option<(u64, DecodedFrame)>>, Condvar)>,
+        // Close/wake the packet worker before joining it, including on early return.
+        packets: Option<video_packet_queue::Sender>,
         presenter: JoinOnDrop,
-        decoder: JoinOnDrop,
+        consumer: JoinOnDrop,
     }
     impl Drop for PipelineGuard {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Relaxed);
+            drop(self.packets.take());
             self.latest.1.notify_all();
         }
     }
+    let (packet_tx, packet_rx) = video_packet_queue::channel(VIDEO_QUEUE_LIMITS);
     let mut pipeline = PipelineGuard {
         stop: pipeline_stop.clone(),
         latest: latest_frame.clone(),
+        packets: Some(packet_tx),
         presenter: JoinOnDrop::default(),
-        decoder: JoinOnDrop::default(),
+        consumer: JoinOnDrop::default(),
     };
     // Stop accepting input before Drop can wait for a stalled video worker.
     struct CloseControlFirst<'a>(&'a NativeStreamHandle);
@@ -1789,14 +1954,16 @@ fn run_native_stream(
         }
     }
     let _close_control_first = CloseControlFirst(session);
-    let (decode_tx, decode_rx) = sync_channel::<PacketMessage>(64);
     let render_intervals = Arc::new(RecentMillis::default());
-    let decode_delays = Arc::new(RecentMillis::default());
+    let queue_delays = Arc::new(RecentMillis::default());
+    let decode_work = Arc::new(RecentMillis::default());
+    let present_work = Arc::new(RecentMillis::default());
     if uses_native_pipeline(renderer_mode) {
         let present_latest = latest_frame.clone();
         let present_presenter = presenter.clone();
         let present_session = session.clone();
         let present_intervals = render_intervals.clone();
+        let present_cost = present_work.clone();
         let present_stop = pipeline_stop.clone();
         let present_fatal = pipeline_fatal.clone();
         let present_presented = presented_frames.clone();
@@ -1804,7 +1971,8 @@ fn run_native_stream(
         pipeline.presenter.0 = Some(thread::spawn(move || {
             let mut last_frame_at = None;
             let mut last_seq = 0u64;
-            let mut first_frame_emitted = false;
+            let mut first_frame_at: Option<Instant> = None;
+            let mut stable_reported = false;
             loop {
                 let frame = {
                     let (lock, cvar) = &*present_latest;
@@ -1834,6 +2002,7 @@ fn run_native_stream(
                 };
                 // 只呈递最新帧：过期帧永不进 GPU，延迟以呈递周期为上界。
                 // NV12 直呈：色彩转换在像素着色器完成，省掉 CPU to_bgra。
+                let started = Instant::now();
                 let result = match present_presenter.lock() {
                     Ok(mut guard) => {
                         // Cancellation may have raced with acquiring the shared surface lock.
@@ -1847,6 +2016,7 @@ fn run_native_stream(
                     }
                     Err(_) => Err("presenter lock failed".to_string()),
                 };
+                present_cost.record(started.elapsed());
                 match result {
                     Ok(()) => {
                         let now = Instant::now();
@@ -1856,10 +2026,23 @@ fn run_native_stream(
                         present_presented.fetch_add(1, Ordering::Relaxed);
                         // 第一帧进了交换链才打开页面透明洞：此前洞后面是桌面，
                         // 启动瞬间会闪出终端/桌面内容。
-                        if !first_frame_emitted && !present_session.is_cancelled() {
-                            first_frame_emitted = true;
-                            let _ = present_app
-                                .emit("native-video-first-frame", present_session.id.clone());
+                        if !present_session.is_cancelled() {
+                            if let Some(first) = first_frame_at {
+                                // Match WebCodecs: require another successful
+                                // present after the grace period, not a timer.
+                                if !stable_reported && now.duration_since(first) >= Duration::from_secs(8) {
+                                    stable_reported = true;
+                                    let _ = present_app.emit(
+                                        "native-video-playback-stable",
+                                        present_session.id.clone(),
+                                    );
+                                }
+                            } else {
+                                first_frame_at = Some(now);
+                                present_session.native_frame_presented.store(true, Ordering::Release);
+                                let _ = present_app
+                                    .emit("native-video-first-frame", present_session.id.clone());
+                            }
                         }
                     }
                     Err(error) => {
@@ -1877,37 +2060,41 @@ fn run_native_stream(
         let decode_stop = pipeline_stop.clone();
         let decode_fatal = pipeline_fatal.clone();
         let decode_decoded = decoded_frames.clone();
-        let decoder_delays = decode_delays.clone();
+        let delays = queue_delays.clone();
+        let decode_cost = decode_work.clone();
         let decode_session = session.clone();
-        pipeline.decoder.0 = Some(thread::spawn(move || {
+        pipeline.consumer.0 = Some(thread::spawn(move || {
             let mut decoder: Option<H264Decoder> = None;
             let mut seq = 0u64;
-            while let Ok(message) = decode_rx.recv() {
+            while let Some(message) = packet_rx.recv() {
                 if decode_session.is_cancelled() || decode_stop.load(Ordering::Relaxed) {
                     break;
                 }
-                decoder_delays.record(message.queued_at.elapsed());
                 if message.config {
-                    if let Some(existing) = decoder.as_mut() {
-                        existing.queue_sequence_header(&message.data);
+                    // Initial/config change/overload all start a clean reference chain.
+                    let result = if let Some(active) = decoder.as_mut() {
+                        active.restart_from_header(&message.data)
                     } else {
-                        match H264Decoder::new(width, height, &message.data) {
-                            Ok(value) => decoder = Some(value),
-                            Err(error) => {
-                                decode_session.control.close();
-                                if let Ok(mut fatal) = decode_fatal.lock() {
-                                    *fatal = Some(format!("native decoder init failed: {error}"));
-                                }
-                                return;
-                            }
+                        H264Decoder::new(width, height, &message.data)
+                            .map(|value| decoder = Some(value))
+                    };
+                    if let Err(error) = result {
+                        decode_session.control.close();
+                        if let Ok(mut fatal) = decode_fatal.lock() {
+                            *fatal = Some(format!("native decoder setup failed: {error}"));
                         }
+                        return;
                     }
                     continue;
                 }
                 let Some(active) = decoder.as_mut() else {
                     continue;
                 };
-                match active.decode(&message.data) {
+                delays.record(message.queued_at.elapsed());
+                let started = Instant::now();
+                let decoded = active.decode(&message.data);
+                decode_cost.record(started.elapsed());
+                match decoded {
                     Ok(Some(frame)) => {
                         decode_decoded.fetch_add(1, Ordering::Relaxed);
                         seq += 1;
@@ -1928,7 +2115,48 @@ fn run_native_stream(
                 }
             }
         }));
+    } else {
+        let worker_app = app.clone();
+        let worker_session = session.clone();
+        let worker_stop = pipeline_stop.clone();
+        let worker_fatal = pipeline_fatal.clone();
+        let worker_emitted = emitted.clone();
+        let worker_emit_cost = emit_cost.clone();
+        let delays = queue_delays.clone();
+        pipeline.consumer.0 = Some(thread::spawn(move || {
+            while let Some(message) = packet_rx.recv() {
+                if worker_session.is_cancelled() || worker_stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                if !message.config {
+                    delays.record(message.queued_at.elapsed());
+                }
+                let started = Instant::now();
+                if worker_app.emit(
+                    "native-scrcpy-packet",
+                    NativeH264Packet {
+                        id: worker_session.id.clone(),
+                        config: message.config,
+                        key: message.key,
+                        pts: message.pts,
+                        data: BASE64.encode(&message.data),
+                    },
+                ).is_err() {
+                    if let Ok(mut fatal) = worker_fatal.lock() {
+                        *fatal = Some("Web 视频包投递失败".into());
+                    }
+                    break; // Never deliver a partial chain.
+                }
+                let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+                if let Ok(mut cost) = worker_emit_cost.lock() {
+                    cost.0 += elapsed_ms;
+                    cost.1 += 1;
+                }
+                worker_emitted.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
     }
+    let packet_tx = pipeline.packets.as_ref().expect("video packet sender");
     let mut dumped_deltas = 0u64;
     let dump_dir = std::path::PathBuf::from("evidence/local/h264-dump");
     if std::env::var_os("SLATE_DUMP_H264").is_some() {
@@ -1941,16 +2169,26 @@ fn run_native_stream(
                       config_packets: u64,
                       key_frames: u64,
                       bytes: u64,
-                      queue_full: u64,
                       read_p95_ms: f64,
                       emit_avg_ms: f64,
                       read_per_sec: f64| {
         let render_frame_interval_p95_ms = render_intervals.take_p95();
-        let decoder_queue_delay_p95_ms = decode_delays.take_p95();
+        let host_queue_resyncs = packet_tx.resyncs();
+        let host_video_queue_p95_ms = queue_delays.take_p95();
+        let decoder_queue_delay_p95_ms = if uses_native_pipeline(renderer_mode) {
+            host_video_queue_p95_ms
+        } else {
+            0.0
+        };
         let ui_presenter_lock_wait_p95_ms = session.ui_presenter_wait.take_p95();
         if session.is_cancelled() {
             return;
         }
+        let native_decode_work_p95_ms = decode_work.take_p95();
+        let native_present_work_p95_ms = present_work.take_p95();
+        let (mut queue_samples, mut job_samples) = session.control.take_timing();
+        let control_queue_p95_ms = p95_of(&mut queue_samples);
+        let control_job_p95_ms = p95_of(&mut job_samples);
         let _ = app.emit(
             "native-video-stats",
             NativeVideoStats {
@@ -1962,17 +2200,23 @@ fn run_native_stream(
                 key_frames,
                 bytes,
                 emitted: emitted.load(Ordering::Relaxed),
-                queue_full,
+                queue_full: host_queue_resyncs,
                 read_p95_ms,
                 emit_avg_ms,
                 render_frame_interval_p95_ms,
                 decoder_queue_delay_p95_ms,
                 ui_presenter_lock_wait_p95_ms,
+                host_queue_resyncs,
+                host_video_queue_p95_ms,
+                native_decode_work_p95_ms,
+                native_present_work_p95_ms,
+                control_queue_p95_ms,
+                control_job_p95_ms,
                 read_per_sec,
             },
         );
         diag_log(&format!(
-            "STATS packets={packets} decoded={} presented={} queue_full={queue_full} read_p95={read_p95_ms:.1}ms emit_avg={emit_avg_ms:.1}ms render_interval_p95={render_frame_interval_p95_ms:.1}ms decoder_queue_p95={decoder_queue_delay_p95_ms:.1}ms ui_lock_p95={ui_presenter_lock_wait_p95_ms:.1}ms reads/s={read_per_sec:.1}",
+            "STATS packets={packets} decoded={} presented={} host_resync={host_queue_resyncs} read_p95={read_p95_ms:.1}ms emit_avg={emit_avg_ms:.1}ms host_queue_p95={host_video_queue_p95_ms:.1}ms decode_p95={native_decode_work_p95_ms:.1}ms present_p95={native_present_work_p95_ms:.1}ms render_interval_p95={render_frame_interval_p95_ms:.1}ms ui_lock_p95={ui_presenter_lock_wait_p95_ms:.1}ms control_queue_p95={control_queue_p95_ms:.1}ms control_job_p95={control_job_p95_ms:.1}ms reads/s={read_per_sec:.1}",
             decoded_frames.load(Ordering::Relaxed),
             presented_frames.load(Ordering::Relaxed)
         ));
@@ -2037,12 +2281,21 @@ fn run_native_stream(
             break;
         }
         if header[0] & 0x80 != 0 {
-            continue;
+            // The server has begun a new capture session. Even equal sizes
+            // can represent 180° rotation. Fail closed until the renderer
+            // supports in-place first-frame acknowledgement per encoder epoch.
+            session.control.close();
+            session.input_epoch.fetch_add(1, Ordering::AcqRel);
+            return Err(encoder_boundary_error(&header, (width, height)));
         }
         let Some(packet) = VideoPacketHeader::parse(&header) else {
             return Err("invalid media packet header".to_string());
         };
-        let mut payload = vec![0u8; packet.size as usize];
+        let size = packet.size as usize;
+        if size == 0 || size > MAX_VIDEO_PAYLOAD {
+            return Err("invalid media packet size".to_string());
+        }
+        let mut payload = vec![0u8; size];
         let mut payload_filled = 0usize;
         while payload_filled < payload.len() {
             match stream.read(&mut payload[payload_filled..]) {
@@ -2123,56 +2376,17 @@ fn run_native_stream(
             }
         }
 
-        if uses_native_pipeline(renderer_mode) {
-            // 原生模式：包进解码队列，不再送往 WebCodecs emit 通道。
-            let message = PacketMessage {
-                config: packet.config,
-                key: packet.key_frame,
-                pts: packet.pts as i64,
-                data: payload,
-                queued_at: Instant::now(),
-            };
-            match decode_tx.try_send(message) {
-                Ok(()) => {}
-                Err(TrySendError::Full(message)) => {
-                    // 解码跟不上时的背压统计。不丢 delta（保参考链），短暂阻塞
-                    // 读取形成 TCP 背压；解码是纯 CPU 路径，正常远快于出帧率。
-                    queue_full += 1;
-                    if decode_tx.send(message).is_err() {
-                        return Err(
-                            take_fatal().unwrap_or_else(|| "native decode worker stopped".into())
-                        );
-                    }
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    return Err(
-                        take_fatal().unwrap_or_else(|| "native decode worker stopped".into())
-                    );
-                }
-            }
-        } else {
-            let message = PacketMessage {
-                config: packet.config,
-                key: packet.key_frame,
-                pts: packet.pts as i64,
-                data: payload,
-                queued_at: read_now,
-            };
-            match packet_tx.try_send(message) {
-                Ok(()) => {}
-                Err(TrySendError::Full(message)) => {
-                    // 永不丢帧：丢 delta 会破坏 H.264 参考链，解码器持续报错/输出坏帧
-                    // 直到下一个关键帧，表现即"画面突然卡死"。改为短暂阻塞读取形成
-                    // TCP 背压（与 scrcpy 客户端行为一致）。queue_full 仅统计背压次数。
-                    queue_full += 1;
-                    if packet_tx.send(message).is_err() {
-                        return Err("video event worker stopped".to_string());
-                    }
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    return Err("video event worker stopped".to_string());
-                }
-            }
+        // Keep socket reads ahead of renderer backpressure without keeping a
+        // stale compressed reference chain. The shared policy replays config
+        // only with a new keyframe and never stalls the control writer.
+        if let Err(error) = packet_tx.push(PacketMessage {
+            config: packet.config,
+            key: packet.key_frame,
+            pts: packet.pts as i64,
+            data: payload,
+            queued_at: read_now,
+        }) {
+            return Err(take_fatal().unwrap_or_else(|| error.to_string()));
         }
 
         if last_stats.elapsed() >= Duration::from_secs(2) {
@@ -2187,7 +2401,6 @@ fn run_native_stream(
                 config_packets,
                 key_frames,
                 bytes,
-                queue_full,
                 read_p95,
                 emit_avg_ms,
                 (window_reads as f64) / window_secs.max(0.001),
@@ -2206,7 +2419,6 @@ fn run_native_stream(
         config_packets,
         key_frames,
         bytes,
-        queue_full,
         read_intervals.take_p95(),
         take_emit_avg(&emit_cost),
         0.0,
@@ -2838,9 +3050,9 @@ pub fn device_console_stop_native_scrcpy(
     Ok(state.sessions.stop(request_id.as_deref()))
 }
 
-/// Resolve once before a native gesture. Each write must use the pinned request ID,
-/// so a replacement after this snapshot cannot receive the remaining input.
-pub(crate) fn native_input_request_id(state: &NativeSurfaceState, serial: &str) -> Option<String> {
+/// Resolve once before input. The returned handle pins every write to this
+/// exact session even if the caller reuses a GUI request ID on replacement.
+pub(crate) fn native_input(state: &NativeSurfaceState, serial: &str) -> Option<NativeInput> {
     let session = state.sessions.current()?;
     if session.serial != serial || session.is_cancelled() {
         return None;
@@ -2848,23 +3060,122 @@ pub(crate) fn native_input_request_id(state: &NativeSurfaceState, serial: &str) 
     if !session.control.is_open() || session.is_cancelled() {
         return None;
     }
-    Some(session.id.request_id.clone())
+    let epoch = session.input_epoch.load(Ordering::Acquire);
+    let token = session.geometry_token(epoch);
+    Some(NativeInput(session, epoch, token))
 }
 
-/// Read the dimensions and socket readiness from the same target session.
+/// Read the dimensions, socket readiness and identity from one target session.
 pub(crate) fn native_mirror_dimensions(
     state: &NativeSurfaceState,
     serial: &str,
-) -> (Option<(u32, u32)>, bool) {
+) -> (Option<(u32, u32)>, bool, Option<String>) {
     let Some(session) = state.sessions.current().filter(|session| session.serial == serial) else {
-        return (None, false);
+        return (None, false, None);
     };
     let size = session.video_size();
     let ready = session.control.is_open();
     if session.is_cancelled() {
-        (None, false)
+        (None, false, None)
     } else {
-        (size, ready)
+        let token = ready.then(|| session.geometry_token(session.input_epoch.load(Ordering::Acquire)));
+        (size, ready, token)
+    }
+}
+
+pub(crate) struct NativeInput(Arc<NativeStreamHandle>, u64, String);
+
+impl NativeInput {
+    pub(crate) fn size(&self) -> Option<(u32, u32)> {
+        self.0.video_size()
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        &self.2
+    }
+
+    pub(crate) fn gesture(&self, size: (u32, u32)) -> Result<McpGesture<'_>, String> {
+        let session = self.0.clone();
+        let epoch = self.1;
+        self.0.with_control(move |control| {
+            if !session.matches_geometry(size, epoch) {
+                return Err("native mirror geometry changed before gesture".into());
+            }
+            control.begin_mcp_gesture()
+        })?;
+        Ok(McpGesture { session: &self.0, size, epoch })
+    }
+
+    pub(crate) fn scroll(
+        &self, (x, y): (i32, i32), (hscroll, vscroll): (i32, i32), size: (u32, u32),
+    ) -> Result<bool, String> {
+        let session = self.0.clone();
+        let epoch = self.1;
+        self.0.dispatch_control(true, None, move |control| {
+            if !session.matches_geometry(size, epoch) {
+                return Err("native mirror geometry changed before scroll".into());
+            }
+            control.send_idle(&inject_scroll(
+                x, y, size.0 as u16, size.1 as u16, hscroll, vscroll, BUTTON_NONE,
+            ))
+        })
+    }
+
+    pub(crate) fn key(&self, keycode: i32) -> Result<bool, String> {
+        self.0.dispatch_control(true, None, move |control| {
+            control.ensure_idle()?;
+            control.tap_key(keycode, 0)
+        })
+    }
+
+    pub(crate) fn text(&self, text: &str) -> Result<bool, String> {
+        self.message(text_message(text)?)
+    }
+
+    pub(crate) fn screen_power(&self, on: bool) -> Result<bool, String> {
+        self.message(set_screen_power_mode(on))
+    }
+
+    pub(crate) fn rotate(&self) -> Result<bool, String> {
+        self.message(rotate_device())
+    }
+
+    fn message(&self, message: impl AsRef<[u8]> + Send + 'static) -> Result<bool, String> {
+        self.0.dispatch_control(true, None, move |control| control.send_idle(message.as_ref()))
+    }
+}
+
+/// Reserved on the writer for the entire gesture, including sleeps on the IPC
+/// thread. The writer itself never waits on a gesture lock or timer.
+pub(crate) struct McpGesture<'a> {
+    session: &'a Arc<NativeStreamHandle>,
+    size: (u32, u32),
+    epoch: u64,
+}
+
+impl McpGesture<'_> {
+    pub(crate) fn touch(&self, action: &str, (x, y): (i32, i32), id: i64) -> Result<(), String> {
+        let action = touch_action(action)?;
+        let position = TouchPosition { x, y, size: self.size };
+        let session = self.session.clone();
+        let epoch = self.epoch;
+        self.session.with_control(move |control| {
+            if !session.matches_geometry(position.size, epoch) {
+                return Err("native mirror geometry changed during gesture".into());
+            }
+            if !control.touch(TouchSource::Mcp, action, id, position)? {
+                return Err("invalid MCP gesture touch sequence".into());
+            }
+            Ok(())
+        })
+    }
+}
+
+impl Drop for McpGesture<'_> {
+    fn drop(&mut self) {
+        // On cancellation a closed queue refuses the request; writer teardown
+        // releases every delivered DOWN still active on the old socket.
+        let _ = self.session.with_control(SessionControl::finish_mcp_gesture);
     }
 }
 
@@ -2901,6 +3212,15 @@ pub(crate) fn native_touch_blocking(
     send_native_touch(&state, &action, (x, y), pointer_id, request_id.as_deref(), true)
 }
 
+fn touch_action(action: &str) -> Result<u8, String> {
+    match action {
+        "down" => Ok(ACTION_DOWN),
+        "move" => Ok(ACTION_MOVE),
+        "up" => Ok(ACTION_UP),
+        other => Err(format!("unsupported touch action: {other}")),
+    }
+}
+
 fn send_native_touch(
     state: &NativeSurfaceState,
     action: &str,
@@ -2910,50 +3230,22 @@ fn send_native_touch(
     wait_for_write: bool,
 ) -> Result<bool, String> {
     let session = current_session(state, request_id)?;
-    let (width, height) = session
+    let size = session
         .video_size()
         .ok_or_else(|| "video size is not available".to_string())?;
-    let action = match action {
-        "down" => ACTION_DOWN,
-        "move" => ACTION_MOVE,
-        "up" => ACTION_UP,
-        other => return Err(format!("unsupported touch action: {other}")),
-    };
+    let action = touch_action(action)?;
     let operation = move |control: &mut SessionControl| {
-        // Release any stale pointer before a fresh DOWN (e.g. a lost pointerup).
-        if action == ACTION_DOWN {
-            let stale: Vec<_> = control.active_touches.drain().collect();
-            for id in stale {
-                control.send(&inject_touch(
-                    ACTION_UP,
-                    id,
-                    x,
-                    y,
-                    width as u16,
-                    height as u16,
-                    0,
-                    0,
-                    0,
-                ))?;
-            }
-        }
-        // Virtual fingers use no mouse buttons, preserving Android fling behavior.
-        let message = inject_touch(
-            action,
-            pointer_id,
-            x,
-            y,
-            width as u16,
-            height as u16,
-            if action == ACTION_UP { 0 } else { 0xffff },
-            0,
-            0,
-        );
-        control.send(&message)?;
-        control.track_touch(action, pointer_id);
-        Ok(())
+        control.touch(TouchSource::Web, action, pointer_id, TouchPosition { x, y, size })
     };
-    session.dispatch_control(wait_for_write, (action == ACTION_MOVE).then_some(pointer_id), operation)
+    if wait_for_write {
+        session.with_control(operation)
+    } else {
+        let move_pointer = (action == ACTION_MOVE && pointer_id != SURFACE_MOVE_QUEUE_KEY)
+            .then_some(pointer_id);
+        session.dispatch_control(false, move_pointer, move |control| {
+            operation(control).map(|_| ())
+        })
+    }
 }
 
 #[tauri::command]
@@ -2992,6 +3284,9 @@ fn send_native_key(
         other => return Err(format!("unsupported key action: {other}")),
     };
     current_session(state, request_id)?.dispatch_control(wait_for_write, None, move |control| {
+        if action != Some(ACTION_UP) {
+            control.ensure_idle()?;
+        }
         match action {
             Some(edge) => control.key(edge, keycode, meta_state),
             None => control.tap_key(keycode, meta_state),
@@ -3028,15 +3323,18 @@ fn send_native_text(
     request_id: Option<&str>,
     wait_for_write: bool,
 ) -> Result<bool, String> {
+    send_control_message(state, request_id, text_message(&text)?, wait_for_write)
+}
+
+fn text_message(text: &str) -> Result<Vec<u8>, String> {
     if text.is_empty() || text.len() > 300 {
         return Err("text must be 1..300 bytes".to_string());
     }
-    let message = if text_requires_paste(&text) {
-        set_clipboard(&text, true)
+    Ok(if text_requires_paste(text) {
+        set_clipboard(text, true)
     } else {
-        inject_text(&text)
-    };
-    send_control_message(state, request_id, message, wait_for_write)
+        inject_text(text)
+    })
 }
 
 #[tauri::command]
@@ -3048,18 +3346,7 @@ pub fn device_console_native_scroll(
     vscroll: i32,
     request_id: Option<String>,
 ) -> Result<bool, String> {
-    send_native_scroll(&state, (x, y), (hscroll, vscroll), request_id.as_deref(), false)
-}
-
-pub(crate) fn native_scroll_blocking(
-    state: tauri::State<'_, NativeSurfaceState>,
-    x: i32,
-    y: i32,
-    hscroll: i32,
-    vscroll: i32,
-    request_id: Option<String>,
-) -> Result<bool, String> {
-    send_native_scroll(&state, (x, y), (hscroll, vscroll), request_id.as_deref(), true)
+    send_native_scroll(&state, (x, y), (hscroll, vscroll), request_id.as_deref())
 }
 
 fn send_native_scroll(
@@ -3067,7 +3354,6 @@ fn send_native_scroll(
     (x, y): (i32, i32),
     (hscroll, vscroll): (i32, i32),
     request_id: Option<&str>,
-    wait_for_write: bool,
 ) -> Result<bool, String> {
     let session = current_session(state, request_id)?;
     let (width, height) = session
@@ -3082,7 +3368,7 @@ fn send_native_scroll(
         vscroll,
         BUTTON_NONE,
     );
-    session.dispatch_control(wait_for_write, None, move |control| control.send(&message))
+    session.dispatch_control(false, None, move |control| control.send_idle(&message))
 }
 
 fn send_control_message(
@@ -3092,7 +3378,7 @@ fn send_control_message(
     wait_for_write: bool,
 ) -> Result<bool, String> {
     current_session(state, request_id)?.dispatch_control(wait_for_write, None, move |control| {
-        control.send(message.as_ref())
+        control.send_idle(message.as_ref())
     })
 }
 
@@ -3120,27 +3406,12 @@ pub fn device_console_set_screen_power(
     send_control_message(&state, request_id.as_deref(), set_screen_power_mode(on), false)
 }
 
-pub(crate) fn native_screen_power_blocking(
-    state: tauri::State<'_, NativeSurfaceState>,
-    on: bool,
-    request_id: Option<String>,
-) -> Result<bool, String> {
-    send_control_message(&state, request_id.as_deref(), set_screen_power_mode(on), true)
-}
-
 #[tauri::command]
 pub fn device_console_rotate_device(
     state: tauri::State<'_, NativeSurfaceState>,
     request_id: Option<String>,
 ) -> Result<bool, String> {
     send_control_message(&state, request_id.as_deref(), rotate_device(), false)
-}
-
-pub(crate) fn native_rotate_blocking(
-    state: tauri::State<'_, NativeSurfaceState>,
-    request_id: Option<String>,
-) -> Result<bool, String> {
-    send_control_message(&state, request_id.as_deref(), rotate_device(), true)
 }
 
 #[tauri::command]
@@ -3161,11 +3432,7 @@ pub fn device_console_native_release_inputs(
     let Some(session) = state.sessions.current_for_input(request_id.as_deref())? else {
         return Ok(false);
     };
-    let size = session.video_size();
-    session.dispatch_control(false, None, move |control| {
-        control.release_inputs(size);
-        Ok(())
-    })
+    session.dispatch_control(false, None, |control| control.release_inputs(true))
 }
 
 /// 当前生效的启动模式（设置文件优先，其次环境变量），供设置面板回显。
@@ -3277,9 +3544,6 @@ pub fn device_console_get_fallback_reason(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use device_console_host_windows::scrcpy_control::{
-        TYPE_INJECT_KEYCODE, TYPE_INJECT_TOUCH_EVENT,
-    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
@@ -3289,9 +3553,9 @@ mod tests {
     }
 
     #[test]
-    fn native_input_request_id_requires_the_target_device_and_ready_control() {
+    fn native_input_requires_the_target_device_and_ready_control() {
         let state = NativeSurfaceState::default();
-        assert!(native_input_request_id(&state, "device-a").is_none());
+        assert!(native_input(&state, "device-a").is_none());
 
         let session = Arc::new(NativeStreamHandle::new(
             "request-a".into(),
@@ -3299,18 +3563,15 @@ mod tests {
             "device-a".into(),
         ));
         state.sessions.0.lock().unwrap().current = Some(session.clone());
-        assert!(native_input_request_id(&state, "device-a").is_none());
+        assert!(native_input(&state, "device-a").is_none());
 
         session.control.open().unwrap();
-        assert!(native_input_request_id(&state, "device-b").is_none());
-        assert_eq!(
-            native_input_request_id(&state, "device-a").as_deref(),
-            Some("request-a"),
-        );
+        assert!(native_input(&state, "device-b").is_none());
+        assert!(Arc::ptr_eq(&native_input(&state, "device-a").unwrap().0, &session));
 
         // An already-snapshotted handle may still own its socket during cleanup.
         session.cancel.store(true, Ordering::Release);
-        assert!(native_input_request_id(&state, "device-a").is_none());
+        assert!(native_input(&state, "device-a").is_none());
     }
 
     #[test]
@@ -3318,15 +3579,38 @@ mod tests {
         let state = NativeSurfaceState::default();
         let session = Arc::new(test_session("gui:a", "11111111"));
         state.sessions.0.lock().unwrap().current = Some(session.clone());
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false, None));
 
         *session.video_size.lock().unwrap() = Some((1280, 720));
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), false));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), false, None));
         session.control.open().unwrap();
-        assert_eq!(native_mirror_dimensions(&state, "device-b"), (None, false));
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), true));
+        assert_eq!(native_mirror_dimensions(&state, "device-b"), (None, false, None));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"),
+            (Some((1280, 720)), true, Some(session.geometry_token(0))));
         assert!(state.sessions.stop(Some("gui:a")));
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false, None));
+    }
+
+    #[test]
+    fn encoder_boundary_invalidates_old_mcp_coordinates_even_at_same_dimensions() {
+        let (state, session, mut peer, writer) = input_test_writer();
+        let old = native_input(&state, "device-a").unwrap();
+        let size = old.size().unwrap();
+        let gesture = old.gesture(size).unwrap();
+        session.input_epoch.fetch_add(1, Ordering::AcqRel);
+        let new = native_input(&state, "device-a").unwrap();
+        assert_eq!(new.size(), Some(size));
+        assert_ne!(old.token(), new.token());
+        assert_eq!(native_mirror_dimensions(&state, "device-a").2.as_deref(), Some(new.token()));
+        assert!(gesture.touch("down", (10, 10), 1).is_err());
+        drop(gesture);
+        assert!(old.gesture(size).is_err());
+        assert!(new.gesture(size).is_ok());
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert!(bytes.is_empty());
     }
 
     #[test]
@@ -3343,6 +3627,252 @@ mod tests {
         assert!(Arc::ptr_eq(&current_session(&state, None).unwrap(), &new));
         assert!(state.sessions.stop(Some("gui:new")));
         assert!(current_session(&state, Some("gui:new")).is_err());
+    }
+
+    fn input_test_writer() -> (
+        NativeSurfaceState, Arc<NativeStreamHandle>, TcpStream, thread::JoinHandle<Result<(), String>>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let state = NativeSurfaceState::default();
+        let session = Arc::new(test_session("gesture", "11111111"));
+        state.sessions.0.lock().unwrap().current = Some(session.clone());
+        *session.video_size.lock().unwrap() = Some((640, 480));
+        session.control.open().unwrap();
+        let writer_session = session.clone();
+        let writer = thread::spawn(move || writer_session.run_control_writer(socket, (640, 480)));
+        (state, session, peer, writer)
+    }
+
+    fn test_popup_hwnd() -> HWND {
+        ensure_class().unwrap();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                video_surface_ex_style(), wide(CLASS_NAME).as_ptr(), std::ptr::null(),
+                WS_POPUP, 0, 0, 64, 64, std::ptr::null_mut(), std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()), std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        hwnd
+    }
+
+    #[test]
+    fn popup_cancel_mode_releases_touch_without_waiting_for_mouse_up() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_CANCELMODE};
+
+        let (state, session, mut peer, writer) = input_test_writer();
+        session.native_frame_presented.store(true, Ordering::Release);
+        let hwnd = test_popup_hwnd();
+        let focus = unsafe { GetFocus() };
+        surface_begin_drag(hwnd, session.clone(), (16, 16));
+        let captured_without_focus_change = unsafe { GetCapture() == hwnd && GetFocus() == focus };
+        unsafe {
+            SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, 0); // Late: must not emit another UP.
+        }
+        let capture_released = unsafe { GetCapture().is_null() && GetFocus() == focus };
+        let input = native_input(&state, "device-a").unwrap();
+        // A writer barrier checks ownership before session teardown could help.
+        let can_start_mcp = input.gesture((640, 480)).is_ok();
+        unsafe { DestroyWindow(hwnd) };
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert!(captured_without_focus_change, "NOACTIVATE popup should take thread capture without taking focus");
+        assert!(capture_released);
+        assert!(can_start_mcp, "a cancelled popup drag must not hold writer ownership");
+        assert_eq!(bytes.len(), 64);
+        assert_eq!(bytes[1], ACTION_DOWN);
+        assert_eq!(bytes[33], ACTION_UP);
+    }
+
+    #[test]
+    fn popup_outside_up_and_capture_loss_finish_the_original_drag_only() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+
+        let (state, session, mut peer, writer) = input_test_writer();
+        session.native_frame_presented.store(true, Ordering::Release);
+        let hwnd = test_popup_hwnd();
+        let other = test_popup_hwnd();
+        let input = native_input(&state, "device-a").unwrap();
+
+        surface_begin_drag(hwnd, session.clone(), (16, 16));
+        // x = -2, y = 80: both outside the 64x64 popup.
+        let outside = ((80isize) << 16) | 0xfffe;
+        unsafe {
+            SendMessageW(hwnd, WM_MOUSEMOVE, 0, outside);
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, outside);
+        }
+        let can_start_after_outside_up = input.gesture((640, 480)).is_ok();
+
+        surface_begin_drag(hwnd, session.clone(), (32, 32));
+        // Simulate unpublishing the mirror before capture changes. Clean-up
+        // must use the original writer, not look up whatever is current.
+        state.sessions.0.lock().unwrap().current = None;
+        let other_keeps_capture = unsafe {
+            SetCapture(other); // Synchronously sends WM_CAPTURECHANGED to hwnd.
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, outside);
+            GetCapture() == other
+        };
+        let can_start_after_capture_loss = input.gesture((640, 480)).is_ok();
+        unsafe {
+            ReleaseCapture();
+            DestroyWindow(other);
+            DestroyWindow(hwnd);
+        }
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert!(other_keeps_capture);
+        assert!(can_start_after_outside_up && can_start_after_capture_loss);
+        let wire = |action, x, y, pressure, action_btn, buttons| {
+            inject_touch(action, SURFACE_POINTER_ID, x, y, 640, 480, pressure, action_btn, buttons)
+        };
+        assert_eq!(bytes, [
+            wire(ACTION_DOWN, 160, 120, 0xffff, BUTTON_PRIMARY, BUTTON_PRIMARY),
+            wire(ACTION_MOVE, 0, 472, 0xffff, 0, BUTTON_PRIMARY),
+            wire(ACTION_UP, 0, 472, 0, 0, 0),
+            wire(ACTION_DOWN, 320, 240, 0xffff, BUTTON_PRIMARY, BUTTON_PRIMARY),
+            wire(ACTION_UP, 320, 240, 0, 0, 0),
+        ].concat());
+    }
+
+    #[test]
+    fn popup_watchdog_handles_a_missed_up_without_releasing_mcp_touches() {
+        let (state, session, mut peer, writer) = input_test_writer();
+        session.native_frame_presented.store(true, Ordering::Release);
+        let hwnd = test_popup_hwnd();
+        let input = native_input(&state, "device-a").unwrap();
+        surface_begin_drag(hwnd, session.clone(), (16, 16));
+        surface_watch_drag(hwnd, true);
+        let was_busy_while_held = input.gesture((640, 480)).is_err();
+        surface_watch_drag(hwnd, false); // No WM_LBUTTONUP reached the popup.
+        let gesture = input.gesture((640, 480)).unwrap();
+        gesture.touch("down", (36, 48), SURFACE_POINTER_ID).unwrap();
+
+        // A queued popup DOWN can lose to MCP on the writer, so its later
+        // release must filter by source even though the wire ID is the same.
+        surface_begin_drag(hwnd, session.clone(), (32, 32));
+        surface_watch_drag(hwnd, false);
+        let mcp_up = gesture.touch("up", (36, 48), SURFACE_POINTER_ID);
+        drop(gesture);
+        unsafe { DestroyWindow(hwnd) };
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert!(was_busy_while_held);
+        mcp_up.unwrap();
+        assert_eq!(bytes, [
+            inject_touch(ACTION_DOWN, SURFACE_POINTER_ID, 160, 120, 640, 480,
+                0xffff, BUTTON_PRIMARY, BUTTON_PRIMARY),
+            inject_touch(ACTION_UP, SURFACE_POINTER_ID, 160, 120, 640, 480, 0, 0, 0),
+            inject_touch(ACTION_DOWN, SURFACE_POINTER_ID, 36, 48, 640, 480, 0xffff, 0, 0),
+            inject_touch(ACTION_UP, SURFACE_POINTER_ID, 36, 48, 640, 480, 0, 0, 0),
+        ].concat());
+    }
+
+    #[test]
+    fn control_writes_both_downs_before_either_finger_is_released() {
+        let (state, session, mut peer, writer) = input_test_writer();
+        let edges = [
+            ("down", ACTION_DOWN, 1, 200), ("down", ACTION_DOWN, 2, 400),
+            ("move", ACTION_MOVE, 1, 150), ("move", ACTION_MOVE, 2, 450),
+            ("up", ACTION_UP, 1, 150), ("up", ACTION_UP, 2, 450),
+        ];
+        let input = native_input(&state, "device-a").unwrap();
+        let gesture = input.gesture((640, 480)).unwrap();
+        for (action, _, pointer, x) in edges {
+            gesture.touch(action, (x, 240), pointer).unwrap();
+        }
+        drop(gesture);
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        let expected: Vec<_> = edges.into_iter().flat_map(|(_, action, id, x)| {
+            inject_touch(action, id, x, 240, 640, 480,
+                if action == ACTION_UP { 0 } else { 0xffff }, 0, 0)
+        }).collect();
+        assert_eq!(bytes, expected, "pinch must put both pointers down before moving either");
+    }
+
+    #[test]
+    fn local_and_mcp_gestures_cannot_steal_or_release_each_others_touches() {
+        let (state, session, mut peer, writer) = input_test_writer();
+        let input = native_input(&state, "device-a").unwrap();
+        let size = (640, 480);
+        let web = |action, id| send_native_touch(&state, action, (20, 30), id, Some("gesture"), false).unwrap();
+        let surface = |action| {
+            session.post_control(None, move |control| {
+                control.touch(TouchSource::Surface, action, 1, TouchPosition { x: 1, y: 2, size })
+                    .map(|_| ())
+            }).unwrap();
+        };
+        web("move", 1); // orphan
+        web("down", 1);
+        web("down", 2); // minimal single-pointer GUI, not a second local owner
+        surface(ACTION_UP); // same wire ID, wrong source
+        assert!(input.gesture(size).err().unwrap().contains("busy"));
+        web("up", 1);
+        web("up", 1); // duplicate
+        let gesture = input.gesture(size).unwrap();
+        let _ = session.with_control(|_| Ok(())).unwrap(); // writer is free during reservation
+        assert!(input.gesture(size).err().unwrap().contains("busy"));
+        web("down", 1); // held off even before MCP's first DOWN
+        gesture.touch("down", (30, 40), 1).unwrap();
+        surface(ACTION_DOWN);
+        web("up", 1);
+        session.post_control(None, |control| control.release_inputs(true)).unwrap(); // GUI blur
+        assert!(input.key(4).err().unwrap().contains("busy"));
+        gesture.touch("up", (30, 40), 1).unwrap();
+        assert!(gesture.touch("up", (30, 40), 1).is_err());
+        drop(gesture);
+        surface(ACTION_UP); // its DOWN was rejected
+        session.with_control(|_| Ok(())).unwrap();
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        let expected: Vec<_> = [(ACTION_DOWN, 20, 30), (ACTION_UP, 20, 30),
+            (ACTION_DOWN, 30, 40), (ACTION_UP, 30, 40)].into_iter().flat_map(|(action, x, y)| {
+            inject_touch(action, 1, x, y, 640, 480,
+                if action == ACTION_UP { 0 } else { 0xffff }, 0, 0)
+        }).collect();
+        assert_eq!(bytes, expected);
+    }
+
+    #[test]
+    fn cancelling_a_pinch_releases_each_active_finger_on_the_old_writer_only() {
+        let (state, old, mut peer, writer) = input_test_writer();
+        let input = native_input(&state, "device-a").unwrap();
+        let gesture = input.gesture((640, 480)).unwrap();
+        gesture.touch("down", (20, 30), 1).unwrap();
+        gesture.touch("down", (40, 50), 2).unwrap();
+        assert!(state.sessions.stop(Some("gesture")));
+        let replacement = Arc::new(test_session("gesture", "11111111"));
+        *replacement.video_size.lock().unwrap() = Some((640, 480));
+        replacement.control.open().unwrap();
+        state.sessions.0.lock().unwrap().current = Some(replacement.clone());
+        assert_ne!(native_input(&state, "device-a").unwrap().token(), input.token());
+        assert!(gesture.touch("move", (60, 50), 1).is_err());
+        drop(gesture);
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        writer.join().unwrap().unwrap();
+        assert!(!old.control.is_open());
+        assert_eq!(bytes.len(), 4 * 32);
+        assert_eq!((bytes[1], bytes[33]), (ACTION_DOWN, ACTION_DOWN));
+        let mut releases: Vec<_> = bytes[64..].chunks_exact(32).collect();
+        releases.sort_by_key(|wire| wire[9]);
+        assert_eq!(releases[0], &inject_touch(ACTION_UP, 1, 20, 30, 640, 480, 0, 0, 0));
+        assert_eq!(releases[1], &inject_touch(ACTION_UP, 2, 40, 50, 640, 480, 0, 0, 0));
     }
 
     #[test]
@@ -3561,11 +4091,18 @@ mod tests {
             decoder_queue_delay_p95_ms: 4.0,
             ui_presenter_lock_wait_p95_ms: 5.0,
             read_per_sec: 6.0,
+            host_queue_resyncs: 7,
+            host_video_queue_p95_ms: 8.0,
+            native_decode_work_p95_ms: 9.0,
+            native_present_work_p95_ms: 10.0,
+            control_queue_p95_ms: 11.0,
+            control_job_p95_ms: 12.0,
         };
         let json = serde_json::to_value(stats).unwrap();
         assert_eq!(json["requestId"], "req");
         assert_eq!(json["scid"], "01234567");
         assert_eq!(json["queueFull"], 2);
+        assert_eq!(json["hostQueueResyncs"], 7);
         for (name, expected) in [
             ("readP95Ms", 1.0),
             ("emitAvgMs", 2.0),
@@ -3573,11 +4110,28 @@ mod tests {
             ("decoderQueueDelayP95Ms", 4.0),
             ("uiPresenterLockWaitP95Ms", 5.0),
             ("readPerSec", 6.0),
+            ("hostVideoQueueP95Ms", 8.0),
+            ("nativeDecodeWorkP95Ms", 9.0),
+            ("nativePresentWorkP95Ms", 10.0),
+            ("controlQueueP95Ms", 11.0),
+            ("controlJobP95Ms", 12.0),
         ] {
             assert_eq!(json[name], expected);
         }
         assert!(json.get("dropped").is_none());
         assert!(json.get("emitP95Ms").is_none());
+    }
+
+    #[test]
+    fn new_session_metadata_requires_a_new_request_even_at_same_dimensions() {
+        let mut header = [0u8; PACKET_HEADER_SIZE];
+        header[0] = 0x80;
+        header[4..8].copy_from_slice(&1280u32.to_be_bytes());
+        header[8..12].copy_from_slice(&720u32.to_be_bytes());
+        assert!(encoder_boundary_error(&header, (1280, 720)).contains("重新配置"));
+        assert!(encoder_boundary_error(&header, (720, 1280)).contains("尺寸已改变"));
+        header[0] = 0;
+        assert!(encoder_boundary_error(&header, (1280, 720)).contains("invalid"));
     }
 
     #[test]
@@ -3746,42 +4300,17 @@ mod tests {
     }
 
     #[test]
-    fn release_messages_drain_active_inputs() {
-        let mut control = SessionControl {
-            active_touches: HashSet::from([7]),
-            active_keys: HashSet::from([4]),
-            ..Default::default()
-        };
-        let messages = control.release_messages(Some((640, 480)));
-
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0][0], TYPE_INJECT_TOUCH_EVENT);
-        assert_eq!(messages[0][1], ACTION_UP);
-        assert_eq!(&messages[0][2..10], &7i64.to_be_bytes());
-        assert_eq!(messages[1][0], TYPE_INJECT_KEYCODE);
-        assert_eq!(messages[1][1], ACTION_UP);
-        assert_eq!(&messages[1][2..6], &4i32.to_be_bytes());
-        assert!(control.active_touches.is_empty());
-        assert!(control.active_keys.is_empty());
-    }
-
-    #[test]
-    fn release_messages_are_empty_when_no_active_input() {
-        assert!(SessionControl::default().release_messages(None).is_empty());
-    }
-
-    #[test]
-    fn release_control_inputs_returns_generated_message_count() {
-        let mut control = SessionControl {
-            active_touches: HashSet::from([7]),
-            active_keys: HashSet::from([4]),
-            ..Default::default()
-        };
-        let count = control.release_inputs(None);
-
-        assert_eq!(count, 2);
-        assert!(control.active_touches.is_empty());
-        assert!(control.active_keys.is_empty());
+    fn releasing_local_inputs_twice_does_not_send_duplicate_ups() {
+        let (state, session, mut peer, writer) = input_test_writer();
+        send_native_touch(&state, "down", (20, 30), 1, Some("gesture"), true).unwrap();
+        session.with_control(|control| control.release_inputs(true)).unwrap();
+        session.with_control(|control| control.release_inputs(true)).unwrap();
+        session.control.close();
+        writer.join().unwrap().unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), 64);
+        assert_eq!(bytes[32..], inject_touch(ACTION_UP, 1, 20, 30, 640, 480, 0, 0, 0));
     }
 
     #[test]

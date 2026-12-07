@@ -158,7 +158,8 @@ fn tool_properties(name: &str) -> &'static str {
         "press_key" => "\"serial\":{\"type\":\"string\"},\"keycode\":{\"type\":\"integer\"}",
         "screen_power" => "\"serial\":{\"type\":\"string\"},\"on\":{\"type\":\"boolean\"}",
         "swipe" | "drag" => "\"serial\":{\"type\":\"string\"},\"fromX\":{\"type\":\"integer\"},\"fromY\":{\"type\":\"integer\"},\"toX\":{\"type\":\"integer\"},\"toY\":{\"type\":\"integer\"}",
-        "pinch" => "\"serial\":{\"type\":\"string\"},\"scale\":{\"type\":\"number\"}",
+        "pinch" => "\"serial\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"scale\":{\"type\":\"number\",\"exclusiveMinimum\":0,\"description\":\"Final divided by initial finger separation; x and y default to the target center.\"}",
+        "scroll" => "\"serial\":{\"type\":\"string\"},\"x\":{\"type\":\"integer\"},\"y\":{\"type\":\"integer\"},\"hscroll\":{\"type\":\"integer\"},\"vscroll\":{\"type\":\"integer\"}",
         "input_text" | "set_clipboard" => "\"serial\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}",
         "launch_app" | "stop_app" | "resolve_app" => "\"serial\":{\"type\":\"string\"},\"package\":{\"type\":\"string\"}",
         "install_app" => "\"serial\":{\"type\":\"string\"},\"apkPath\":{\"type\":\"string\"}",
@@ -178,14 +179,53 @@ fn tool_properties(name: &str) -> &'static str {
 /// and the coverage report so the published schema never drifts between them.
 pub fn tool_input_schema(internal: &str) -> String {
     let props = tool_properties(internal);
-    let extra = if props.is_empty() {
+    let mut extra = if props.is_empty() {
         String::new()
     } else {
         format!(",{props}")
     };
+    if matches!(
+        internal,
+        "device.tap" | "double_tap" | "long_press" | "swipe" | "drag" | "pinch" | "scroll"
+    ) {
+        extra.push_str(",\"coordinateSpace\":");
+        extra.push_str(&coordinate_space_schema().to_string());
+    }
     format!(
         "{{\"type\":\"object\",\"properties\":{{\"sessionId\":{{\"type\":\"string\"}},\"controlLease\":{{\"type\":\"string\"}},\"snapshotGeneration\":{{\"type\":\"integer\"}}{extra}}}}}"
     )
+}
+
+fn coordinate_space_schema() -> Value {
+    use serde_json::json;
+    let shape = |kind, provenance: &[(&str, Value)]| {
+        let mut properties = json!({
+            "kind": { "const": kind },
+            "serial": { "type": "string", "minLength": 1 },
+            "origin": { "const": "top-left" },
+            "width": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "height": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        });
+        let mut required = vec!["kind", "serial", "width", "height"];
+        for (key, value) in provenance {
+            properties[*key] = value.clone();
+            required.push(*key);
+        }
+        json!({
+            "type": "object", "properties": properties,
+            "required": required, "additionalProperties": false
+        })
+    };
+    json!({
+        "description": "Copy coordinateSpace from slate_screenshot/slate_take_screenshot or slate_get_mirror_stats. Coordinates are bounds-checked. Screenshot coordinates require the same verified display geometry; stale mirror coordinates fail without ADB fallback. Omitted (legacy): live video pixels when native control is ready, otherwise device pixels for supported ADB actions.",
+        "oneOf": [
+            shape("device-display-pixels", &[
+                ("displayUniqueId", json!({"type": "string", "minLength": 1})),
+                ("rotation", json!({"type": "integer", "minimum": 0, "maximum": 3})),
+            ]),
+            shape("mirror-video-pixels", &[("sessionToken", json!({"type": "string", "minLength": 1}))]),
+        ],
+    })
 }
 
 fn effect_label(effect: SideEffect) -> &'static str {
@@ -569,6 +609,28 @@ mod tests {
         assert!(response.contains("\"name\":\"slate_tap\""));
         // Schemas still resolve through the internal-name table.
         assert!(response.contains("\"x\":{\"type\":\"integer\"}"));
+    }
+
+    #[test]
+    fn coordinate_tools_advertise_optional_provenance_and_pinch_center() {
+        let payload: Value = serde_json::from_str(&tools_list_response(
+            "9", &ToolManifest::standard().unwrap(),
+        )).unwrap();
+        let tools = payload["result"]["tools"].as_array().unwrap();
+        for name in ["slate_tap", "slate_double_tap", "slate_long_press",
+                     "slate_swipe", "slate_drag", "slate_pinch", "slate_scroll"] {
+            let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            let schema = &tool["inputSchema"];
+            let space = &schema["properties"]["coordinateSpace"];
+            assert_eq!(space["oneOf"][0]["properties"]["kind"]["const"], "device-display-pixels", "{name}");
+            assert_eq!(space["oneOf"][1]["properties"]["kind"]["const"], "mirror-video-pixels", "{name}");
+            assert!(!schema["required"].as_array().is_some_and(
+                |required| required.iter().any(|field| field == "coordinateSpace")));
+            if name == "slate_pinch" || name == "slate_scroll" {
+                assert_eq!(schema["properties"]["x"]["type"], "integer");
+                assert_eq!(schema["properties"]["y"]["type"], "integer");
+            }
+        }
     }
 
     #[test]

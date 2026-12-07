@@ -51,3 +51,27 @@ fn decodes_captured_scrcpy_stream_to_visible_pixels() {
     eprintln!("non-black pixel ratio = {ratio:.3}");
     assert!(ratio > 0.2, "decoded frame is mostly black: {ratio:.3}");
 }
+
+#[test]
+#[ignore = "requires local scrcpy packets in evidence/local/h264-dump; run manually"]
+fn resync_flushes_native_decoder_and_can_decode_the_next_keyframe() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/local/h264-dump");
+    let config = fs::read(dir.join("config.bin")).expect("config packet");
+    let key = fs::read(dir.join("key.bin")).expect("key packet");
+    let mut decoder = H264Decoder::new(1080, 2340, &config).expect("decoder init");
+    for restart in [false, true] {
+        if restart {
+            decoder.restart_from_header(&config).expect("flush and queue SPS/PPS");
+        }
+        let mut frame = decoder.decode(&key).expect("decode keyframe");
+        for index in 1..=10 {
+            if frame.is_some() {
+                break;
+            }
+            let Ok(bytes) = fs::read(dir.join(format!("delta-{index:02}.bin"))) else { break };
+            frame = decoder.decode(&bytes).expect("decode delta");
+        }
+        let frame = frame.expect("decoder did not produce output from a complete chain");
+        assert_eq!((frame.width, frame.height), (1080, 2340));
+    }
+}

@@ -36,6 +36,12 @@ export interface NativeVideoStats {
   renderFrameIntervalP95Ms: number;
   decoderQueueDelayP95Ms: number;
   uiPresenterLockWaitP95Ms: number;
+  hostQueueResyncs: number;
+  hostVideoQueueP95Ms: number;
+  nativeDecodeWorkP95Ms: number;
+  nativePresentWorkP95Ms: number;
+  controlQueueP95Ms: number;
+  controlJobP95Ms: number;
   /** Rust 侧本窗口每秒读包数，与前端 packetsPerSec 对照可判断 IPC 积压 */
   readPerSec: number;
 }
@@ -53,6 +59,8 @@ export interface WebCodecsDiagnostics {
   queueResets: number;
   base64DecodeMsTotal: number;
   drawMsTotal: number;
+  webDecodeP95Ms: number;
+  webPacketToDrawP95Ms: number;
   colorRange: string;
   /** Rust 侧读包间隔 p95（毫秒）：socket/编码器出帧抖动 */
   rustReadP95Ms: number;
@@ -66,14 +74,30 @@ export interface WebCodecsDiagnostics {
 export interface NativeVideoHandlers {
   onDiagnostics?: (diagnostics: WebCodecsDiagnostics) => void;
   onPlaybackError?: (reason: string) => void;
+  onFirstFrame?: () => void;
+  onPlaybackStable?: () => void;
 }
 
 const PACKET_EVENT = "native-scrcpy-packet";
 const MAX_DECODE_QUEUE = 12;
+// Keep this grace interval in sync with the native presenter.
+const PLAYBACK_STABLE_AFTER_MS = 8000;
 const MAX_CONSECUTIVE_ERRORS = 3;
 const PACKET_IDLE_GAP_MS = 1000;
 const ACTIVE_STALL_MS = 2500;
 const ACTIVE_STALL_MIN_PACKETS = 8;
+const MAX_TIMING_SAMPLES = 240;
+const MAX_TIMED_PACKETS = 64;
+
+function sampleTiming(samples: number[], value: number) {
+  if (samples.length === MAX_TIMING_SAMPLES) samples.shift();
+  samples.push(value);
+}
+
+function timingP95(samples: number[]) {
+  samples.sort((a, b) => a - b);
+  return samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))] ?? 0;
+}
 
 function base64ToBytes(value: string): Uint8Array {
   const fromBase64 = (Uint8Array as typeof Uint8Array & {
@@ -174,6 +198,9 @@ export async function attachNativeVideo(
     desynchronized: true
   } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
   if (!context) throw new Error("canvas 2d context 不可用");
+  // The canvas stays mounted across requests. Never pair the previous device
+  // or orientation's pixels with newly connected control geometry.
+  context.clearRect(0, 0, canvas.width, canvas.height);
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
 
@@ -183,6 +210,8 @@ export async function attachNativeVideo(
   let lastConfig: { codec: string; description: Uint8Array } | null = null;
   let disposed = false;
   let failed = false;
+  let firstDrawAt: number | null = null;
+  let stableReported = false;
   let consecutiveErrors = 0;
   let lastPacketAt: number | null = null;
   let activeSince: number | null = null;
@@ -203,10 +232,14 @@ export async function attachNativeVideo(
   let lastFrameAt = 0;
   let framesSinceTick = 0;
   const intervals: number[] = [];
+  const decodeTimes: number[] = [];
+  const packetToDrawTimes: number[] = [];
+  const packetTimings = new Map<number, { receivedAt: number; submittedAt: number }>();
 
   // 只画最新帧：解码回调只登记帧（过期帧立即 close），rAF 按显示周期取最新
   // 帧绘制。正常情况下解码器仍处理完整的 H.264 参考链，但画布不排队。
   let pendingFrame: any = null;
+  let pendingReceivedAt: number | null = null;
   let drawRaf: number | null = null;
 
   const renderFrame = (frame: any) => {
@@ -251,11 +284,22 @@ export async function attachNativeVideo(
   const drawLatest = () => {
     drawRaf = null;
     const frame = pendingFrame;
+    const receivedAt = pendingReceivedAt;
     pendingFrame = null;
+    pendingReceivedAt = null;
     if (!frame) return;
     try {
       if (disposed || failed) return;
       renderFrame(frame);
+      const drawnAt = now();
+      if (receivedAt !== null) sampleTiming(packetToDrawTimes, drawnAt - receivedAt);
+      if (firstDrawAt === null) {
+        firstDrawAt = drawnAt;
+        handlers.onFirstFrame?.();
+      } else if (!stableReported && drawnAt - firstDrawAt >= PLAYBACK_STABLE_AFTER_MS) {
+        stableReported = true;
+        handlers.onPlaybackStable?.();
+      }
       consecutiveErrors = 0;
       activeSince = null;
       activePackets = 0;
@@ -274,6 +318,11 @@ export async function attachNativeVideo(
     decodedFrames += 1;
     framesSinceTick += 1;
     const arrivedAt = now();
+    const timing = packetTimings.get(frame.timestamp);
+    if (timing) {
+      sampleTiming(decodeTimes, arrivedAt - timing.submittedAt);
+      packetTimings.delete(frame.timestamp);
+    }
     if (lastFrameAt > 0) {
       intervals.push(arrivedAt - lastFrameAt);
       if (intervals.length > 240) intervals.shift();
@@ -281,6 +330,7 @@ export async function attachNativeVideo(
     lastFrameAt = arrivedAt;
     if (pendingFrame) pendingFrame.close?.();
     pendingFrame = frame;
+    pendingReceivedAt = timing?.receivedAt ?? null;
     if (drawRaf === null) {
       drawRaf = window.requestAnimationFrame(drawLatest);
     }
@@ -312,6 +362,8 @@ export async function attachNativeVideo(
       queueResets,
       base64DecodeMsTotal,
       drawMsTotal,
+      webDecodeP95Ms: timingP95(decodeTimes),
+      webPacketToDrawP95Ms: timingP95(packetToDrawTimes),
       colorRange,
       rustReadP95Ms: rustStats.readP95Ms,
       rustEmitAvgMs: rustStats.emitAvgMs,
@@ -319,6 +371,8 @@ export async function attachNativeVideo(
       timestampMs: now()
     });
     intervals.length = 0;
+    decodeTimes.length = 0;
+    packetToDrawTimes.length = 0;
     packetsSinceTick = 0;
     framesSinceTick = 0;
   };
@@ -337,6 +391,8 @@ export async function attachNativeVideo(
     }
     pendingFrame?.close?.();
     pendingFrame = null;
+    pendingReceivedAt = null;
+    packetTimings.clear();
   };
 
   const failPlayback = (message: string, error?: unknown) => {
@@ -400,7 +456,7 @@ export async function attachNativeVideo(
     base64DecodeMsTotal += now() - start;
     return bytes;
   };
-  const handleFrame = (packet: NativeH264Packet) => {
+  const handleFrame = (packet: NativeH264Packet, receivedAt: number) => {
     // 不单独丢弃 delta（它可能是后续帧的参考）。积压时放弃整个旧参考链，
     // 只在收到关键帧时用缓存的 SPS/PPS 重建；等待期间无需做 base64/AVCC 转换。
     if (decoder && decoder.decodeQueueSize >= MAX_DECODE_QUEUE) {
@@ -416,6 +472,13 @@ export async function attachNativeVideo(
       timestamp: packet.pts,
       data: toLengthPrefixed(decodeBytes(packet.data))
     });
+    if (handlers.onDiagnostics) {
+      if (packetTimings.size === MAX_TIMED_PACKETS) {
+        const oldest = packetTimings.keys().next();
+        if (!oldest.done) packetTimings.delete(oldest.value);
+      }
+      packetTimings.set(packet.pts, { receivedAt, submittedAt: now() });
+    }
     decoder.decode(chunk);
     if (typeof decoder.decodeQueueSize === "number") {
       queuePeak = Math.max(queuePeak, decoder.decodeQueueSize);
@@ -436,8 +499,9 @@ export async function attachNativeVideo(
         colorRange = "unknown";
         canvas.style.filter = "";
       } else {
-        trackActiveInput(now());
-        if (!failed) handleFrame(payload);
+        const receivedAt = now();
+        trackActiveInput(receivedAt);
+        if (!failed) handleFrame(payload, receivedAt);
       }
     } catch (error) {
       onDecodeError(error);

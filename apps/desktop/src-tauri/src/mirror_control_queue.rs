@@ -81,18 +81,33 @@ mod tests {
         queue.close();
         worker.join().unwrap().unwrap();
     }
+
+    #[test]
+    fn closing_between_dequeue_and_dispatch_drops_the_old_job() {
+        let queue = ControlQueue::<Vec<u8>>::default();
+        queue.open().unwrap();
+        queue.post(None, |out| out.push(1)).unwrap();
+        let mut out = Vec::new();
+        queue
+            .run_with_dequeue_hook(&mut out, &AtomicBool::new(false), |_| true, || queue.close())
+            .unwrap();
+        assert!(out.is_empty());
+    }
 }
 use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Condvar, Mutex,
 };
+use std::time::Instant;
 
 const MAX_PENDING: usize = 128;
+const MAX_TIMING_SAMPLES: usize = 256;
 type Operation<S> = Box<dyn FnOnce(&mut S) + Send>;
 
 struct Job<S> {
     move_pointer: Option<i64>,
+    queued_at: Instant,
     run: Operation<S>,
 }
 
@@ -112,6 +127,8 @@ struct Pending<S> {
 pub(crate) struct ControlQueue<S> {
     pending: Mutex<Pending<S>>,
     ready: Condvar,
+    closed: AtomicBool,
+    timings: Mutex<VecDeque<(f64, f64)>>,
 }
 
 impl<S> Default for ControlQueue<S> {
@@ -122,6 +139,8 @@ impl<S> Default for ControlQueue<S> {
                 jobs: VecDeque::new(),
             }),
             ready: Condvar::new(),
+            closed: AtomicBool::new(false),
+            timings: Mutex::default(),
         }
     }
 }
@@ -148,6 +167,7 @@ impl<S> ControlQueue<S> {
     pub(crate) fn close(&self) {
         if let Ok(mut pending) = self.pending.lock() {
             if !matches!(pending.status, Status::Closed(_)) {
+                self.closed.store(true, Ordering::Release);
                 pending.status = Status::Closed(None);
                 pending.jobs.clear();
             }
@@ -184,6 +204,7 @@ impl<S> ControlQueue<S> {
             // An overload cannot safely discard arbitrary DOWN/UP/key events.
             // Fail the session explicitly; the writer releases delivered inputs.
             let error = "scrcpy control queue overload";
+            self.closed.store(true, Ordering::Release);
             pending.status = Status::Closed(Some(error));
             pending.jobs.clear();
             self.ready.notify_one();
@@ -191,6 +212,7 @@ impl<S> ControlQueue<S> {
         }
         pending.jobs.push_back(Job {
             move_pointer,
+            queued_at: Instant::now(),
             run: Box::new(run),
         });
         self.ready.notify_one();
@@ -210,11 +232,27 @@ impl<S> ControlQueue<S> {
             .map_err(|_| "scrcpy control queue closed before writing".to_string())?
     }
 
+    pub(crate) fn take_timing(&self) -> (Vec<f64>, Vec<f64>) {
+        // Move samples out before allocating the two percentile inputs.
+        let samples = self.timings.lock().map(|mut s| std::mem::take(&mut *s));
+        samples.map(|s| s.into_iter().unzip()).unwrap_or_default()
+    }
+
     pub(crate) fn run(
         &self,
         state: &mut S,
         cancelled: &AtomicBool,
         connected: impl Fn(&S) -> bool,
+    ) -> Result<(), String> {
+        self.run_with_dequeue_hook(state, cancelled, connected, || {})
+    }
+
+    fn run_with_dequeue_hook(
+        &self,
+        state: &mut S,
+        cancelled: &AtomicBool,
+        connected: impl Fn(&S) -> bool,
+        before_dispatch: impl Fn(),
     ) -> Result<(), String> {
         let result = (|| loop {
             let job = {
@@ -240,10 +278,26 @@ impl<S> ControlQueue<S> {
                         .map_err(|_| "control queue lock failed")?;
                 }
             };
+            before_dispatch();
             if cancelled.load(Ordering::Acquire) {
                 return Ok(());
             }
+            let started = Instant::now();
+            // Dequeue is not the write boundary. A replacement can close the
+            // writer here; skip this job and retain the terminal queue result.
+            if self.closed.load(Ordering::Acquire) {
+                continue;
+            }
             (job.run)(state);
+            if let Ok(mut timings) = self.timings.try_lock() {
+                if timings.len() == MAX_TIMING_SAMPLES {
+                    timings.pop_front();
+                }
+                timings.push_back((
+                    started.duration_since(job.queued_at).as_secs_f64() * 1000.0,
+                    started.elapsed().as_secs_f64() * 1000.0,
+                ));
+            }
             if !connected(state) {
                 return Err("scrcpy control socket write failed".into());
             }

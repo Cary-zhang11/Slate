@@ -11,7 +11,7 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { type ConsoleAction, type ConsoleState } from "../../consoleState";
-import { mapViewportPoint } from "./viewport";
+import { mapViewportPoint, type Point } from "./viewport";
 import {
   acceptsMirrorEvent,
   canForwardMirrorKey,
@@ -132,6 +132,14 @@ interface Props {
   liveMirrorSupported?: boolean;
 }
 
+interface TouchGesture {
+  pointerId: number;
+  canvas: HTMLCanvasElement;
+  requestId: string;
+  lastPoint: Point;
+  pressStart: Point | null;
+}
+
 export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }: Props) {
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const pushEvent = (name: string, detail: string, time: string) =>
@@ -141,23 +149,29 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
   const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
-  // 长按防抖：按下起点（视口坐标），移动小于阈值的 move 不注入，
-  // 避免鼠标微抖不断刷新 Android 的长按计时。
-  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const touchRef = useRef<TouchGesture | null>(null);
+  const clearTouch = () => {
+    const touch = touchRef.current;
+    if (!touch) return;
+    // Capture release can produce lostpointercapture; it must not end this touch again.
+    touchRef.current = null;
+    if (touch.canvas.hasPointerCapture(touch.pointerId)) touch.canvas.releasePointerCapture(touch.pointerId);
+  };
   // 合成模式的透明洞要等第一帧呈递后再打开，避免启动瞬间露出桌面。
   const pendingHoleRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
   const serialRef = useRef<string | null>(null);
   const selectedSerialRef = useRef(state.selectedSerial);
   selectedSerialRef.current = state.selectedSerial;
   const activeRequestRef = useRef<string | null>(null);
+  const presentedRequestRef = useRef<string | null>(null);
   const listenerScopeRef = useRef<symbol | null>(null);
   const stopIntentRef = useRef(0);
   const lastLocalInteractionAtRef = useRef(0);
   const retryStartAfterListenRef = useRef(false);
   const stopTaskRef = useRef<Promise<boolean> | null>(null);
-  // 断流自动重连：attempts 计数（流存活 8s 后重置），embedRef 指向最新
+  // 断流自动重连：attempts 计数（首帧后存活 8s 再重置），embedRef 指向最新
   // embedRealDevice，避免事件监听闭包捕获旧渲染的函数。
-  const reconnectRef = useRef({ attempts: 0, timer: 0, resetTimer: 0 });
+  const reconnectRef = useRef({ attempts: 0, timer: 0 });
   const embedRef = useRef<() => Promise<void>>(async () => {});
   // 用户手动停止投屏的设备序列号：阻止"停止后又被自动投屏拉起"，改选别台设备时失效。
   const manualStopRef = useRef<string | null>(null);
@@ -205,11 +219,12 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   const stopTransport = () => {
     const requestId = activeRequestRef.current;
     activeRequestRef.current = null;
+    presentedRequestRef.current = null;
     detachVideoRef.current?.();
     detachVideoRef.current = null;
     pendingHoleRef.current = null;
     surfaceKeyRef.current = "";
-    pressStartRef.current = null;
+    clearTouch(); // Stream teardown releases any native contacts for this request.
     const stage = screenRef.current;
     if (stage && document.activeElement === stage) stage.blur();
     updateVideoHole(null);
@@ -232,7 +247,6 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
 
   const queueReconnect = (failedSerial: string | null, message: string) => {
     const retry = reconnectRef.current;
-    window.clearTimeout(retry.resetTimer);
     window.clearTimeout(retry.timer);
     const plan = planMirrorReconnect(failedSerial, selectedSerialRef.current, retry.attempts);
     if (plan.kind === "switch") {
@@ -258,6 +272,19 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     void stopTransport();
     clearVideoState();
     queueReconnect(serialRef.current, message);
+  };
+
+  const onFirstVideoFrame = (requestId: string) => {
+    if (activeRequestRef.current !== requestId || presentedRequestRef.current === requestId) return;
+    presentedRequestRef.current = requestId;
+  };
+
+  const onVideoPlaybackStable = (requestId: string) => {
+    // Only a later successful paint/present can restore the budget. A stream
+    // that opens or paints once and then stalls must exhaust its retries.
+    if (activeRequestRef.current === requestId && presentedRequestRef.current === requestId) {
+      reconnectRef.current.attempts = 0;
+    }
   };
 
   const embedRealDeviceImpl = async (scope: symbol, stopIntent: number) => {
@@ -353,6 +380,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       await destroyNativeSurface();
       try {
         const detach = await attachNativeVideo(canvas, requestId, {
+          onFirstFrame: () => onFirstVideoFrame(requestId),
+          onPlaybackStable: () => onVideoPlaybackStable(requestId),
           onDiagnostics: (value) => {
             if (activeRequestRef.current === requestId) setDiag(value);
           },
@@ -424,8 +453,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       manualStopRef.current = selectedSerialRef.current ?? stoppedSerial;
     }
     window.clearTimeout(reconnectRef.current.timer);
-    window.clearTimeout(reconnectRef.current.resetTimer);
-    reconnectRef.current = { attempts: 0, timer: 0, resetTimer: 0 };
+    reconnectRef.current = { attempts: 0, timer: 0 };
     serialRef.current = null;
     const stopTask = stopTransport();
     clearVideoState();
@@ -560,17 +588,22 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     }
   };
 
-  // 触摸逐事件直发：rAF 合并 + 抬手前 120ms 停顿会抹掉 Android 计算 fling
-  // 所需的最近几帧速度，桌面左右翻页因此翻不动。回到原生 scrcpy 的手感。
-  const sendTouch = async (action: "down" | "move" | "up", event: ReactPointerEvent<HTMLCanvasElement>) => {
+  const stillTargetsMirror = (requestId: string) =>
+    activeRequestRef.current === requestId && isMirrorInputTarget(serialRef.current, selectedSerialRef.current);
+  const pointerInputRequest = () => {
     const requestId = activeRequestRef.current;
-    if (!embedded || !requestId || !videoSession) return;
-    event.preventDefault();
-    // down 必须在画面内才开始；move/up 允许夹取到边缘，确保手势完整收尾。
-    const point = nativePoint(event, action !== "down");
-    if (!point) return;
+    return embedded && requestId && videoSession?.requestId === requestId
+      && presentedRequestRef.current === requestId && stillTargetsMirror(requestId)
+      ? requestId : null;
+  };
+
+  // Keep dispatch synchronous up to IPC, with no rAF or waiting between moves, for Android fling.
+  const sendTouch = async (touch: TouchGesture, action: "down" | "move" | "up", point: Point) => {
+    const { requestId } = touch;
+    // The DOM ID is only for local ownership. The scrcpy GUI contact remains ID 0.
     const result = await nativeTouch(requestId, action, point.x, point.y, 0);
-    if (!result.ok && activeRequestRef.current === requestId) {
+    if (!result.ok && stillTargetsMirror(requestId)) {
+      if (action === "down" && touchRef.current === touch) clearTouch();
       if (/control|not connected|write/i.test(result.error)) {
         onStreamFailed(requestId, result.error);
       } else {
@@ -578,6 +611,87 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       }
     }
   };
+
+  const startTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    screenRef.current?.focus({ preventScroll: true });
+    const requestId = pointerInputRequest();
+    if (!requestId) return;
+    if (event.button === 1 || event.button === 2) {
+      event.preventDefault(); // Keep browser actions (e.g. middle-button autoscroll) out of the mirror.
+      return;
+    }
+    if (event.button !== 0 || touchRef.current) return;
+    const point = nativePoint(event);
+    if (!point) return;
+    const canvas = event.currentTarget;
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      return;
+    }
+    // Don't start a remote contact if the browser couldn't capture the pointer.
+    if (!canvas.hasPointerCapture(event.pointerId)) return;
+    event.preventDefault();
+    const touch: TouchGesture = {
+      pointerId: event.pointerId,
+      canvas,
+      requestId,
+      lastPoint: point,
+      pressStart: { x: event.clientX, y: event.clientY }
+    };
+    touchRef.current = touch;
+    void sendTouch(touch, "down", point);
+  };
+
+  const ownedTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const touch = touchRef.current;
+    return touch?.pointerId === event.pointerId && touch.canvas === event.currentTarget ? touch : null;
+  };
+
+  const endTouch = (touch: TouchGesture, point = touch.lastPoint) => {
+    clearTouch();
+    // Allow only cleanup of the same installed request, not input into its replacement.
+    if (activeRequestRef.current === touch.requestId) void sendTouch(touch, "up", point);
+  };
+
+  const finishTouch = (event: ReactPointerEvent<HTMLCanvasElement>, cancelled = false) => {
+    const touch = ownedTouch(event);
+    if (!touch) return;
+    event.preventDefault();
+    const point = !cancelled && pointerInputRequest() === touch.requestId ? nativePoint(event, true) : null;
+    endTouch(touch, point ?? touch.lastPoint);
+  };
+
+  const moveTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const touch = ownedTouch(event);
+    if (!touch) return;
+    if (pointerInputRequest() !== touch.requestId) {
+      endTouch(touch);
+      return;
+    }
+    // A chorded mouse reports the primary release via pointermove, not pointerup.
+    if (event.pointerType === "mouse" && event.button === 0 && (event.buttons & 1) === 0) {
+      finishTouch(event);
+      return;
+    }
+    if (touch.pressStart) {
+      const dx = event.clientX - touch.pressStart.x;
+      const dy = event.clientY - touch.pressStart.y;
+      if (dx * dx + dy * dy < 36) return; // Ignore <6 CSS px of long-press jitter.
+    }
+    const point = nativePoint(event, true);
+    if (!point) return;
+    event.preventDefault();
+    touch.pressStart = null;
+    touch.lastPoint = point;
+    void sendTouch(touch, "move", point);
+  };
+
+  useLayoutEffect(() => {
+    const touch = touchRef.current;
+    // Selection can change before the asynchronous stop/start completes.
+    if (touch && pointerInputRequest() !== touch.requestId) endTouch(touch);
+  });
 
   // 滚轮逐事件直发，量纲对齐 scrcpy 官方 v5.0.1：
   //   SDL 一个鼠标档位 event->y = ±1 → 消息 vscroll = ±1（协议范围 [-16,16]）
@@ -587,8 +701,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   // 才会一下滚到底。触控板的小 delta 按比例累加，与 scrcpy 的分数值一致。
   const SCRCPY_SCROLL_UNIT = 65536 / 16; // 一个滚轮档 = AXIS ±1
   const sendWheel = (event: ReactWheelEvent<HTMLCanvasElement>) => {
-    const requestId = activeRequestRef.current;
-    if (!embedded || !requestId || !videoSession) return;
+    const requestId = pointerInputRequest();
+    if (!requestId) return;
     event.preventDefault();
     const point = nativePoint(event);
     if (!point) return;
@@ -723,19 +837,21 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     }
   };
 
+  const releaseMirrorInputs = () => {
+    // Native release also covers keys and popup input. Don't submit a second GUI UP.
+    clearTouch();
+    const requestId = activeRequestRef.current;
+    if (embedded && requestId) void nativeReleaseInputs(requestId);
+  };
+
   useEffect(() => {
-    const releaseInputs = () => {
-      const requestId = activeRequestRef.current;
-      if (!embedded || !requestId) return;
-      void nativeReleaseInputs(requestId);
-    };
     const onVisibilityChange = () => {
-      if (document.hidden) releaseInputs();
+      if (document.hidden) releaseMirrorInputs();
     };
-    window.addEventListener("blur", releaseInputs);
+    window.addEventListener("blur", releaseMirrorInputs);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.removeEventListener("blur", releaseInputs);
+      window.removeEventListener("blur", releaseMirrorInputs);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [embedded]);
@@ -939,21 +1055,16 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       subscribe<MirrorRequestEvent & { message: string }>("native-video-error", ({ requestId, message }) => {
         onStreamFailed(requestId, message);
       }),
-      subscribe("native-video-first-frame", () => {
+      subscribe("native-video-first-frame", ({ requestId }) => {
+        onFirstVideoFrame(requestId);
         if (!pendingHoleRef.current) return;
         updateVideoHole(pendingHoleRef.current);
         pendingHoleRef.current = null;
       }),
+      subscribe("native-video-playback-stable", ({ requestId }) => onVideoPlaybackStable(requestId)),
       subscribe<NativeVideoSession>("native-video-opened", (session) => {
         layoutGeneration.current += 1;
         setVideoSession(session);
-        // The IPC reply only means the worker was queued. Start the stability
-        // timer once this session has actually connected to the device.
-        const retry = reconnectRef.current;
-        window.clearTimeout(retry.resetTimer);
-        retry.resetTimer = window.setTimeout(() => {
-          if (activeRequestRef.current === session.requestId) retry.attempts = 0;
-        }, 8000);
       }),
       subscribe<NativeVideoStats>("native-video-stats", setVideoStats),
       subscribe<MirrorRequestEvent & { occurredAtMs?: number }>("native-video-focus", ({ occurredAtMs }) => {
@@ -987,7 +1098,6 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       document.removeEventListener("focusin", recordLocalInteraction, true);
       if (listenerScopeRef.current === scope) listenerScopeRef.current = null;
       window.clearTimeout(reconnectRef.current.timer);
-      window.clearTimeout(reconnectRef.current.resetTimer);
       if (activeRequestRef.current !== null) void stopTransport();
       else detachVideoRef.current?.();
     };
@@ -1051,10 +1161,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
             aria-label="投屏画面，聚焦后可用键盘操作设备"
             onKeyDown={onMirrorKeyDown}
             onBlur={(event) => {
-              const requestId = activeRequestRef.current;
-              if (requestId && !event.currentTarget.contains(event.relatedTarget)) {
-                void nativeReleaseInputs(requestId);
-              }
+              if (!event.currentTarget.contains(event.relatedTarget)) releaseMirrorInputs();
             }}
           >
             <canvas
@@ -1072,57 +1179,25 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
                 pointerEvents: embedded ? "auto" : "none",
                 touchAction: "none"
               }}
-              onPointerDown={(event) => {
-                screenRef.current?.focus({ preventScroll: true });
-                event.currentTarget.setPointerCapture(event.pointerId);
-                pressStartRef.current = { x: event.clientX, y: event.clientY };
-                void sendTouch("down", event);
-              }}
-              onPointerMove={(event) => {
-                // 用 pointercapture 下 buttons 可能为 0（某些设备/触控板），
-                // 改判"是否处于按下状态"而不是严格等 1，避免拖动突然中断丢 UP 之外的空转。
-                if (event.buttons === 0 && event.pressure === 0) return;
-                const start = pressStartRef.current;
-                if (start) {
-                  const dx = event.clientX - start.x;
-                  const dy = event.clientY - start.y;
-                  // 微抖（<6px CSS 像素）不注入，让 Android 的长按计时不被重置。
-                  if (dx * dx + dy * dy < 36) return;
-                  pressStartRef.current = null; // 已越过阈值，后续 move 全部放行
-                }
-                void sendTouch("move", event);
-              }}
-              onPointerUp={(event) => {
-                pressStartRef.current = null;
-                void sendTouch("up", event);
-                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                  event.currentTarget.releasePointerCapture(event.pointerId);
-                }
-              }}
-              onPointerCancel={(event) => {
-                pressStartRef.current = null;
-                void sendTouch("up", event);
-              }}
-              onLostPointerCapture={(event) => {
-                // 窗口失焦/指针被系统收走时不会触发 pointerup，必须补发 UP，
-                // 否则设备端手指永远按着，之后完全无法触屏。
-                pressStartRef.current = null;
-                void sendTouch("up", event);
-              }}
+              onPointerDown={startTouch}
+              onPointerMove={moveTouch}
+              onPointerUp={finishTouch}
+              onPointerCancel={(event) => finishTouch(event, true)}
+              onLostPointerCapture={(event) => finishTouch(event, true)}
               onWheel={sendWheel}
               // 对齐 scrcpy：右键=返回键，中键=主页键。
               onAuxClick={(event) => {
-                if (event.button !== 1 || !embedded) return;
+                if (event.button !== 1 || !pointerInputRequest()) return;
                 event.preventDefault();
                 void tapKey(3, "主页键");
               }}
               onContextMenu={(event) => {
-                if (!embedded) return;
+                if (!pointerInputRequest()) return;
                 event.preventDefault();
                 void tapKey(4, "返回键");
               }}
             />
-            {!videoOnly && videoStats && (
+            {!videoOnly && (videoStats || diag) && (
               <div
                 data-mirror-diagnostics
                 style={{
@@ -1138,42 +1213,32 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
                   fontSize: 10,
                   lineHeight: 1.4,
                   pointerEvents: "none",
-                  whiteSpace: "nowrap"
-                }}
-              >
-                {videoStats.width}x{videoStats.height} · 包 {videoStats.packets} · 发 {videoStats.emitted} · 队列满 {videoStats.queueFull}
-                {!diag && (
-                  <>
-                    <br />
-                    P95 · 帧距 {videoStats.renderFrameIntervalP95Ms.toFixed(1)}ms
-                    {" · "}解码排队 {videoStats.decoderQueueDelayP95Ms.toFixed(1)}ms
-                    {" · "}缩放等锁 {videoStats.uiPresenterLockWaitP95Ms.toFixed(1)}ms
-                  </>
-                )}
-              </div>
-            )}
-            {!videoOnly && diag && (
-              <div
-                data-mirror-diagnostics
-                style={{
-                  position: "absolute",
-                  left: 6,
-                  top: videoStats ? 40 : 6,
-                  zIndex: 9,
-                  maxWidth: "calc(100% - 12px)",
-                  padding: "3px 6px",
-                  borderRadius: 6,
-                  background: "rgba(0, 0, 0, 0.68)",
-                  color: "#fff",
-                  fontSize: 9,
-                  lineHeight: 1.4,
-                  pointerEvents: "none",
                   whiteSpace: "normal"
                 }}
               >
-                解 {diag.fps.toFixed(1)}fps · 帧距 p95 {diag.p95FrameIntervalMs.toFixed(1)}ms
-                <br />队列峰 {diag.queuePeak} · 重同步 {diag.queueResets} · 绘制累计 {diag.drawMsTotal.toFixed(0)}ms · 包/秒 {diag.packetsPerSec.toFixed(0)}
-                <br />读包 p95 {diag.rustReadP95Ms.toFixed(1)}ms · 投递均 {diag.rustEmitAvgMs.toFixed(2)}ms · 读/秒 {diag.rustReadPerSec.toFixed(0)}
+                {videoStats && (
+                  <>
+                    {videoStats.width}×{videoStats.height} · 主机重同步 {videoStats.hostQueueResyncs ?? videoStats.queueFull}
+                    <br />
+                    p95 · 主机排队 {(videoStats.hostVideoQueueP95Ms ?? 0).toFixed(1)}ms
+                    {" · "}控制排队 {(videoStats.controlQueueP95Ms ?? 0).toFixed(1)}ms
+                    {" / 写任务 "}{(videoStats.controlJobP95Ms ?? 0).toFixed(1)}ms
+                    <br />
+                  </>
+                )}
+                {diag ? (
+                  <>
+                    Web 解 {diag.fps.toFixed(1)} fps · 解码 p95 {diag.webDecodeP95Ms.toFixed(1)}ms
+                    {" · "}收包到绘制 p95 {diag.webPacketToDrawP95Ms.toFixed(1)}ms
+                    <br />队列峰 {diag.queuePeak} · 重同步 {diag.queueResets} · 投递均 {diag.rustEmitAvgMs.toFixed(2)}ms
+                  </>
+                ) : videoStats && (
+                  <>
+                    帧距 p95 {videoStats.renderFrameIntervalP95Ms.toFixed(1)}ms
+                    {" · "}解码 {(videoStats.nativeDecodeWorkP95Ms ?? 0).toFixed(1)}ms
+                    {" · "}提交呈现 {(videoStats.nativePresentWorkP95Ms ?? 0).toFixed(1)}ms
+                  </>
+                )}
               </div>
             )}
             {!videoOnly && !embedded && (

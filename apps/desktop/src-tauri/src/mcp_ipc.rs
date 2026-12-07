@@ -2,8 +2,8 @@
 //!
 //! Windows named pipe (default DACL = creator / Administrators / SYSTEM) or
 //! macOS Unix socket in the current-user app data directory, plus a random
-//! token in the handshake file. Only read-only tools are implemented here;
-//! mutating tools require a GUI-granted lease and are explicitly rejected.
+//! token in the handshake file. Tool dispatch applies the desktop approval
+//! policy to risky tools and the native writer's ownership rules to input.
 
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,10 +30,7 @@ use crate::mcp_session;
 use crate::screenshot::capture_screenshot_to;
 use crate::service::CommandServiceState;
 #[cfg(windows)]
-use crate::video_surface::{
-    native_input_request_id, native_key_blocking, native_rotate_blocking, native_screen_power_blocking,
-    native_scroll_blocking, native_text_blocking, native_touch_blocking, NativeSurfaceState,
-};
+use crate::video_surface::{native_input, NativeSurfaceState};
 use device_console_mcp_bridge::manifest::{external_name, internal_name};
 use device_console_session::approval::ApprovalDecision;
 
@@ -123,9 +120,18 @@ fn execute_tool(
         }
         "device.screenshot" | "take_screenshot" => {
             let chosen = serial()?;
+            let before = probe_display(&chosen).ok();
             // The PNG comes from Android screencap, not the live (possibly
             // resized) mirror. Don't retry the same ADB command under a new path.
             let view = capture_screenshot_to(data_dir, &chosen, false)?;
+            let coordinate_space = before
+                .filter(|geometry| geometry.size == (view.width, view.height))
+                .filter(|geometry| probe_display(&chosen).as_ref().is_ok_and(|after| after == geometry))
+                .map(|geometry| json!({
+                    "kind": "device-display-pixels", "origin": "top-left", "serial": chosen,
+                    "width": view.width, "height": view.height,
+                    "displayUniqueId": geometry.unique_id, "rotation": geometry.rotation
+                }));
             Ok(json!({
                 "path": view.path,
                 "serial": chosen,
@@ -133,21 +139,19 @@ fn execute_tool(
                 "height": view.height,
                 "bytes": view.bytes,
                 "channel": "adb",
-                "coordinateSpace": {
-                    "kind": "device-display-pixels", "origin": "top-left",
-                    "width": view.width, "height": view.height
-                }
+                "coordinateSpace": coordinate_space,
+                "note": "A null coordinateSpace means default-display geometry could not be verified. Use current mirror stats for input instead."
             }))
         }
         "get_mirror_stats" => {
             let target = serial().ok();
             #[cfg(windows)]
-            let (size, control_ready) = target.as_deref()
+            let (size, control_ready, token) = target.as_deref()
                 .map(|serial| crate::video_surface::native_mirror_dimensions(&app.state::<NativeSurfaceState>(), serial))
-                .unwrap_or((None, false));
+                .unwrap_or((None, false, None));
             #[cfg(not(windows))]
-            let (size, control_ready) = (None::<(u32, u32)>, false);
-            Ok(mirror_stats_payload(target, size, control_ready, cfg!(windows)))
+            let (size, control_ready, token) = (None, false, None::<String>);
+            Ok(mirror_stats_payload(target, size, control_ready, token.as_deref(), cfg!(windows)))
         }
         // Read-only probes: all backed by adb, no GUI state needed.
         "get_foreground_app" => Ok(json!({
@@ -387,6 +391,7 @@ fn mirror_stats_payload(
     target: Option<String>,
     size: Option<(u32, u32)>,
     control_ready: bool,
+    token: Option<&str>,
     live_supported: bool,
 ) -> serde_json::Value {
     json!({
@@ -395,14 +400,258 @@ fn mirror_stats_payload(
         "liveMirrorSupported": live_supported,
         "videoSizeKnown": size.is_some(),
         "controlReady": control_ready,
-        "coordinateSpace": size.filter(|_| control_ready).map(|(width, height)| json!({
-            "kind": "mirror-video-pixels", "origin": "top-left", "width": width, "height": height
-        })),
+        "coordinateSpace": target.as_ref().zip(token).zip(size)
+            .filter(|(_, size)| control_ready && valid_size(*size))
+            .map(|((serial, session_token), (width, height))| json!({
+                "kind": "mirror-video-pixels", "origin": "top-left", "serial": serial,
+                "width": width, "height": height, "sessionToken": session_token
+            })),
         "maxSize": std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string()),
         "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string()),
         "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string()),
-        "note": "Mirror coordinates are session-local; refresh after rotation or switching devices. When no mirror control is available, supported ADB actions use device-display pixels. Encoder limits are configuration, not measured FPS/resolution."
+        "note": "Copy coordinateSpace with mirror points. Refresh after rotation, a video encoder restart or switching devices. Untagged inputs use live video pixels with native control, otherwise device pixels for supported ADB actions. Encoder limits are configuration, not measured FPS/resolution."
     })
+}
+
+type Size = (u32, u32);
+type Point = (i32, i32);
+
+fn fits_full_display((sw, sh): Size, (tw, th): Size) -> bool {
+    if !valid_size((tw, th)) || tw > sw || th > sh {
+        return false;
+    }
+    let error = (u64::from(sw) * u64::from(th)).abs_diff(u64::from(sh) * u64::from(tw));
+    if error == 0 {
+        return true;
+    }
+    // Slate requests the whole default screen, without crop/orientation
+    // overrides. scrcpy v5 constrains each encoded axis to codec alignment.
+    // Allow up to four encoded pixels of rounding on the short axis only;
+    // reject a transposition or any meaningful aspect deviation.
+    sw.cmp(&sh) == tw.cmp(&th)
+        && tw.max(th) >= 320
+        && error <= 4 * u64::from(sw.max(sh))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DisplayGeometry {
+    unique_id: String,
+    size: Size,
+    rotation: u8,
+}
+
+fn valid_size((w, h): Size) -> bool {
+    (1..=u16::MAX as u32).contains(&w) && (1..=u16::MAX as u32).contains(&h)
+}
+
+/// screencap without -d and this full-screen scrcpy stream may otherwise refer
+/// to different displays. Require exactly one SurfaceFlinger physical display
+/// and match it to WindowManager's current geometry for logical display 0.
+fn parse_display_probe(output: &str) -> Option<DisplayGeometry> {
+    let (physical, logical) = output.split_once("\n--slate-logical-display--\n")?;
+    let mut physical = physical.lines().filter(|line| !line.trim().is_empty());
+    let physical_id: u64 = physical.next()?.trim().strip_prefix("Display ")?
+        .split_whitespace().next()?.parse().ok()?;
+    if physical.next().is_some() {
+        return None;
+    }
+    let unique_id = format!("local:{physical_id}");
+    let mut default = logical.lines().map(str::trim).filter_map(|line| {
+        let info = line.strip_prefix("mOverrideDisplayInfo=DisplayInfo{")?;
+        let (_, id) = info.split_once("\", displayId ")?;
+        id.starts_with("0,").then_some(info)
+    });
+    let info = default.next()?;
+    if default.next().is_some() {
+        return None;
+    }
+    let reported_id = info.split_once(", uniqueId \"")?.1.split_once('"')?.0;
+    if reported_id != unique_id {
+        return None;
+    }
+    let dims = info.split_once(", real ")?.1.split_once(',')?.0;
+    let (w, h) = dims.split_once(" x ")?;
+    let size = (w.parse().ok()?, h.parse().ok()?);
+    let rotation = info.split_once(", rotation ")?.1.split_once(',')?.0.parse().ok()?;
+    (valid_size(size) && rotation <= 3).then_some(DisplayGeometry { unique_id, size, rotation })
+}
+
+fn probe_display(serial: &str) -> Result<DisplayGeometry, String> {
+    let output = crate::app_control::adb_shell(
+        serial,
+        "dumpsys SurfaceFlinger --display-id && echo --slate-logical-display-- && dumpsys display",
+    )?;
+    parse_display_probe(&output).ok_or_else(|| "cannot verify default display identity, size and rotation".into())
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+enum CoordinateOrigin {
+    #[default]
+    TopLeft,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum CoordinateSpace {
+    DeviceDisplayPixels {
+        serial: String,
+        width: u32,
+        height: u32,
+        #[serde(default, rename = "origin")]
+        _origin: CoordinateOrigin,
+        display_unique_id: String,
+        rotation: u8,
+    },
+    MirrorVideoPixels {
+        serial: String,
+        width: u32,
+        height: u32,
+        #[serde(default, rename = "origin")]
+        _origin: CoordinateOrigin,
+        session_token: String,
+    },
+}
+
+fn parse_coordinate_space(tool: &str, arguments: &serde_json::Value) -> Result<Option<CoordinateSpace>, String> {
+    let Some(space) = arguments.get("coordinateSpace") else { return Ok(None) };
+    if !matches!(tool, "device.tap" | "double_tap" | "long_press" | "swipe" | "drag" | "pinch" | "scroll") {
+        return Err("coordinateSpace is only supported for coordinate input tools".into());
+    }
+    serde_json::from_value(space.clone())
+        .map(Some)
+        .map_err(|error| format!("invalid coordinateSpace: {error}"))
+}
+
+#[derive(Clone, Copy)]
+struct CoordinateMap {
+    source: Size,
+    target: Size,
+}
+
+impl CoordinateMap {
+    fn point(self, (x, y): Point) -> Result<Point, String> {
+        let (sw, sh) = self.source;
+        let (tw, th) = self.target;
+        if x < 0 || y < 0 || x as u32 >= sw || y as u32 >= sh {
+            return Err("point is outside its coordinateSpace".into());
+        }
+        Ok(((i64::from(x) * i64::from(tw) / i64::from(sw)) as i32,
+            (i64::from(y) * i64::from(th) / i64::from(sh)) as i32))
+    }
+}
+
+fn coordinate_map(
+    space: Option<&CoordinateSpace>,
+    serial: &str,
+    mirror: Option<(Option<Size>, &str)>,
+    display: impl FnOnce() -> Result<DisplayGeometry, String>,
+) -> Result<Option<CoordinateMap>, String> {
+    let Some(space) = space else { return Ok(None) };
+    let (bound_serial, source) = match space {
+        CoordinateSpace::DeviceDisplayPixels { serial, width, height, .. }
+        | CoordinateSpace::MirrorVideoPixels { serial, width, height, .. } => (serial, (*width, *height)),
+    };
+    if bound_serial != serial || !valid_size(source) {
+        return Err("coordinateSpace does not match the target serial or has invalid dimensions".into());
+    }
+    let target = match space {
+        CoordinateSpace::MirrorVideoPixels { session_token, .. } => {
+            if !session_token.is_empty() && mirror == Some((Some(source), session_token.as_str())) {
+                source
+            } else {
+                return Err("stale or unavailable mirror coordinateSpace; refresh slate_get_mirror_stats (not sent via ADB)".into());
+            }
+        }
+        CoordinateSpace::DeviceDisplayPixels { display_unique_id, rotation, .. } => {
+            let current = display()?;
+            if current.unique_id != *display_unique_id || current.rotation != *rotation || current.size != source {
+                return Err("screenshot display identity, size or rotation changed; take a fresh screenshot".into());
+            }
+            let target = match mirror {
+                None => source,
+                Some((size, _)) => size.ok_or("mirror video size is not available")?,
+            };
+            if !fits_full_display(source, target) {
+                return Err("cannot verify screenshot-to-mirror scale; use slate_get_mirror_stats coordinates".into());
+            }
+            target
+        }
+    };
+    Ok(Some(CoordinateMap { source, target }))
+}
+
+fn optional_int(arguments: &serde_json::Value, key: &str) -> Result<Option<i32>, String> {
+    arguments.get(key).map(|value| {
+        value.as_i64().and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| format!("{key} must be a 32-bit integer"))
+    }).transpose()
+}
+
+fn input_int(arguments: &serde_json::Value, key: &str) -> Result<i32, String> {
+    optional_int(arguments, key)?.ok_or_else(|| format!("{key} is required"))
+}
+
+fn input_point(
+    arguments: &serde_json::Value, x: &str, y: &str, map: Option<CoordinateMap>,
+) -> Result<Point, String> {
+    let point = (input_int(arguments, x)?, input_int(arguments, y)?);
+    map.map_or(Ok(point), |map| map.point(point))
+}
+
+#[cfg(windows)]
+fn pinch_geometry(
+    arguments: &serde_json::Value,
+    size: Size,
+    map: Option<CoordinateMap>,
+) -> Result<(Point, i32, i32), String> {
+    let scale = arguments.get("scale").and_then(|value| value.as_f64())
+        .filter(|scale| scale.is_finite() && *scale > 0.0)
+        .ok_or("scale must be a positive finite number")?;
+    if !valid_size(size) || size.0 < 5 {
+        return Err("target is too narrow for two distinct moving touches".into());
+    }
+    let source = map.map_or(size, |map| map.source);
+    let raw = (
+        optional_int(arguments, "x")?.unwrap_or((source.0 / 2) as i32),
+        optional_int(arguments, "y")?.unwrap_or((source.1 / 2) as i32),
+    );
+    let (x, y) = map.map_or(Ok(raw), |map| map.point(raw))?;
+    // Keep room on each side, including when the requested center is on
+    // an edge. Both fingers remain distinct throughout the gesture.
+    let cx = x.clamp(2, size.0 as i32 - 3);
+    let cy = y.clamp(0, size.1 as i32 - 1);
+    let radius = ((size.0.min(size.1) / 8) as i32)
+        .max(2)
+        .min(cx)
+        .min(size.0 as i32 - 1 - cx);
+    let smaller = |value: f64| (value.round() as i32).clamp(1, radius);
+    let (start, end) = if scale >= 1.0 {
+        (smaller(f64::from(radius) / scale), radius)
+    } else {
+        (radius, smaller(f64::from(radius) * scale))
+    };
+    Ok(((cx, cy), start, end))
+}
+
+#[cfg(windows)]
+fn write_pinch(
+    (cx, cy): Point,
+    start: i32,
+    end: i32,
+    mut touch: impl FnMut(&str, Point, i64) -> Result<(), String>,
+    mut pause: impl FnMut(u64),
+) -> Result<(), String> {
+    let mut pair = |action, radius| {
+        touch(action, (cx - radius, cy), 1)?;
+        touch(action, (cx + radius, cy), 2)
+    };
+    pair("down", start)?;
+    for step in 1..=10 {
+        pause(12);
+        pair("move", start + (end - start) * step / 10)?;
+    }
+    pair("up", end)
 }
 
 /// Execute a risky tool after approval (or with the switch off). Routes to the
@@ -450,87 +699,76 @@ fn execute_input_tool(
     serial: &str,
 ) -> Result<serde_json::Value, String> {
     let state = app.state::<NativeSurfaceState>();
-    let Some(request_id) = native_input_request_id(&state, serial) else {
-        let ok = adb_input_fallback(tool, arguments, serial)?;
-        return Ok(json!({ "tool": external_name(tool), "ok": ok, "channel": "adb" }));
+    let space = parse_coordinate_space(tool, arguments)?;
+    let native = native_input(&state, serial);
+    let snapshot = native.as_ref().map(|input| (input.size(), input.token()));
+    let map = coordinate_map(space.as_ref(), serial, snapshot, || probe_display(serial))?;
+    let Some(input) = native.as_ref() else {
+        return execute_adb_input(tool, arguments, serial, map);
     };
-    // Pin the entire gesture to the authorized device's stream. A switch
-    // during native input must not retarget it or replay it over ADB.
-    let expected = || Some(request_id.clone());
-    let touch = |action: &str, x, y, pointer| {
-        native_touch_blocking(state.clone(), action.to_string(), x, y, pointer, expected())
-    };
-    let int = |key: &str| -> Result<i32, String> {
-        arguments
-            .get(key)
-            .and_then(|v| v.as_i64())
-            .map(|v| v as i32)
-            .ok_or_else(|| format!("{key} is required"))
-    };
+    // Native was selected once. Busy, cancellation and write errors never
+    // replay input through ADB (the remote outcome may be unknown).
+    let size = || snapshot.and_then(|(size, _)| size).filter(|size| valid_size(*size))
+        .ok_or_else(|| "native mirror video size is not available".to_string());
+    let point = |x, y| input_point(arguments, x, y, map);
+    let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
     let native_ok = match tool {
         "device.tap" | "double_tap" | "long_press" => {
-            let x = int("x")?;
-            let y = int("y")?;
+            let position = point("x", "y")?;
             let count = if tool == "double_tap" { 2 } else { 1 };
             let hold = tool == "long_press";
+            let gesture = input.gesture(size()?)?;
             for i in 0..count {
-                touch("down", x, y, 1)?;
+                gesture.touch("down", position, 1)?;
                 if hold {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    pause(500);
                 }
-                touch("up", x, y, 1)?;
+                gesture.touch("up", position, 1)?;
                 if i + 1 < count {
-                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    pause(80);
                 }
             }
             true
         }
         "swipe" | "drag" => {
-            let (x1, y1, x2, y2) = (int("fromX")?, int("fromY")?, int("toX")?, int("toY")?);
-            touch("down", x1, y1, 1)?;
+            let (from, to) = (point("fromX", "fromY")?, point("toX", "toY")?);
+            let gesture = input.gesture(size()?)?;
+            gesture.touch("down", from, 1)?;
             let steps = 10;
             for step in 1..=steps {
-                let x = x1 + (x2 - x1) * step / steps;
-                let y = y1 + (y2 - y1) * step / steps;
-                touch("move", x, y, 1)?;
-                std::thread::sleep(std::time::Duration::from_millis(12));
+                let lerp = |a: i32, b: i32| (i64::from(a) + (i64::from(b) - i64::from(a)) * step / steps) as i32;
+                gesture.touch("move", (lerp(from.0, to.0), lerp(from.1, to.1)), 1)?;
+                pause(12);
             }
-            touch("up", x2, y2, 1)?
+            gesture.touch("up", to, 1)?;
+            true
         }
         "scroll" => {
-            let x = int("x")?;
-            let y = int("y")?;
-            let hscroll = arguments.get("hscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let vscroll = arguments.get("vscroll").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            native_scroll_blocking(state.clone(), x, y, hscroll, vscroll, expected())?
+            let delta = (
+                optional_int(arguments, "hscroll")?.unwrap_or(0),
+                optional_int(arguments, "vscroll")?.unwrap_or(0),
+            );
+            input.scroll(point("x", "y")?, delta, size()?)?
         }
         "pinch" => {
-            let scale = arguments.get("scale").and_then(|v| v.as_f64()).ok_or("scale is required")?;
-            let cx = arguments.get("x").and_then(|v| v.as_i64()).unwrap_or(540) as i32;
-            let cy = arguments.get("y").and_then(|v| v.as_i64()).unwrap_or(1200) as i32;
-            let spread = (100.0 * scale) as i32;
-            touch("down", cx - spread, cy, 1)?;
-            touch("down", cx + spread, cy, 2)?;
-            touch("move", cx, cy, 1)?;
-            touch("move", cx, cy, 2)?;
-            touch("up", cx, cy, 1)?;
-            touch("up", cx, cy, 2)?
+            let size = size()?;
+            let (center, start, end) = pinch_geometry(arguments, size, map)?;
+            let gesture = input.gesture(size)?;
+            write_pinch(center, start, end, |action, point, id| gesture.touch(action, point, id), pause)?;
+            true
         }
-        "go_back" => native_key_blocking(state.clone(), "tap".to_string(), 4, 0, expected())?,
-        "press_key" => {
-            let keycode = int("keycode")?;
-            native_key_blocking(state.clone(), "tap".to_string(), keycode, 0, expected())?
-        }
-        "hide_keyboard" => native_key_blocking(state.clone(), "tap".to_string(), 111, 0, expected())?,
+        "go_back" => input.key(4)?,
+        "press_key" => input.key(input_int(arguments, "keycode")?)?,
+        "hide_keyboard" => input.key(111)?,
         "screen_power" => {
             let on = arguments.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
-            native_screen_power_blocking(state.clone(), on, expected())?
+            input.screen_power(on)?
         }
         "input_text" | "set_clipboard" => {
             let text = arguments.get("text").and_then(|v| v.as_str()).ok_or("text is required")?;
-            native_text_blocking(state.clone(), text.to_string(), expected())?
+            input.text(text)?
         }
-        "rotate_device" => native_rotate_blocking(state.clone(), expected())?,
+        "rotate_device" => input.rotate()?,
         other => return Err(format!("unsupported input tool: {other}")),
     };
     Ok(json!({ "tool": external_name(tool), "ok": native_ok, "channel": "native" }))
@@ -543,7 +781,15 @@ fn execute_input_tool(
     arguments: &serde_json::Value,
     serial: &str,
 ) -> Result<serde_json::Value, String> {
-    let ok = adb_input_fallback(tool, arguments, serial)?;
+    let space = parse_coordinate_space(tool, arguments)?;
+    let map = coordinate_map(space.as_ref(), serial, None, || probe_display(serial))?;
+    execute_adb_input(tool, arguments, serial, map)
+}
+
+fn execute_adb_input(
+    tool: &str, arguments: &serde_json::Value, serial: &str, map: Option<CoordinateMap>,
+) -> Result<serde_json::Value, String> {
+    let ok = adb_input_fallback(tool, arguments, serial, map)?;
     Ok(json!({ "tool": external_name(tool), "ok": ok, "channel": "adb" }))
 }
 
@@ -552,36 +798,31 @@ fn adb_input_fallback(
     tool: &str,
     arguments: &serde_json::Value,
     serial: &str,
+    map: Option<CoordinateMap>,
 ) -> Result<bool, String> {
     use crate::app_control::{adb_shell, escape_input_text};
-    let int = |key: &str| -> Result<i32, String> {
-        arguments
-            .get(key)
-            .and_then(|v| v.as_i64())
-            .map(|v| v as i32)
-            .ok_or_else(|| format!("{key} is required"))
-    };
+    let point = |x, y| input_point(arguments, x, y, map);
     let script = match tool {
-        "device.tap" => format!("input tap {} {}", int("x")?, int("y")?),
+        "device.tap" => {
+            let (x, y) = point("x", "y")?;
+            format!("input tap {x} {y}")
+        }
         "double_tap" => {
-            let (x, y) = (int("x")?, int("y")?);
+            let (x, y) = point("x", "y")?;
             format!("input tap {x} {y} && input tap {x} {y}")
         }
         "long_press" => {
-            let (x, y) = (int("x")?, int("y")?);
+            let (x, y) = point("x", "y")?;
             format!("input swipe {x} {y} {x} {y} 500")
         }
-        "swipe" | "drag" => format!(
-            "input swipe {} {} {} {} 300",
-            int("fromX")?,
-            int("fromY")?,
-            int("toX")?,
-            int("toY")?
-        ),
+        "swipe" | "drag" => {
+            let ((x1, y1), (x2, y2)) = (point("fromX", "fromY")?, point("toX", "toY")?);
+            format!("input swipe {x1} {y1} {x2} {y2} 300")
+        }
         "scroll" => {
-            let (x, y) = (int("x")?, int("y")?);
-            let vscroll = arguments.get("vscroll").and_then(|v| v.as_i64()).unwrap_or(0);
-            let hscroll = arguments.get("hscroll").and_then(|v| v.as_i64()).unwrap_or(0);
+            let (x, y) = point("x", "y")?;
+            let vscroll = optional_int(arguments, "vscroll")?.unwrap_or(0);
+            let hscroll = optional_int(arguments, "hscroll")?.unwrap_or(0);
             let (dx, dy) = if vscroll != 0 {
                 (0, if vscroll < 0 { -500 } else { 500 })
             } else if hscroll != 0 {
@@ -589,10 +830,15 @@ fn adb_input_fallback(
             } else {
                 return Err("scroll needs hscroll or vscroll".to_string());
             };
-            format!("input swipe {x} {y} {} {} 250", x + dx, y + dy)
+            let (mut end_x, mut end_y) = (x.saturating_add(dx), y.saturating_add(dy));
+            if let Some(map) = map {
+                end_x = end_x.clamp(0, map.target.0 as i32 - 1);
+                end_y = end_y.clamp(0, map.target.1 as i32 - 1);
+            }
+            format!("input swipe {x} {y} {end_x} {end_y} 250")
         }
         "go_back" => "input keyevent 4".to_string(),
-        "press_key" => format!("input keyevent {}", int("keycode")?),
+        "press_key" => format!("input keyevent {}", input_int(arguments, "keycode")?),
         "hide_keyboard" => "input keyevent 111".to_string(),
         "screen_power" => {
             let on = arguments.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -623,18 +869,131 @@ mod coverage_tests {
 
     #[test]
     fn mirror_status_distinguishes_fallback_from_target_bound_video_pixels() {
-        let starting = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), false, true);
+        let starting = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), false, None, true);
         assert_eq!(starting["videoSizeKnown"], true);
         assert_eq!(starting["controlReady"], false);
         assert!(starting["coordinateSpace"].is_null());
-        let ready = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), true, true);
+        let ready = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), true, Some("token-a"), true);
         assert_eq!(ready["serial"], "device-a");
         assert_eq!(ready["coordinateSpace"]["kind"], "mirror-video-pixels");
         assert_eq!(ready["coordinateSpace"]["height"], 1280);
-        let unsupported = mirror_stats_payload(None, None, false, false);
+        assert_eq!(ready["coordinateSpace"]["serial"], "device-a");
+        assert_eq!(ready["coordinateSpace"]["sessionToken"], "token-a");
+        let unsupported = mirror_stats_payload(None, None, false, None, false);
         assert_eq!(unsupported["liveMirrorSupported"], false);
         assert_eq!(unsupported["source"], "none");
         assert!(unsupported["coordinateSpace"].is_null());
+    }
+
+    const DISPLAY_DUMP: &str = concat!(
+        "Display 123 (HWC display 0): port=0 pnpId=ABC\n",
+        "--slate-logical-display--\n  Logical Displays: size=2\n",
+        "  mBaseDisplayInfo=DisplayInfo{\"Built-in Screen\", displayId 0, real 800 x 400, rotation 0, uniqueId \"local:123\"}\n",
+        "  mOverrideDisplayInfo=DisplayInfo{\"Built-in Screen\", displayId 0, real 400 x 800, rotation 1, uniqueId \"local:123\"}\n",
+        "  mOverrideDisplayInfo=DisplayInfo{\"scrcpy\", displayId 7, real 200 x 400, rotation 0, uniqueId \"virtual:scrcpy\"}\n",
+    );
+
+    #[test]
+    fn screenshot_space_maps_verified_pixels_and_refuses_unknown_geometry() {
+        use super::*;
+        let args = json!({
+            "x": 399, "y": 799,
+            "coordinateSpace": {
+                "kind": "device-display-pixels", "origin": "top-left", "serial": "device-a",
+                "width": 400, "height": 800, "displayUniqueId": "local:123", "rotation": 1
+            }
+        });
+        let space = parse_coordinate_space("device.tap", &args).unwrap();
+        let probe = || parse_display_probe(DISPLAY_DUMP).ok_or_else(|| "unknown display".into());
+        let map = coordinate_map(space.as_ref(), "device-a", Some((Some((200, 400)), "token")), probe)
+            .unwrap();
+        assert_eq!(input_point(&args, "x", "y", map).unwrap(), (199, 399));
+        assert!(map.unwrap().point((400, 799)).is_err());
+        assert!(map.unwrap().point((-1, 0)).is_err());
+        let adb = coordinate_map(space.as_ref(), "device-a", None, probe).unwrap();
+        assert_eq!(input_point(&args, "x", "y", adb).unwrap(), (399, 799));
+        for wrong_size in [(400, 200), (220, 400), (800, 1600)] {
+            assert!(coordinate_map(space.as_ref(), "device-a", Some((Some(wrong_size), "token")), probe).is_err());
+        }
+        let rotated = || Ok(DisplayGeometry { rotation: 3, ..probe().unwrap() });
+        assert!(coordinate_map(space.as_ref(), "device-a", None, rotated).is_err());
+        assert!(coordinate_map(space.as_ref(), "device-b", None, || panic!("different serial must not probe")).is_err());
+        assert!(parse_display_probe(&format!("Display 456 (HWC display 1): port=1\n{DISPLAY_DUMP}")).is_none());
+        assert!(parse_display_probe(&DISPLAY_DUMP.replace("local:123", "local:456")).is_none());
+        assert!(parse_display_probe(&DISPLAY_DUMP.replace("mOverrideDisplayInfo", "mBaseDisplayInfo")).is_none());
+    }
+
+    #[test]
+    fn verified_default_display_allows_only_small_video_encoder_alignment() {
+        use super::*;
+        let space = CoordinateSpace::DeviceDisplayPixels {
+            serial: "device-a".into(), width: 1080, height: 2340,
+            _origin: CoordinateOrigin::TopLeft, display_unique_id: "local:123".into(), rotation: 0,
+        };
+        let probe = || Ok(DisplayGeometry { unique_id: "local:123".into(), size: (1080, 2340), rotation: 0 });
+        let aligned = coordinate_map(Some(&space), "device-a", Some((Some((592, 1280)), "token")), probe)
+            .unwrap().unwrap();
+        assert_eq!(aligned.point((540, 1170)).unwrap(), (296, 640));
+        assert!(coordinate_map(Some(&space), "device-a", Some((Some((605, 1280)), "token")), probe).is_err());
+    }
+
+    #[test]
+    fn explicit_mirror_space_never_downgrades_to_adb() {
+        use super::*;
+        let args = json!({ "coordinateSpace": {
+            "kind": "mirror-video-pixels", "serial": "device-a",
+            "width": 720, "height": 1280, "sessionToken": "current"
+        }});
+        let space = parse_coordinate_space("swipe", &args).unwrap();
+        let check = |mirror| coordinate_map(space.as_ref(), "device-a", mirror, || panic!("mirror space never probes ADB"));
+        assert!(check(Some((Some((720, 1280)), "current"))).unwrap().is_some());
+        for wrong in [None, Some((None, "current")), Some((Some((720, 1280)), "old")),
+                      Some((Some((1280, 720)), "current"))] {
+            assert!(check(wrong).is_err());
+        }
+        assert!(parse_coordinate_space("device.tap", &json!({"coordinateSpace": null})).is_err());
+        assert!(parse_coordinate_space("press_key", &args).is_err());
+        assert!(coordinate_map(None, "device-a", None, || panic!("legacy space does not probe")).unwrap().is_none());
+        assert!(input_point(&json!({"x": 4294967296i64, "y": 1}), "x", "y", None).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pinch_uses_the_target_center_and_keeps_both_fingers_in_bounds() {
+        use super::*;
+        let (center, start, end) = pinch_geometry(&json!({"scale": 2.0}), (320, 640), None).unwrap();
+        assert_eq!(center, (160, 320));
+        assert_eq!(end, start * 2);
+        let (center, start, end) = pinch_geometry(
+            &json!({"scale": 0.1, "x": 319, "y": 639}), (320, 640), None,
+        ).unwrap();
+        assert!(start > end && end >= 1);
+        assert!(center.0 + start < 320);
+        assert_eq!(center.1, 639);
+        assert!(pinch_geometry(&json!({"scale": 0}), (320, 640), None).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pinch_tool_writes_two_downs_paired_moves_then_two_ups() {
+        let mut events = Vec::new();
+        super::write_pinch((10, 20), 2, 5, |action, point, id| {
+            events.push((action.to_string(), point, id));
+            Ok(())
+        }, |_| {}).unwrap();
+        assert_eq!(events.len(), 24);
+        let edge = |i: usize, action, point, id| {
+            assert_eq!((events[i].0.as_str(), events[i].1, events[i].2), (action, point, id));
+        };
+        edge(0, "down", (8, 20), 1);
+        edge(1, "down", (12, 20), 2);
+        for pair in events[2..22].chunks_exact(2) {
+            assert!(pair.iter().all(|event| event.0 == "move"));
+            assert_eq!((pair[0].2, pair[1].2), (1, 2));
+            assert!(pair[0].1.0 < pair[1].1.0);
+        }
+        edge(22, "up", (5, 20), 1);
+        edge(23, "up", (15, 20), 2);
     }
     use device_console_mcp_bridge::manifest::{internal_name, ToolManifest};
 

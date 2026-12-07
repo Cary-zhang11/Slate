@@ -5,9 +5,10 @@ use std::slice;
 use windows::core::{Error, GUID};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer,
-    MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx, MFVideoFormat_H264,
+    MFCreateSample, MFMediaType_Video, MFShutdown, MFStartup, MFTEnumEx, MFVideoFormat_H264,
     MFVideoFormat_NV12, MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT,
-    MFT_OUTPUT_DATA_BUFFER, MFT_REGISTER_TYPE_INFO, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
+    MFT_MESSAGE_COMMAND_FLUSH, MFT_OUTPUT_DATA_BUFFER, MFT_REGISTER_TYPE_INFO, MF_LOW_LATENCY,
+    MF_MT_AVG_BITRATE,
     MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
     MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_VERSION,
 };
@@ -65,6 +66,22 @@ impl DecodedFrame {
     }
 }
 
+struct MediaFoundation;
+
+impl MediaFoundation {
+    fn startup() -> Result<Self, String> {
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET) }
+            .map(|()| Self)
+            .map_err(|error| format!("MFStartup failed: {error}"))
+    }
+}
+
+impl Drop for MediaFoundation {
+    fn drop(&mut self) {
+        let _ = unsafe { MFShutdown() };
+    }
+}
+
 pub struct H264Decoder {
     transform: IMFTransform,
     width: u32,
@@ -73,6 +90,8 @@ pub struct H264Decoder {
     plane_height: u32,
     pending_header: Option<Vec<u8>>,
     configured: bool,
+    // Fields are dropped in order: release the transform before MFShutdown.
+    _media_foundation: MediaFoundation,
 }
 
 impl H264Decoder {
@@ -84,10 +103,8 @@ impl H264Decoder {
             return Err("H.264 sequence header is empty".to_string());
         }
 
+        let media_foundation = MediaFoundation::startup()?;
         unsafe {
-            MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)
-                .map_err(|error| format!("MFStartup failed: {error}"))?;
-
             let transform = create_decoder_mft()?;
             let attributes = transform
                 .GetAttributes()
@@ -122,16 +139,21 @@ impl H264Decoder {
                 plane_height: height,
                 pending_header: Some(sequence_header.to_vec()),
                 configured: true,
+                _media_foundation: media_foundation,
             })
         }
     }
 
-    /// Queue a new SPS/PPS config packet; it is prepended in-band to the next
-    /// decoded packet, matching how scrcpy merges config with the next frame.
-    pub fn queue_sequence_header(&mut self, header: &[u8]) {
-        if !header.is_empty() {
-            self.pending_header = Some(header.to_vec());
+    /// Discard the old reference chain and resume at the next IDR using
+    /// in-band SPS/PPS. Reuse the existing MFT and Media Foundation session.
+    pub fn restart_from_header(&mut self, header: &[u8]) -> Result<(), String> {
+        if header.is_empty() {
+            return Err("H.264 sequence header is empty".to_string());
         }
+        unsafe { self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0) }
+            .map_err(|error| format!("flush H.264 decoder failed: {error}"))?;
+        self.pending_header = Some(header.to_vec());
+        Ok(())
     }
 
     pub fn decode(&mut self, packet: &[u8]) -> Result<Option<DecodedFrame>, String> {

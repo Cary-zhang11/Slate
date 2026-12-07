@@ -15,10 +15,11 @@ const config = Buffer.from([0, 0, 1, 0x67, 0x42, 0, 30, 0, 0, 1, 0x68, 1]).toStr
 const frameData = Buffer.from([0, 0, 1, 0x65, 0xff]).toString("base64");
 
 async function fixture(t) {
-  const listeners = new Map(), callbacks = new Map(), instances = [], errors = [];
+  const listeners = new Map(), callbacks = new Map(), instances = [], errors = [], diagnostics = [];
   let raf = 0, time = 0;
-  const context = { drawImage: () => {} };
-  const canvas = { getContext: () => context, style: {} };
+  let diagnosticTick;
+  const context = { drawImage: () => {}, clearRect: t.mock.fn() };
+  const canvas = { getContext: () => context, style: {}, width: 640, height: 480 };
   const settings = { configureThrows: false };
   const restore = [];
   let stop;
@@ -35,7 +36,7 @@ async function fixture(t) {
   };
   install("performance", { now: () => time });
   install("window", {
-    setInterval: () => 1,
+    setInterval: (cb) => { diagnosticTick = cb; return 1; },
     clearInterval: () => {},
     requestAnimationFrame: (cb) => { callbacks.set(++raf, cb); return raf; },
     cancelAnimationFrame: (id) => callbacks.delete(id)
@@ -57,9 +58,17 @@ async function fixture(t) {
     close() { this.state = "closed"; }
   });
   install("EncodedVideoChunk", class { constructor(init) { Object.assign(this, init); } });
-  stop = await attachNativeVideo(canvas, "request", { onPlaybackError: (reason) => errors.push(reason) });
+  const onFirstFrame = t.mock.fn();
+  const onPlaybackStable = t.mock.fn();
+  stop = await attachNativeVideo(canvas, "request", {
+    onPlaybackError: (reason) => errors.push(reason),
+    onDiagnostics: (sample) => diagnostics.push(sample),
+    onFirstFrame, onPlaybackStable
+  });
   return {
     callbacks, context, errors, instances, settings, stop,
+    onFirstFrame, onPlaybackStable,
+    diagnostics, advance: (ms) => { time += ms; }, tick: () => diagnosticTick(),
     send: (extra = {}, advance = 20) => {
       time += advance;
       listeners.get("native-scrcpy-packet")?.({
@@ -67,7 +76,10 @@ async function fixture(t) {
       });
     },
     output: (decoder) => {
-      const frame = { displayWidth: 1080, displayHeight: 1920, close: t.mock.fn() };
+      const frame = {
+        displayWidth: 1080, displayHeight: 1920, timestamp: decoder.chunks.at(-1)?.timestamp,
+        close: t.mock.fn()
+      };
       decoder.init.output(frame);
       return frame;
     },
@@ -139,4 +151,58 @@ test("detach releases a pending frame without drawing it", async (t) => {
   f.stop();
   assert.equal(pending.close.mock.callCount(), 1);
   assert.equal(f.callbacks.size, 0);
+});
+
+test("Web diagnostics distinguish decode lateness from age at actual canvas draw", async (t) => {
+  const f = await fixture(t);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  f.advance(12);
+  f.output(f.instances[0]);
+  f.advance(7);
+  f.paint();
+  f.tick();
+  assert.equal(f.diagnostics[0].webDecodeP95Ms, 12);
+  assert.equal(f.diagnostics[0].webPacketToDrawP95Ms, 19);
+  f.advance(1000);
+  f.tick();
+  assert.equal(f.diagnostics[1].webPacketToDrawP95Ms, 0);
+});
+
+test("a reused canvas hides old pixels and only becomes ready after a successful new draw", async (t) => {
+  const f = await fixture(t);
+  assert.deepEqual(f.context.clearRect.mock.calls[0]?.arguments, [0, 0, 640, 480]);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  f.output(f.instances[0]);
+  assert.equal(f.onFirstFrame.mock.callCount(), 0, "decoder output is not a rendered frame");
+  f.paint();
+  assert.equal(f.onFirstFrame.mock.callCount(), 1);
+  f.send();
+  f.output(f.instances[0]);
+  f.paint();
+  assert.equal(f.onFirstFrame.mock.callCount(), 1);
+});
+
+test("a single visible frame cannot replenish retries, even after the grace period", async (t) => {
+  const f = await fixture(t);
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  f.output(f.instances[0]);
+  f.paint();
+  f.send();
+  f.output(f.instances[0]);
+  f.paint();
+  f.advance(8500);
+  f.tick();
+  assert.equal(f.onPlaybackStable.mock.callCount(), 0);
+  f.send();
+  f.output(f.instances[0]);
+  assert.equal(f.onPlaybackStable.mock.callCount(), 0, "a new frame must actually be drawn");
+  f.paint();
+  assert.equal(f.onPlaybackStable.mock.callCount(), 1);
+  f.send();
+  f.output(f.instances[0]);
+  f.paint();
+  assert.equal(f.onPlaybackStable.mock.callCount(), 1);
 });

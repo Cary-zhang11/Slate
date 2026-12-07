@@ -55,7 +55,7 @@ impl ToolManifest {
             // perception (read-only)
             ("get_foreground_app", "查询当前前台应用（serial）", "device.read"),
             ("list_elements", "列出界面无障碍元素（serial）", "device.read"),
-            ("get_mirror_stats", "读取镜像传输统计（serial）", "device.read"),
+            ("get_mirror_stats", "读取镜像状态及当前会话 coordinateSpace（serial）", "device.read"),
             ("get_device_logs", "读取设备运行日志（serial）", "device.read"),
             // gestures (write)
             ("device.tap", "点击屏幕坐标（serial, x, y）", "device.write"),
@@ -63,7 +63,7 @@ impl ToolManifest {
             ("long_press", "长按屏幕坐标（serial, x, y）", "device.write"),
             ("swipe", "滑动手势（serial, fromX, fromY, toX, toY）", "device.write"),
             ("drag", "拖拽手势（serial, fromX, fromY, toX, toY）", "device.write"),
-            ("pinch", "双指缩放（serial, scale）", "device.write"),
+            ("pinch", "双指缩放（serial, scale，可选 x/y 和 coordinateSpace）", "device.write"),
             ("go_back", "返回键（serial）", "device.write"),
             ("input_text", "输入文本（serial, text）", "device.write"),
             ("set_clipboard", "设置剪贴板内容（serial, text）", "device.write"),
@@ -77,7 +77,7 @@ impl ToolManifest {
             ("open_url", "打开链接（serial, url）", "device.write"),
             ("open_settings", "打开系统设置（serial）", "device.write"),
             // media (write except screenshot)
-            ("device.screenshot", "截取当前屏幕（serial）", "device.read"),
+            ("device.screenshot", "截取当前屏幕并返回可验证的 coordinateSpace（serial）", "device.read"),
             ("start_recording", "开始录屏（serial, taskId）", "device.write"),
             ("stop_recording", "停止录屏（serial, taskId）", "device.write"),
             // simulator (write except list)
@@ -103,7 +103,7 @@ impl ToolManifest {
             ("scroll_to_element", "滚动到元素（ref）", "device.write"),
             ("get_element", "获取元素信息（ref）", "device.read"),
             // perception extras
-            ("take_screenshot", "截取屏幕（serial）", "device.read"),
+            ("take_screenshot", "截取屏幕并返回可验证的 coordinateSpace（serial）", "device.read"),
             ("save_screenshot", "保存截图到本地（serial）", "device.read"),
             ("get_device_issues", "读取设备问题诊断（serial）", "device.read"),
             ("get_crash_reports", "读取崩溃报告（serial）", "device.read"),
