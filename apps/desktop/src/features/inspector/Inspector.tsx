@@ -23,6 +23,7 @@ import { exportDiagnostics, readBridgePath, readMcpEnabled, readTools, writeMcpE
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
 import { virtualizationStatus } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
+import { MirrorVideoSettings } from "./MirrorVideoSettings";
 
 interface Props {
   state: ConsoleState;
@@ -294,6 +295,9 @@ export function Inspector({ state, dispatch }: Props) {
           <span className="dc-hint">切换后需重启应用生效（合成树只能在启动时建立）</span>
         </div>
       )}
+    </div>
+    {state.platform === "windows" && <MirrorVideoSettings />}
+    <div className="dc-group">
       <div className="dc-row">
         <label htmlFor="dc-appearance">外观</label>
         <select

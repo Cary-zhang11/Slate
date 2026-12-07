@@ -22,6 +22,7 @@ mod service;
 mod mirror_control_queue;
 #[cfg(any(target_os = "windows", test))]
 mod video_packet_queue;
+mod video_profile;
 #[cfg(target_os = "windows")]
 mod video_surface;
 
@@ -295,6 +296,8 @@ pub fn run() {
             service::device_console_deny_request,
             service::device_console_get_approval_enabled,
             service::device_console_set_approval_enabled,
+            video_profile::device_console_get_video_profile,
+            video_profile::device_console_set_video_profile,
             #[cfg(target_os = "windows")]
             media::device_console_embed_scrcpy,
             #[cfg(target_os = "windows")]

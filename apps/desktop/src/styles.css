@@ -572,6 +572,16 @@ body.dc-composition-video {
 .dc-row input[type="range"] { max-width: 110px; min-width: 50px; accent-color: var(--dc-blue); }
 .dc-row input[type="checkbox"] { accent-color: var(--dc-blue); }
 
+.dc-video-profile input[type="number"] {
+  max-width: 90px;
+  padding: 4px 6px;
+  border: 1px solid var(--dc-line);
+  border-radius: 6px;
+  background: var(--dc-paper);
+  color: inherit;
+}
+.dc-video-profile-note { overflow-wrap: anywhere; }
+
 .dc-small-button {
   background: var(--dc-selected);
   min-height: 27px;

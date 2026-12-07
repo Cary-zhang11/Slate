@@ -29,6 +29,7 @@ use crate::device_logs::device_console_device_logs;
 use crate::mcp_session;
 use crate::screenshot::capture_screenshot_to;
 use crate::service::CommandServiceState;
+use crate::video_profile::{effective_video_profile, VideoProfile};
 #[cfg(windows)]
 use crate::video_surface::{native_input, NativeSurfaceState};
 use device_console_mcp_bridge::manifest::{external_name, internal_name};
@@ -146,12 +147,13 @@ fn execute_tool(
         "get_mirror_stats" => {
             let target = serial().ok();
             #[cfg(windows)]
-            let (size, control_ready, token) = target.as_deref()
+            let (size, control_ready, token, active_profile) = target.as_deref()
                 .map(|serial| crate::video_surface::native_mirror_dimensions(&app.state::<NativeSurfaceState>(), serial))
-                .unwrap_or((None, false, None));
+                .unwrap_or((None, false, None, None));
             #[cfg(not(windows))]
-            let (size, control_ready, token) = (None, false, None::<String>);
-            Ok(mirror_stats_payload(target, size, control_ready, token.as_deref(), cfg!(windows)))
+            let (size, control_ready, token, active_profile) = (None, false, None::<String>, None);
+            let profile = active_profile.unwrap_or_else(|| effective_video_profile(app));
+            Ok(mirror_stats_payload(target, size, control_ready, token.as_deref(), cfg!(windows), profile, active_profile.is_some()))
         }
         // Read-only probes: all backed by adb, no GUI state needed.
         "get_foreground_app" => Ok(json!({
@@ -393,6 +395,8 @@ fn mirror_stats_payload(
     control_ready: bool,
     token: Option<&str>,
     live_supported: bool,
+    profile: VideoProfile,
+    profile_active: bool,
 ) -> serde_json::Value {
     json!({
         "serial": target,
@@ -406,9 +410,10 @@ fn mirror_stats_payload(
                 "kind": "mirror-video-pixels", "origin": "top-left", "serial": serial,
                 "width": width, "height": height, "sessionToken": session_token
             })),
-        "maxSize": std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string()),
-        "bitRate": std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string()),
-        "maxFps": std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string()),
+        "maxSize": profile.max_size.to_string(),
+        "bitRate": profile.bit_rate.to_string(),
+        "maxFps": profile.max_fps.to_string(),
+        "profileSource": if profile_active { "active-session" } else { "next-session" },
         "note": "Copy coordinateSpace with mirror points. Refresh after rotation, a video encoder restart or switching devices. Untagged inputs use live video pixels with native control, otherwise device pixels for supported ADB actions. Encoder limits are configuration, not measured FPS/resolution."
     })
 }
@@ -865,24 +870,31 @@ fn adb_input_fallback(
 #[cfg(test)]
 mod coverage_tests {
     use super::mirror_stats_payload;
+    use crate::video_profile::VideoProfile;
     use device_console_mcp_bridge::coverage;
 
     #[test]
     fn mirror_status_distinguishes_fallback_from_target_bound_video_pixels() {
-        let starting = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), false, None, true);
+        let profile = VideoProfile { max_size: 1600, ..VideoProfile::default() };
+        let starting = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), false, None, true, profile, true);
         assert_eq!(starting["videoSizeKnown"], true);
         assert_eq!(starting["controlReady"], false);
         assert!(starting["coordinateSpace"].is_null());
-        let ready = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), true, Some("token-a"), true);
+        let ready = mirror_stats_payload(Some("device-a".into()), Some((720, 1280)), true, Some("token-a"), true, profile, true);
         assert_eq!(ready["serial"], "device-a");
         assert_eq!(ready["coordinateSpace"]["kind"], "mirror-video-pixels");
         assert_eq!(ready["coordinateSpace"]["height"], 1280);
         assert_eq!(ready["coordinateSpace"]["serial"], "device-a");
         assert_eq!(ready["coordinateSpace"]["sessionToken"], "token-a");
-        let unsupported = mirror_stats_payload(None, None, false, None, false);
+        assert_eq!(ready["maxSize"], "1600");
+        assert_eq!(ready["maxFps"], "90");
+        assert_eq!(ready["bitRate"], "16000000");
+        assert_eq!(ready["profileSource"], "active-session");
+        let unsupported = mirror_stats_payload(None, None, false, None, false, VideoProfile::default(), false);
         assert_eq!(unsupported["liveMirrorSupported"], false);
         assert_eq!(unsupported["source"], "none");
         assert!(unsupported["coordinateSpace"].is_null());
+        assert_eq!(unsupported["profileSource"], "next-session");
     }
 
     const DISPLAY_DUMP: &str = concat!(

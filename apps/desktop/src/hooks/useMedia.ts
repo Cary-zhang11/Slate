@@ -246,6 +246,25 @@ export type RendererMode =
 
 export type RendererPreference = "web" | "composition";
 
+export interface VideoProfile {
+  maxSize: number;
+  maxFps: number;
+  bitRate: number;
+}
+
+export interface VideoProfileView extends VideoProfile {
+  persisted: boolean;
+  warning?: string | null;
+}
+
+export function getVideoProfile(): Promise<VideoProfileView> {
+  return invoke<VideoProfileView>("device_console_get_video_profile");
+}
+
+export function saveVideoProfile(profile: VideoProfile): Promise<void> {
+  return invoke<void>("device_console_set_video_profile", { profile });
+}
+
 export async function getRendererPreference(): Promise<RendererPreference> {
   try {
     const value = await invoke<string>("device_console_get_renderer_preference");

@@ -16,6 +16,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::video_packet_queue::{self, Limits as VideoQueueLimits, Packet as PacketMessage};
+use crate::video_profile::{effective_video_profile, VideoProfile};
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
 use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
 use device_console_host_windows::presenter::{PresenterKind, VideoPresenter};
@@ -316,10 +317,11 @@ struct NativeStreamHandle {
     web_read_cursor: video_packet_queue::ReadCursor,
     web_delivered: AtomicU64,
     web_queue_delay: RecentMillis,
+    video_profile: VideoProfile,
 }
 
 impl NativeStreamHandle {
-    fn new(request_id: String, scid: String, serial: String) -> Self {
+    fn new(request_id: String, scid: String, serial: String, video_profile: VideoProfile) -> Self {
         static NEXT_INPUT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let generation = NEXT_INPUT_TOKEN.fetch_add(1, Ordering::Relaxed);
         Self {
@@ -336,6 +338,7 @@ impl NativeStreamHandle {
             web_read_cursor: video_packet_queue::ReadCursor::default(),
             web_delivered: AtomicU64::new(0),
             web_queue_delay: RecentMillis::default(),
+            video_profile,
         }
     }
 
@@ -1558,28 +1561,12 @@ fn run_native_stream(
     let socket_name = format!("scrcpy_{scid}");
     // jar 路径固定（不带 scid），配合存在性检查实现跨会话缓存，避免每次启动重复 push。
     let remote_jar = "/data/local/tmp/scrcpy-server-v5.0.1.jar".to_string();
-    // 画质/性能参数（可用环境变量覆盖，便于 A/B 实测）：
-    //   SLATE_MAX_SIZE  长边像素，默认 1280
-    //   SLATE_BIT_RATE  码率，默认 16000000
-    //   SLATE_MAX_FPS   帧率上限，默认 90
-    //
-    // 为什么默认 1280 而不是 0（原始 1080x2340）：
-    //   1) 帧率：设备编译器 c2.qti.avc.encoder 在 1080x2340 下跑不满 60fps，
-    //      实测只有 17fps 左右（诊断浮层"包/发"计数增长慢，瓶颈在设备侧，
-    //      不是我们的 IPC 或 canvas）。降分辨率直接减轻编码器负载。
-    //   2) 清晰度：canvas 实际显示宽度仅约 330 CSS px，1080 源被缩小约 3.3 倍，
-    //      浏览器合成器对 canvas 纹理只做线性过滤（无 mipmap），大倍率缩小时
-    //      高频细节直接混叠成模糊。590x1280（长边 1280）只需缩小约 1.8 倍，
-    //      且码率相对充裕、压缩伪影更少，视觉上反而更锐利。
-    //   3) 码率提到 12M：分辨率降了，每像素比特更充裕，静态文字边缘更干净。
     // clipboard_autosync=true：让 server 回报设备剪贴板变化并对 SET_CLIPBOARD
     // 回 ACK_CLIPBOARD（中文输入依赖此路径）。
     // cleanup=false：退出时不改动设备端残留状态，避免影响后续会话。
-    let max_size = std::env::var("SLATE_MAX_SIZE").unwrap_or_else(|_| "1280".to_string());
-    let bit_rate = std::env::var("SLATE_BIT_RATE").unwrap_or_else(|_| "16000000".to_string());
-    let max_fps = std::env::var("SLATE_MAX_FPS").unwrap_or_else(|_| "90".to_string());
+    let encoder_options = session.video_profile.scrcpy_options();
     let server_options = format!(
-        "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true video_bit_rate={bit_rate} max_size={max_size} max_fps={max_fps} stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
+        "CLASSPATH={remote_jar} app_process / com.genymobile.scrcpy.Server 5.0.1 scid={scid} log_level=debug video=true {encoder_options} stay_awake=true audio=false control=true cleanup=false clipboard_autosync=true send_device_meta=true send_frame_meta=true send_stream_meta=true"
     );
     diag_log(&format!("SERVER CMD {server_options}"));
 
@@ -3053,6 +3040,7 @@ fn start_native_scrcpy(
         request_id.unwrap_or_else(|| format!("diagnostic:{scid}")),
         scid.clone(),
         serial.clone(),
+        effective_video_profile(&app),
     ));
     let stream_session = session.clone();
     let presenter = state.presenter.clone();
@@ -3129,21 +3117,21 @@ pub(crate) fn native_input(state: &NativeSurfaceState, serial: &str) -> Option<N
     Some(NativeInput(session, epoch, token))
 }
 
-/// Read the dimensions, socket readiness and identity from one target session.
+/// Read the dimensions, socket readiness and encoder profile from one target session.
 pub(crate) fn native_mirror_dimensions(
     state: &NativeSurfaceState,
     serial: &str,
-) -> (Option<(u32, u32)>, bool, Option<String>) {
+) -> (Option<(u32, u32)>, bool, Option<String>, Option<VideoProfile>) {
     let Some(session) = state.sessions.current().filter(|session| session.serial == serial) else {
-        return (None, false, None);
+        return (None, false, None, None);
     };
     let size = session.video_size();
     let ready = session.control.is_open();
     if session.is_cancelled() {
-        (None, false, None)
+        (None, false, None, None)
     } else {
         let token = ready.then(|| session.geometry_token(session.input_epoch.load(Ordering::Acquire)));
-        (size, ready, token)
+        (size, ready, token, Some(session.video_profile))
     }
 }
 
@@ -3613,7 +3601,7 @@ mod tests {
     };
 
     fn test_session(request_id: &str, scid: &str) -> NativeStreamHandle {
-        NativeStreamHandle::new(request_id.into(), scid.into(), "device-a".into())
+        NativeStreamHandle::new(request_id.into(), scid.into(), "device-a".into(), VideoProfile::default())
     }
 
     #[test]
@@ -3625,6 +3613,7 @@ mod tests {
             "request-a".into(),
             "11111111".into(),
             "device-a".into(),
+            VideoProfile::default(),
         ));
         state.sessions.0.lock().unwrap().current = Some(session.clone());
         assert!(native_input(&state, "device-a").is_none());
@@ -3641,18 +3630,19 @@ mod tests {
     #[test]
     fn mirror_dimensions_cannot_leak_to_another_target_or_stopped_session() {
         let state = NativeSurfaceState::default();
-        let session = Arc::new(test_session("gui:a", "11111111"));
+        let profile = VideoProfile { max_size: 1600, max_fps: 60.0, ..VideoProfile::default() };
+        let session = Arc::new(NativeStreamHandle::new("gui:a".into(), "11111111".into(), "device-a".into(), profile));
         state.sessions.0.lock().unwrap().current = Some(session.clone());
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false, None));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false, None, Some(profile)));
 
         *session.video_size.lock().unwrap() = Some((1280, 720));
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), false, None));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (Some((1280, 720)), false, None, Some(profile)));
         session.control.open().unwrap();
-        assert_eq!(native_mirror_dimensions(&state, "device-b"), (None, false, None));
+        assert_eq!(native_mirror_dimensions(&state, "device-b"), (None, false, None, None));
         assert_eq!(native_mirror_dimensions(&state, "device-a"),
-            (Some((1280, 720)), true, Some(session.geometry_token(0))));
+            (Some((1280, 720)), true, Some(session.geometry_token(0)), Some(profile)));
         assert!(state.sessions.stop(Some("gui:a")));
-        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false, None));
+        assert_eq!(native_mirror_dimensions(&state, "device-a"), (None, false, None, None));
     }
 
     #[test]
