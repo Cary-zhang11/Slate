@@ -308,6 +308,8 @@ pub fn run() {
             #[cfg(target_os = "windows")]
             video_surface::device_console_start_native_scrcpy,
             #[cfg(target_os = "windows")]
+            video_surface::device_console_read_web_video,
+            #[cfg(target_os = "windows")]
             video_surface::device_console_stop_native_scrcpy,
             #[cfg(target_os = "windows")]
             video_surface::device_console_native_touch,

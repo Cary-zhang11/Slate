@@ -1,6 +1,6 @@
 use std::ffi::c_void;
 
-use crate::presenter::{Nv12Frame, PresenterKind};
+use crate::presenter::{Nv12Color, Nv12Frame, PresenterKind};
 
 use windows::core::{Interface as _, PCSTR};
 use windows::Win32::Foundation::{HMODULE, HWND};
@@ -10,13 +10,13 @@ use windows::Win32::Graphics::Direct3D::{
     ID3DBlob,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
+    D3D11CreateDevice, ID3D11Buffer, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
     ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
-    ID3D11VertexShader, D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER,
+    ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC, D3D11_COMPARISON_NEVER,
     D3D11_CPU_ACCESS_WRITE, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
     D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_WRITE,
-    D3D11_MAP_WRITE_DISCARD, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
-    D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
+    D3D11_MAP_WRITE_DISCARD, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC,
+    D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DYNAMIC, D3D11_USAGE_IMMUTABLE, D3D11_USAGE_STAGING, D3D11_VIEWPORT,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_UNSPECIFIED, DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -43,6 +43,7 @@ pub struct D3d11Presenter {
     // 彻底省掉每帧 ~3MB 的 CPU NV12→BGRA。全部惰性创建，resize 后失效重建。
     vertex_shader: Option<ID3D11VertexShader>,
     pixel_shader: Option<ID3D11PixelShader>,
+    color_buffer: Option<(Nv12Color, ID3D11Buffer)>,
     sampler: Option<ID3D11SamplerState>,
     render_target: Option<ID3D11RenderTargetView>,
     y_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
@@ -140,6 +141,7 @@ impl D3d11Presenter {
             staging: None,
             vertex_shader: None,
             pixel_shader: None,
+            color_buffer: None,
             sampler: None,
             render_target: None,
             y_plane: None,
@@ -279,6 +281,7 @@ impl D3d11Presenter {
         }
         self.ensure_render_target()?;
         self.ensure_planes(width, height)?;
+        self.ensure_color_buffer(frame.color)?;
 
         let stride = frame.stride as usize;
         let uv_offset = frame.uv_offset();
@@ -344,6 +347,8 @@ impl D3d11Presenter {
                 .IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.context.VSSetShader(&vertex_shader, None);
             self.context.PSSetShader(&pixel_shader, None);
+            let color = self.color_buffer.as_ref().map(|(_, buffer)| buffer.clone());
+            self.context.PSSetConstantBuffers(0, Some(&[color]));
             self.context.PSSetSamplers(0, Some(&[Some(sampler)]));
             self.context
                 .PSSetShaderResources(0, Some(&[Some(y_srv), Some(uv_srv)]));
@@ -360,6 +365,28 @@ impl D3d11Presenter {
                 .ok()
                 .map_err(|error| format!("Present failed: {error}"))?;
         }
+        Ok(())
+    }
+
+    fn ensure_color_buffer(&mut self, color: Nv12Color) -> Result<(), String> {
+        if self.color_buffer.as_ref().is_some_and(|(configured, _)| *configured == color) {
+            return Ok(());
+        }
+        let constants = color.constants();
+        let desc = D3D11_BUFFER_DESC {
+            ByteWidth: std::mem::size_of_val(&constants) as u32,
+            Usage: D3D11_USAGE_IMMUTABLE,
+            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+            ..Default::default()
+        };
+        let data = D3D11_SUBRESOURCE_DATA {
+            pSysMem: constants.as_ptr().cast(),
+            ..Default::default()
+        };
+        let mut buffer = None;
+        unsafe { self.device.CreateBuffer(&desc, Some(&data), Some(&mut buffer)) }
+            .map_err(|error| format!("create NV12 color constants: {error}"))?;
+        self.color_buffer = Some((color, buffer.ok_or("NV12 color buffer missing")?));
         Ok(())
     }
 
@@ -569,12 +596,15 @@ impl D3d11Presenter {
     }
 }
 
-/// NV12 → RGB 着色器。BT.601 limited，系数与 DecodedFrame::to_bgra 一致，
-/// 保持与既有原生画面完全相同的观感，只是转换从 CPU 搬到 GPU。
+/// NV12 → RGB. The constant table is shared with DecodedFrame::to_bgra.
 const SHADER_SOURCE: &str = r#"
 Texture2D<float> texY : register(t0);
 Texture2D<float2> texUV : register(t1);
 SamplerState samp0 : register(s0);
+cbuffer YuvColor : register(b0) {
+    float4 range;
+    float4 matrixCoefficients;
+};
 struct VSOut {
     float4 pos : SV_Position;
     float2 uv : TEXCOORD0;
@@ -586,11 +616,11 @@ VSOut vs_main(uint id : SV_VertexID) {
     return o;
 }
 float4 ps_main(VSOut i) : SV_Target {
-    float y = texY.Sample(samp0, i.uv);
-    float2 uv = texUV.Sample(samp0, i.uv) - 0.5;
-    float r = y + 1.402 * uv.y;
-    float g = y - 0.344136 * uv.x - 0.714136 * uv.y;
-    float b = y + 1.772 * uv.x;
+    float y = (texY.Sample(samp0, i.uv) - range.x) * range.y;
+    float2 uv = (texUV.Sample(samp0, i.uv) - range.z) * range.w;
+    float r = y + matrixCoefficients.x * uv.y;
+    float g = y + matrixCoefficients.y * uv.x + matrixCoefficients.z * uv.y;
+    float b = y + matrixCoefficients.w * uv.x;
     return float4(saturate(float3(r, g, b)), 1.0);
 }
 "#;
@@ -951,6 +981,7 @@ mod tests {
                 stride: 2,
                 plane_height: 2,
                 data: &data,
+                color: Nv12Color { limited: true, bt709: true },
             })?;
             presenter.resize(32, 32)?;
             presenter.set_rect(4, 4, 32, 32)?;
@@ -987,6 +1018,7 @@ mod tests {
             stride: 2,
             plane_height: 2,
             data: &data,
+            color: Nv12Color::default(),
         };
         presenter
             .present_nv12(frame)

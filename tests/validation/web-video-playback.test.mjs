@@ -7,6 +7,8 @@ const source = new URL("../../apps/desktop/src/hooks/useNativeVideo.ts", import.
 const js = stripTypeScriptTypes(readFileSync(source, "utf8"))
   .replace('import { listen } from "@tauri-apps/api/event";',
     "const listen = (...args) => globalThis.mockVideoListen(...args);")
+  .replace('import { invoke } from "@tauri-apps/api/core";',
+    "const invoke = (...args) => globalThis.mockVideoInvoke(...args);")
   .replace('"../features/mirror/interaction"',
     JSON.stringify(new URL("../features/mirror/interaction.ts", source).href));
 const { attachNativeVideo } = await import(`data:text/javascript;base64,${Buffer.from(js).toString("base64")}`);
@@ -36,6 +38,7 @@ async function fixture(t) {
   };
   install("performance", { now: () => time });
   install("window", {
+    setTimeout, clearTimeout,
     setInterval: (cb) => { diagnosticTick = cb; return 1; },
     clearInterval: () => {},
     requestAnimationFrame: (cb) => { callbacks.set(++raf, cb); return raf; },
@@ -60,14 +63,17 @@ async function fixture(t) {
   install("EncodedVideoChunk", class { constructor(init) { Object.assign(this, init); } });
   const onFirstFrame = t.mock.fn();
   const onPlaybackStable = t.mock.fn();
-  stop = await attachNativeVideo(canvas, "request", {
+  const onTransportError = t.mock.fn();
+  const playback = await attachNativeVideo(canvas, "request", {
     onPlaybackError: (reason) => errors.push(reason),
     onDiagnostics: (sample) => diagnostics.push(sample),
-    onFirstFrame, onPlaybackStable
+    onFirstFrame, onPlaybackStable, onTransportError
   });
+  stop = playback.detach ?? playback;
   return {
     callbacks, context, errors, instances, settings, stop,
-    onFirstFrame, onPlaybackStable,
+    onFirstFrame, onPlaybackStable, onTransportError,
+    startBinary: fn => { install("mockVideoInvoke", fn); playback.startBinary(); },
     diagnostics, advance: (ms) => { time += ms; }, tick: () => diagnosticTick(),
     send: (extra = {}, advance = 20) => {
       time += advance;
@@ -91,6 +97,64 @@ async function fixture(t) {
     }
   };
 }
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function batch(...entries) {
+  return Uint8Array.from(Buffer.concat(entries.flatMap(([flags, pts, base64]) => {
+    const data = Buffer.from(base64, "base64");
+    const header = Buffer.alloc(13);
+    header[0] = flags;
+    header.writeBigInt64LE(BigInt(pts), 1);
+    header.writeUInt32LE(data.length, 9);
+    return [header, data];
+  }))).buffer;
+}
+
+test("raw Web playback pulls serially, ignores legacy events, and drops late responses", async (t) => {
+  const f = await fixture(t);
+  const reads = [];
+  f.startBinary((name, input) => new Promise(resolve => reads.push({ name, input, resolve })));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].name, "device_console_read_web_video");
+  assert.deepEqual(reads[0].input, { requestId: "request", readIndex: 0 });
+  f.send({ config: true, data: config });
+  f.send({ key: true });
+  assert.equal(f.instances.length, 0, "legacy event must not mix with binary");
+  reads[0].resolve(batch([1, 0, config], [2, 321, frameData]));
+  await flush();
+  assert.equal(reads.length, 2);
+  assert.equal(reads[1].input.readIndex, 1);
+  assert.deepEqual(f.instances[0].chunks.map(c => [c.type, c.timestamp]), [["key", 321]]);
+  f.tick();
+  assert.equal(f.diagnostics[0].base64DecodeMsTotal, 0);
+  f.stop();
+  reads[1].resolve(batch([0, 1234, frameData]));
+  await flush();
+  assert.equal(reads.length, 2);
+  assert.equal(f.instances[0].chunks.length, 1);
+  assert.equal(f.onTransportError.mock.callCount(), 0);
+});
+
+test("invalid binary batch fails transport once and never submits a partial GOP", async (t) => {
+  const f = await fixture(t);
+  const valid = batch([1, 0, config], [2, 321, frameData]);
+  const damaged = new Uint8Array(valid.byteLength + 1);
+  damaged.set(new Uint8Array(valid));
+  f.startBinary(async () => damaged.buffer);
+  await flush();
+  assert.equal(f.onTransportError.mock.callCount(), 1);
+  assert.equal(f.errors.length, 0);
+  assert.equal(f.instances.length, 0);
+});
+
+test("an active binary stream EOF reconnects without downgrading transport", async (t) => {
+  const f = await fixture(t);
+  f.startBinary(async () => Uint8Array.of(0).buffer);
+  await flush();
+  assert.equal(f.errors.length, 1);
+  assert.match(f.errors[0], /关闭/);
+  assert.equal(f.onTransportError.mock.callCount(), 0);
+});
 
 test("overloaded WebCodecs abandons its reference chain and resumes only on an IDR", async (t) => {
   const f = await fixture(t);

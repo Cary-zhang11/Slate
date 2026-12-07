@@ -2,7 +2,7 @@
 //! configuration/keyframe boundary, never from a delta in an abandoned chain.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
@@ -54,6 +54,30 @@ struct Queue {
 
 pub(crate) struct Sender(Arc<Queue>);
 pub(crate) struct Receiver(Arc<Queue>);
+
+/// Reject overlap and replay. Tauri can retry a command over its compatibility
+/// protocol if fetch succeeded on the host but failed on the WebView side.
+#[derive(Default)]
+pub(crate) struct ReadCursor(Mutex<u64>);
+
+pub(crate) struct ReadClaim<'a>(MutexGuard<'a, u64>);
+
+impl ReadCursor {
+    pub(crate) fn claim(&self, index: u64) -> Result<ReadClaim<'_>, &'static str> {
+        let next = self.0.try_lock().map_err(|_| "a Web video read is already pending")?;
+        if *next != index {
+            return Err("Web video read was replayed or skipped");
+        }
+        Ok(ReadClaim(next))
+    }
+}
+
+impl ReadClaim<'_> {
+    pub(crate) fn advance(mut self) -> Result<(), &'static str> {
+        *self.0 = self.0.checked_add(1).ok_or("Web video read index exhausted")?;
+        Ok(())
+    }
+}
 
 pub(crate) fn channel(limits: Limits) -> (Sender, Receiver) {
     assert!(limits.packets >= 2, "config and key need two slots");
@@ -139,6 +163,49 @@ impl Drop for Sender {
 }
 
 impl Receiver {
+    pub(crate) fn pull_batch(
+        &self,
+        wait: Duration,
+        max_packets: usize,
+        soft_max_bytes: usize,
+        mut on_packet: impl FnMut(&Packet),
+    ) -> Result<Vec<u8>, &'static str> {
+        const HEADER: usize = 1 + 8 + 4;
+        debug_assert!(max_packets > 0);
+        let state = self.0.state.lock().map_err(|_| "video queue poisoned")?;
+        let (mut state, _) = self.0.ready
+            .wait_timeout_while(state, wait, |s| !s.closed && s.packets.is_empty())
+            .map_err(|_| "video queue poisoned")?;
+        if state.closed {
+            return Ok(vec![0]); // No response for a stopped/replaced request may paint.
+        }
+        if state.packets.is_empty() {
+            return Ok(Vec::new()); // A static phone screen is not an error.
+        }
+        let mut packets = Vec::with_capacity(max_packets);
+        let mut len = 0;
+        while let Some(packet) = state.packets.front() {
+            let next = len + HEADER + packet.data.len();
+            if packets.len() == max_packets || (!packets.is_empty() && next > soft_max_bytes) {
+                break;
+            }
+            let packet = state.packets.pop_front().expect("peeked video packet");
+            state.bytes -= packet.data.len();
+            packets.push(packet);
+            len = next;
+        }
+        drop(state);
+        let mut response = Vec::with_capacity(len);
+        for packet in packets {
+            on_packet(&packet);
+            response.push(u8::from(packet.config) | (u8::from(packet.key) << 1));
+            response.extend_from_slice(&packet.pts.to_le_bytes());
+            response.extend_from_slice(&(packet.data.len() as u32).to_le_bytes());
+            response.extend_from_slice(&packet.data);
+        }
+        Ok(response)
+    }
+
     pub(crate) fn recv(&self) -> Option<Packet> {
         let mut state = self.0.state.lock().ok()?;
         loop {
@@ -173,6 +240,19 @@ mod tests {
         age: Duration::from_millis(100),
     };
 
+    #[test]
+    fn raw_read_cursor_refuses_replayed_or_concurrent_ipc_reads() {
+        let cursor = super::ReadCursor::default();
+        let first = cursor.claim(0).unwrap();
+        assert!(cursor.claim(0).is_err());
+        // On a failed read nothing has been delivered.
+        drop(first);
+        cursor.claim(0).unwrap().advance().unwrap();
+        assert!(cursor.claim(0).is_err()); // Do not pop a second batch for an IPC replay.
+        assert!(cursor.claim(2).is_err()); // Nor allow the client to skip ahead.
+        assert!(cursor.claim(1).is_ok());
+    }
+
     fn packet(start: Instant, offset: u64, config: bool, key: bool, value: u8) -> Packet {
         Packet {
             config,
@@ -181,6 +261,27 @@ mod tests {
             data: vec![value; 4],
             queued_at: start + Duration::from_millis(offset),
         }
+    }
+
+    #[test]
+    fn pull_returns_immediately_when_ready_and_preserves_order_at_batch_limits() {
+        let (tx, rx) = channel(LIMITS);
+        let now = Instant::now();
+        tx.push(packet(now, 0, true, false, 7)).unwrap();
+        tx.push(packet(now, 1, false, true, 1)).unwrap();
+        tx.push(packet(now, 2, false, false, 2)).unwrap();
+        let pull = |count, bytes| rx.pull_batch(Duration::ZERO, count, bytes, |_| {}).unwrap();
+        let config_key = pull(8, 34);
+        assert_eq!(config_key.len(), 34);
+        assert_eq!(config_key[0], 1);
+        assert_eq!(config_key[17], 2);
+        assert_eq!(&config_key[18..26], &1000i64.to_le_bytes());
+        assert_eq!(&config_key[26..30], &4u32.to_le_bytes());
+        assert_eq!(&config_key[30..34], &[1; 4]);
+        assert_eq!(pull(1, 1), [0, 208, 7, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 2, 2, 2, 2]);
+        assert!(pull(1, 34).is_empty()); // quiet is not end-of-stream
+        drop(tx);
+        assert_eq!(pull(8, 34), [0]); // terminal marker, not a packet
     }
 
     #[test]

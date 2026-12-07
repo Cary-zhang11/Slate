@@ -15,6 +15,43 @@ pub struct Nv12Frame<'a> {
     pub stride: u32,
     pub plane_height: u32,
     pub data: &'a [u8],
+    pub color: Nv12Color,
+}
+
+/// SDR NV12. Missing metadata keeps the existing full-range BT.601 fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Nv12Color {
+    pub limited: bool,
+    pub bt709: bool,
+}
+
+impl Nv12Color {
+    pub(crate) fn constants(self) -> [[f32; 4]; 2] {
+        let range = if self.limited {
+            [16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0]
+        } else {
+            [0.0, 1.0, 128.0 / 255.0, 1.0]
+        };
+        let matrix = if self.bt709 {
+            [1.5748, -0.187324, -0.468124, 1.8556]
+        } else {
+            [1.402, -0.344136, -0.714136, 1.772]
+        };
+        [range, matrix]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rgb(self, y: u8, u: u8, v: u8) -> [u8; 3] {
+        Self::apply(self.constants(), y, u, v)
+    }
+
+    pub(crate) fn apply([range, matrix]: [[f32; 4]; 2], y: u8, u: u8, v: u8) -> [u8; 3] {
+        let y = (y as f32 / 255.0 - range[0]) * range[1];
+        let u = (u as f32 / 255.0 - range[2]) * range[3];
+        let v = (v as f32 / 255.0 - range[2]) * range[3];
+        [y + matrix[0] * v, y + matrix[1] * u + matrix[2] * v, y + matrix[3] * u]
+            .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
+    }
 }
 
 impl Nv12Frame<'_> {
@@ -69,6 +106,19 @@ pub trait VideoPresenter: Send {
 mod tests {
     use super::*;
 
+    #[test]
+    fn explicit_limited_range_maps_gray_endpoints_and_keeps_standards_distinct() {
+        let limited_601 = Nv12Color { limited: true, bt709: false };
+        let limited_709 = Nv12Color { limited: true, bt709: true };
+        for color in [limited_601, limited_709] {
+            assert_eq!(color.rgb(16, 128, 128), [0, 0, 0]);
+            assert_eq!(color.rgb(235, 128, 128), [255, 255, 255]);
+        }
+        assert_ne!(limited_601.rgb(100, 106, 156), limited_709.rgb(100, 106, 156));
+        assert_eq!(Nv12Color::default().rgb(16, 128, 128), [16, 16, 16]);
+        assert_eq!(Nv12Color::default().rgb(235, 128, 128), [235, 235, 235]);
+    }
+
     struct Recorder {
         resized: Vec<(u32, u32)>,
         presented: usize,
@@ -104,6 +154,7 @@ mod tests {
             stride: 2,
             plane_height: 2,
             data: &data,
+            color: Nv12Color::default(),
         };
         boxed.present_nv12(frame).unwrap();
     }
@@ -119,6 +170,7 @@ mod tests {
             stride: 4,
             plane_height: 4,
             data: &data,
+            color: Nv12Color::default(),
         };
         assert_eq!(frame.uv_offset(), 16);
     }

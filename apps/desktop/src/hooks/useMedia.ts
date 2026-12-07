@@ -92,18 +92,21 @@ export interface NativeStreamView {
   port: number;
   width: number;
   height: number;
+  webBinary?: boolean;
 }
 
 export async function startNativeScrcpy(
   serial: string,
   serverPath: string,
-  requestId: string
+  requestId: string,
+  binaryVideo = false
 ): Promise<NativeStreamView | null> {
   try {
     return await invoke<NativeStreamView>("device_console_start_native_scrcpy", {
       serial,
       serverPath,
-      requestId
+      requestId,
+      ...(binaryVideo ? { binaryVideo } : {})
     });
   } catch {
     return null;

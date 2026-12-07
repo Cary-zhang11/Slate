@@ -312,6 +312,10 @@ struct NativeStreamHandle {
     control: crate::mirror_control_queue::ControlQueue<SessionControl>,
     video_size: Mutex<Option<(u32, u32)>>,
     ui_presenter_wait: RecentMillis,
+    web_reader: OnceLock<Arc<video_packet_queue::Receiver>>,
+    web_read_cursor: video_packet_queue::ReadCursor,
+    web_delivered: AtomicU64,
+    web_queue_delay: RecentMillis,
 }
 
 impl NativeStreamHandle {
@@ -328,6 +332,10 @@ impl NativeStreamHandle {
             control: Default::default(),
             video_size: Mutex::default(),
             ui_presenter_wait: RecentMillis::default(),
+            web_reader: OnceLock::new(),
+            web_read_cursor: video_packet_queue::ReadCursor::default(),
+            web_delivered: AtomicU64::new(0),
+            web_queue_delay: RecentMillis::default(),
         }
     }
 
@@ -548,6 +556,7 @@ pub struct NativeStreamView {
     pub port: u16,
     pub width: u32,
     pub height: u32,
+    pub web_binary: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1538,6 +1547,7 @@ fn run_native_stream(
     presenter: PresenterSlot,
     listener: TcpListener,
     session: &Arc<NativeStreamHandle>,
+    packets: (video_packet_queue::Sender, Arc<video_packet_queue::Receiver>),
 ) -> Result<(), String> {
     let serial = session.serial.as_str();
     let scid = &session.id.scid;
@@ -1938,7 +1948,7 @@ fn run_native_stream(
             self.latest.1.notify_all();
         }
     }
-    let (packet_tx, packet_rx) = video_packet_queue::channel(VIDEO_QUEUE_LIMITS);
+    let (packet_tx, packet_rx) = packets;
     let mut pipeline = PipelineGuard {
         stop: pipeline_stop.clone(),
         latest: latest_frame.clone(),
@@ -2115,7 +2125,7 @@ fn run_native_stream(
                 }
             }
         }));
-    } else {
+    } else if session.web_reader.get().is_none() {
         let worker_app = app.clone();
         let worker_session = session.clone();
         let worker_stop = pipeline_stop.clone();
@@ -2174,7 +2184,11 @@ fn run_native_stream(
                       read_per_sec: f64| {
         let render_frame_interval_p95_ms = render_intervals.take_p95();
         let host_queue_resyncs = packet_tx.resyncs();
-        let host_video_queue_p95_ms = queue_delays.take_p95();
+        let host_video_queue_p95_ms = if session.web_reader.get().is_some() {
+            session.web_queue_delay.take_p95()
+        } else {
+            queue_delays.take_p95()
+        };
         let decoder_queue_delay_p95_ms = if uses_native_pipeline(renderer_mode) {
             host_video_queue_p95_ms
         } else {
@@ -2199,7 +2213,7 @@ fn run_native_stream(
                 config_packets,
                 key_frames,
                 bytes,
-                emitted: emitted.load(Ordering::Relaxed),
+                emitted: emitted.load(Ordering::Relaxed) + session.web_delivered.load(Ordering::Relaxed),
                 queue_full: host_queue_resyncs,
                 read_p95_ms,
                 emit_avg_ms,
@@ -2962,8 +2976,45 @@ pub fn device_console_start_native_scrcpy(
     serial: String,
     server_path: String,
     request_id: String,
+    binary_video: Option<bool>,
 ) -> Result<NativeStreamView, String> {
-    start_native_scrcpy(app, &state, serial, server_path, Some(request_id))
+    start_native_scrcpy(app, &state, serial, server_path, Some(request_id), binary_video == Some(true))
+}
+
+/// One request/response in flight per Web mirror. No push queue or explicit
+/// acknowledgements; the consumer asks again only after processing this batch.
+#[tauri::command]
+pub async fn device_console_read_web_video(
+    state: tauri::State<'_, NativeSurfaceState>,
+    request_id: String,
+    read_index: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let Some(session) = state.sessions.current()
+        .filter(|s| s.id.request_id == request_id && !s.is_cancelled())
+    else {
+        return Ok(tauri::ipc::Response::new(vec![0u8]));
+    };
+    let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let rx = session.web_reader.get().ok_or("Web binary video is not enabled")?;
+        let claim = session.web_read_cursor.claim(read_index)?;
+        if session.is_cancelled() {
+            return Ok(vec![0]);
+        }
+        let body = rx.pull_batch(Duration::from_millis(250), 4, 512 * 1024, |packet| {
+            session.web_delivered.fetch_add(1, Ordering::Relaxed);
+            if !packet.config {
+                session.web_queue_delay.record(packet.queued_at.elapsed());
+            }
+        })?;
+        if session.is_cancelled() {
+            return Ok(vec![0]);
+        }
+        claim.advance()?;
+        Ok(body)
+    })
+    .await
+    .map_err(|error| format!("Web video read worker: {error}"))??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Internal startup probe has no frontend request ID.
@@ -2973,7 +3024,7 @@ pub fn start_native_scrcpy_diagnostic(
     serial: String,
     server_path: String,
 ) -> Result<NativeStreamView, String> {
-    start_native_scrcpy(app, &state, serial, server_path, None)
+    start_native_scrcpy(app, &state, serial, server_path, None, false)
 }
 
 fn start_native_scrcpy(
@@ -2982,6 +3033,7 @@ fn start_native_scrcpy(
     serial: String,
     server_path: String,
     request_id: Option<String>,
+    binary_video: bool,
 ) -> Result<NativeStreamView, String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3010,6 +3062,14 @@ fn start_native_scrcpy(
         .lock()
         .map(|guard| *guard)
         .unwrap_or_default();
+    let web_binary = binary_video
+        && !uses_native_pipeline(configured_mode)
+        && std::env::var("SLATE_WEB_VIDEO_LEGACY").ok().as_deref() != Some("1");
+    let (packet_tx, packet_rx) = video_packet_queue::channel(VIDEO_QUEUE_LIMITS);
+    let packet_rx = Arc::new(packet_rx);
+    if web_binary {
+        let _ = session.web_reader.set(packet_rx.clone());
+    }
 
     state.sessions.start(session, move || {
         // This lock may wait for the surface. Do it on the serial worker, not in start().
@@ -3026,7 +3086,10 @@ fn start_native_scrcpy(
             configured_mode
         };
         diag_log(&format!("RENDERER configured={configured_mode:?} has_presenter={has_presenter} -> stream_mode={mode:?}"));
-        if let Err(error) = run_native_stream(app.clone(), server_path, port, mode, presenter, listener, &stream_session) {
+        if let Err(error) = run_native_stream(
+            app.clone(), server_path, port, mode, presenter, listener, &stream_session,
+            (packet_tx, packet_rx),
+        ) {
             diag_log(&format!("STREAM FAILED: {error}"));
             eprintln!("native scrcpy stream stopped: {error}");
             emit_native_error(&app, &stream_session, &error);
@@ -3039,6 +3102,7 @@ fn start_native_scrcpy(
         port,
         width: 0,
         height: 0,
+        web_binary,
     })
 }
 
@@ -4280,6 +4344,7 @@ mod tests {
                     height: 2,
                     stride: 2,
                     plane_height: 2,
+                    color: Default::default(),
                 });
                 uninstall_parent_tracker();
                 unsafe {
@@ -4423,6 +4488,7 @@ mod tests {
                 stride: 2,
                 plane_height: 2,
                 data: &data,
+                color: Default::default(),
             };
             presenter.present_nv12(frame)?;
             context.commit()?;

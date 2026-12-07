@@ -149,6 +149,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   // 布局 generation：视频尺寸或画布变化时递增，用于拒绝针对旧布局计算的点击。
   const layoutGeneration = useRef(0);
   const detachVideoRef = useRef<(() => void) | null>(null);
+  const legacyWebVideoRef = useRef(false);
   const touchRef = useRef<TouchGesture | null>(null);
   const clearTouch = () => {
     const touch = touchRef.current;
@@ -329,10 +330,10 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     setDiag(null);
 
     let stream = null;
-    const startStream = async () => {
+    const startStream = async (binaryVideo = false) => {
       if (!listening()) return null;
       activeRequestRef.current = requestId;
-      const result = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER, requestId);
+      const result = await startNativeScrcpy(serial, NATIVE_SCRCPY_SERVER, requestId, binaryVideo);
       if (!result && activeRequestRef.current === requestId) activeRequestRef.current = null;
       return result;
     };
@@ -378,26 +379,33 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       renderer = "WebCodecs";
       await setRendererMode("webCodecsFallback");
       await destroyNativeSurface();
+      let playback: Awaited<ReturnType<typeof attachNativeVideo>>;
       try {
-        const detach = await attachNativeVideo(canvas, requestId, {
+        playback = await attachNativeVideo(canvas, requestId, {
           onFirstFrame: () => onFirstVideoFrame(requestId),
           onPlaybackStable: () => onVideoPlaybackStable(requestId),
           onDiagnostics: (value) => {
             if (activeRequestRef.current === requestId) setDiag(value);
           },
-          onPlaybackError: reason => onStreamFailed(requestId, reason)
+          onPlaybackError: reason => onStreamFailed(requestId, reason),
+          onTransportError: reason => {
+            if (activeRequestRef.current !== requestId) return;
+            legacyWebVideoRef.current = true;
+            onStreamFailed(requestId, `${reason} · 改用兼容传输`);
+          }
         });
         if (!listening()) {
-          detach();
+          playback.detach();
           return;
         }
-        detachVideoRef.current = detach;
+        detachVideoRef.current = playback.detach;
       } catch (error) {
         feedback(`WebCodecs 初始化失败 · ${String(error)}`);
         return;
       }
-      stream = await startStream();
+      stream = await startStream(!legacyWebVideoRef.current);
       if (stream && activeRequestRef.current !== requestId) return;
+      if (stream?.webBinary) playback.startBinary();
     }
 
     if (!stream) {

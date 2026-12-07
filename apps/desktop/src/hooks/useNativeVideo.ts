@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { acceptsMirrorEvent } from "../features/mirror/interaction";
 
 export interface NativeH264Packet {
@@ -76,6 +77,32 @@ export interface NativeVideoHandlers {
   onPlaybackError?: (reason: string) => void;
   onFirstFrame?: () => void;
   onPlaybackStable?: () => void;
+  onTransportError?: (reason: string) => void;
+}
+
+type VideoPacket = Omit<NativeH264Packet, "requestId" | "data"> & { data: string | Uint8Array };
+
+function binaryPackets(body: ArrayBuffer): VideoPacket[] {
+  const header = 13;
+  const maxPayload = 16 * 1024 * 1024;
+  const view = new DataView(body);
+  if (body.byteLength > maxPayload + header) throw new Error("oversized Web video batch");
+  const packets: VideoPacket[] = [];
+  for (let offset = 0; offset < body.byteLength; ) {
+    if (packets.length === 4 || body.byteLength - offset < header) {
+      throw new Error("invalid Web video batch header");
+    }
+    const flags = view.getUint8(offset);
+    const pts = Number(view.getBigInt64(offset + 1, true));
+    const length = view.getUint32(offset + 9, true);
+    offset += header;
+    if (flags > 3 || !Number.isSafeInteger(pts) || !length || length > body.byteLength - offset) {
+      throw new Error("invalid Web video batch payload");
+    }
+    packets.push({ config: !!(flags & 1), key: !!(flags & 2), pts, data: new Uint8Array(body, offset, length) });
+    offset += length;
+  }
+  return packets;
 }
 
 const PACKET_EVENT = "native-scrcpy-packet";
@@ -185,7 +212,7 @@ export async function attachNativeVideo(
   canvas: HTMLCanvasElement,
   requestId: string,
   handlers: NativeVideoHandlers = {}
-): Promise<() => void> {
+): Promise<{ detach: () => void; startBinary: () => void }> {
   const VideoDecoderCtor = (globalThis as unknown as { VideoDecoder?: any }).VideoDecoder;
   const EncodedVideoChunkCtor = (globalThis as unknown as { EncodedVideoChunk?: any })
     .EncodedVideoChunk;
@@ -450,13 +477,14 @@ export async function attachNativeVideo(
     });
   };
 
-  const decodeBytes = (data: string) => {
+  const decodeBytes = (data: string | Uint8Array) => {
+    if (typeof data !== "string") return data;
     const start = now();
     const bytes = base64ToBytes(data);
     base64DecodeMsTotal += now() - start;
     return bytes;
   };
-  const handleFrame = (packet: NativeH264Packet, receivedAt: number) => {
+  const handleFrame = (packet: VideoPacket, receivedAt: number) => {
     // 不单独丢弃 delta（它可能是后续帧的参考）。积压时放弃整个旧参考链，
     // 只在收到关键帧时用缓存的 SPS/PPS 重建；等待期间无需做 base64/AVCC 转换。
     if (decoder && decoder.decodeQueueSize >= MAX_DECODE_QUEUE) {
@@ -485,8 +513,8 @@ export async function attachNativeVideo(
     }
   };
 
-  const unlistenPacket = await listen<NativeH264Packet>(PACKET_EVENT, ({ payload }) => {
-    if (disposed || failed || !acceptsMirrorEvent(requestId, payload)) return;
+  const handlePacket = (payload: VideoPacket) => {
+    if (disposed || failed) return;
     packetsReceived += 1;
     packetsSinceTick += 1;
     try {
@@ -506,6 +534,46 @@ export async function attachNativeVideo(
     } catch (error) {
       onDecodeError(error);
     }
+  };
+  let useBinary = false;
+  let cancelRead: (() => void) | undefined;
+  const pullBinary = async () => {
+    try {
+      let readIndex = 0;
+      while (!disposed && !failed) {
+        const body = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("Web video IPC read timed out")), 5000);
+          cancelRead = () => {
+            window.clearTimeout(timer);
+            reject(new Error("Web video stopped"));
+          };
+          invoke<ArrayBuffer>("device_console_read_web_video", { requestId, readIndex })
+            .then(resolve, reject).finally(() => window.clearTimeout(timer));
+        });
+        cancelRead = undefined;
+        if (disposed || failed) return;
+        if (!(body instanceof ArrayBuffer)) throw new Error("Web video IPC did not return binary data");
+        if (body.byteLength === 1 && new Uint8Array(body)[0] === 0) {
+          failPlayback("Web 视频流已关闭");
+          return;
+        }
+        // Validate the whole batch before submitting any of it to WebCodecs.
+        for (const packet of binaryPackets(body)) handlePacket(packet);
+        readIndex += 1;
+        // One outstanding read. Do not ask the host for another batch until
+        // this one has been processed by the frontend.
+      }
+    } catch (error) {
+      cancelRead = undefined;
+      if (!disposed && !failed) {
+        const message = `Web 二进制投屏传输失败 · ${String(error)}`;
+        if (handlers.onTransportError) handlers.onTransportError(message);
+        else failPlayback(message);
+      }
+    }
+  };
+  const unlistenPacket = await listen<NativeH264Packet>(PACKET_EVENT, ({ payload }) => {
+    if (!useBinary && acceptsMirrorEvent(requestId, payload)) handlePacket(payload);
   });
   let unlistenStats: () => void;
   try {
@@ -530,13 +598,21 @@ export async function attachNativeVideo(
     lastTick = tick;
   }, 1000);
 
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    window.clearInterval(diagTimer);
-    stopDecoder();
-    unlistenPacket();
-    unlistenStats();
-    canvas.style.filter = "";
+  return {
+    startBinary: () => {
+      if (useBinary || disposed || failed) return;
+      useBinary = true;
+      void pullBinary();
+    },
+    detach: () => {
+      if (disposed) return;
+      disposed = true;
+      cancelRead?.();
+      window.clearInterval(diagTimer);
+      stopDecoder();
+      unlistenPacket();
+      unlistenStats();
+      canvas.style.filter = "";
+    }
   };
 }

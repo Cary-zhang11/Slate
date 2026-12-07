@@ -1,16 +1,19 @@
+use crate::presenter::Nv12Color;
 use std::mem::ManuallyDrop;
 use std::ptr::{self, null_mut};
 use std::slice;
 
 use windows::core::{Error, GUID};
 use windows::Win32::Media::MediaFoundation::{
-    IMFActivate, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer,
+    IMFActivate, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFMediaType_Video, MFShutdown, MFStartup, MFTEnumEx, MFVideoFormat_H264,
     MFVideoFormat_NV12, MFSTARTUP_NOSOCKET, MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_SYNCMFT,
     MFT_MESSAGE_COMMAND_FLUSH, MFT_OUTPUT_DATA_BUFFER, MFT_REGISTER_TYPE_INFO, MF_LOW_LATENCY,
     MF_MT_AVG_BITRATE,
     MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
-    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_VERSION,
+    MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX,
+    MFNominalRange_16_235, MFVideoTransferMatrix_BT709, MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_VERSION,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 
@@ -23,6 +26,7 @@ pub struct DecodedFrame {
     /// aligns the coded size (e.g. 2340 -> 2352).
     pub plane_height: u32,
     pub nv12: Vec<u8>,
+    pub color: Nv12Color,
 }
 
 impl DecodedFrame {
@@ -34,6 +38,7 @@ impl DecodedFrame {
             stride: self.stride,
             plane_height: self.plane_height,
             data: &self.nv12,
+            color: self.color,
         }
     }
 
@@ -43,17 +48,13 @@ impl DecodedFrame {
         let stride = self.stride as usize;
         let uv_offset = stride * (self.plane_height.max(self.height) as usize);
         let mut rgba = vec![0u8; width * height * 4];
+        let color = self.color.constants();
 
         for y in 0..height {
             let y_row = &self.nv12[y * stride..y * stride + width];
             let uv_row = &self.nv12[uv_offset + (y / 2) * stride..];
             for x in 0..width {
-                let y_value = y_row[x] as f32;
-                let u = uv_row[(x / 2) * 2] as f32 - 128.0;
-                let v = uv_row[(x / 2) * 2 + 1] as f32 - 128.0;
-                let r = (y_value + 1.402 * v).clamp(0.0, 255.0) as u8;
-                let g = (y_value - 0.344_136 * u - 0.714_136 * v).clamp(0.0, 255.0) as u8;
-                let b = (y_value + 1.772 * u).clamp(0.0, 255.0) as u8;
+                let [r, g, b] = Nv12Color::apply(color, y_row[x], uv_row[(x / 2) * 2], uv_row[(x / 2) * 2 + 1]);
                 let index = (y * width + x) * 4;
                 rgba[index] = b;
                 rgba[index + 1] = g;
@@ -90,8 +91,73 @@ pub struct H264Decoder {
     plane_height: u32,
     pending_header: Option<Vec<u8>>,
     configured: bool,
+    output_buffer: OutputBuffer,
+    color: Nv12Color,
     // Fields are dropped in order: release the transform before MFShutdown.
     _media_foundation: MediaFoundation,
+}
+
+#[derive(Default)]
+struct OutputBuffer(Option<(u32, IMFMediaBuffer)>);
+
+impl OutputBuffer {
+    fn get(&mut self, capacity: u32) -> Result<IMFMediaBuffer, String> {
+        if let Some((existing, buffer)) = &self.0 {
+            if *existing >= capacity {
+                unsafe { buffer.SetCurrentLength(0) }
+                    .map_err(|error| format!("reset MFT output buffer length: {error}"))?;
+                return Ok(buffer.clone());
+            }
+        }
+        let buffer = unsafe { MFCreateMemoryBuffer(capacity) }
+            .map_err(|error| format!("allocate MFT output buffer: {error}"))?;
+        self.0 = Some((capacity, buffer.clone()));
+        Ok(buffer)
+    }
+}
+
+fn output_color(media_type: &IMFMediaType) -> Nv12Color {
+    // Never infer range or matrix from the size alone. A MFT with missing
+    // attributes keeps the existing fallback independently for each value.
+    unsafe {
+        Nv12Color {
+            limited: media_type.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE).ok()
+                == Some(MFNominalRange_16_235.0 as u32),
+            bt709: media_type.GetUINT32(&MF_MT_YUV_MATRIX).ok()
+                == Some(MFVideoTransferMatrix_BT709.0 as u32),
+        }
+    }
+}
+
+enum ReadOutput {
+    Frame(DecodedFrame),
+    EventOnly,
+    NeedsInput,
+}
+
+fn has_output_sample(status: u32, sample_present: bool) -> bool {
+    let no_sample = MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE.0 as u32;
+    sample_present && status & no_sample != no_sample
+}
+
+fn drain_output(mut read: impl FnMut() -> Result<ReadOutput, String>) -> Result<Option<DecodedFrame>, String> {
+    let mut latest = None;
+    let mut empty_count = 0;
+    loop {
+        match read()? {
+            ReadOutput::Frame(frame) => {
+                latest = Some(frame);
+                empty_count = 0;
+            }
+            ReadOutput::EventOnly => {
+                empty_count += 1;
+                if empty_count > 16 {
+                    return Err("MFT made no output progress".into());
+                }
+            }
+            ReadOutput::NeedsInput => return Ok(latest),
+        }
+    }
 }
 
 impl H264Decoder {
@@ -139,6 +205,8 @@ impl H264Decoder {
                 plane_height: height,
                 pending_header: Some(sequence_header.to_vec()),
                 configured: true,
+                output_buffer: OutputBuffer::default(),
+                color: output_color(&current),
                 _media_foundation: media_foundation,
             })
         }
@@ -176,19 +244,8 @@ impl H264Decoder {
                 .ProcessInput(0, &input, 0)
                 .map_err(|error| format!("ProcessInput failed: {error}"))?;
 
-            let mut latest = None;
-            loop {
-                match self.read_output()? {
-                    Some(frame) => latest = Some(frame),
-                    None => break,
-                }
-            }
-            Ok(latest)
+            drain_output(|| self.read_output_inner(0))
         }
-    }
-
-    unsafe fn read_output(&mut self) -> Result<Option<DecodedFrame>, String> {
-        self.read_output_inner(0)
     }
 
     /// After MF_E_TRANSFORM_STREAM_CHANGE the client must pick and set an
@@ -216,23 +273,27 @@ impl H264Decoder {
         }
     }
 
-    unsafe fn read_output_inner(&mut self, retry: u8) -> Result<Option<DecodedFrame>, String> {
+    unsafe fn read_output_inner(&mut self, retry: u8) -> Result<ReadOutput, String> {
         let info = self
             .transform
             .GetOutputStreamInfo(0)
             .map_err(|error| format!("GetOutputStreamInfo failed: {error}"))?;
         let rows = self.plane_height.max(self.height);
         let min_size = self.stride * rows + self.stride * ((rows + 1) / 2);
-        let sample = MFCreateSample().map_err(|error| format!("MFCreateSample failed: {error}"))?;
-        let buffer = MFCreateMemoryBuffer(info.cbSize.max(min_size))
-            .map_err(|error| format!("MFCreateMemoryBuffer failed: {error}"))?;
-        sample
-            .AddBuffer(&buffer)
-            .map_err(|error| format!("AddBuffer failed: {error}"))?;
+        let sample = if info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0 {
+            None
+        } else {
+            // ProcessOutput is synchronous and we copy only successful output.
+            // A fresh sample prevents frame attributes leaking between calls.
+            let sample = MFCreateSample().map_err(|error| format!("MFCreateSample failed: {error}"))?;
+            let buffer = self.output_buffer.get(info.cbSize.max(min_size))?;
+            sample.AddBuffer(&buffer).map_err(|error| format!("AddBuffer failed: {error}"))?;
+            Some(sample)
+        };
 
         let mut output = MFT_OUTPUT_DATA_BUFFER {
             dwStreamID: 0,
-            pSample: ManuallyDrop::new(Some(sample)),
+            pSample: ManuallyDrop::new(sample),
             dwStatus: 0,
             pEvents: ManuallyDrop::new(None),
         };
@@ -257,9 +318,10 @@ impl H264Decoder {
 
         match result {
             Ok(()) => {
-                let Some(sample) = sample else {
-                    return Ok(None);
-                };
+                if !has_output_sample(output.dwStatus, sample.is_some()) {
+                    return Ok(ReadOutput::EventOnly);
+                }
+                let sample = sample.expect("verified output sample");
                 let buffer = sample
                     .ConvertToContiguousBuffer()
                     .map_err(|error| format!("ConvertToContiguousBuffer failed: {error}"))?;
@@ -275,15 +337,16 @@ impl H264Decoder {
                 buffer
                     .Unlock()
                     .map_err(|error| format!("Unlock failed: {error}"))?;
-                Ok(Some(DecodedFrame {
+                Ok(ReadOutput::Frame(DecodedFrame {
                     width: self.width,
                     height: self.height,
                     stride: self.stride,
                     plane_height: self.plane_height,
                     nv12,
+                    color: self.color,
                 }))
             }
-            Err(error) if is_need_more_input(&error) => Ok(None),
+            Err(error) if is_need_more_input(&error) => Ok(ReadOutput::NeedsInput),
             Err(error)
                 if error.code()
                     == windows::Win32::Media::MediaFoundation::MF_E_TRANSFORM_STREAM_CHANGE =>
@@ -292,6 +355,7 @@ impl H264Decoder {
                     return Err(format!("ProcessOutput stream change repeated: {error}"));
                 }
                 let current = self.select_nv12_output_type()?;
+                self.color = output_color(&current);
                 let next_stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).unwrap_or(0);
                 let size = current.GetUINT64(&MF_MT_FRAME_SIZE).unwrap_or(0);
                 if std::env::var_os("SLATE_MFT_TRACE").is_some() {
@@ -409,4 +473,55 @@ unsafe fn create_sample(bytes: &[u8]) -> Result<IMFSample, String> {
 
 fn is_need_more_input(error: &Error) -> bool {
     error.code() == windows::Win32::Media::MediaFoundation::MF_E_TRANSFORM_NEED_MORE_INPUT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_only_output_does_not_truncate_the_drain_and_no_sample_is_not_a_frame() {
+        let frame = DecodedFrame {
+            width: 2, height: 2, stride: 2, plane_height: 2,
+            nv12: vec![16; 6], color: Nv12Color::default(),
+        };
+        let mut outputs = [
+            ReadOutput::EventOnly,
+            ReadOutput::Frame(frame),
+            ReadOutput::EventOnly,
+            ReadOutput::NeedsInput,
+        ].into_iter();
+        let delivered = drain_output(|| Ok(outputs.next().expect("drain read again after NEED_MORE_INPUT"))).unwrap();
+        assert_eq!(delivered.unwrap().nv12, [16; 6]);
+        assert!(!has_output_sample(0x300, true));
+        assert!(!has_output_sample(0, false));
+        assert!(has_output_sample(0x0100_0000, true)); // INCOMPLETE is not NO_SAMPLE
+    }
+
+    #[test]
+    fn output_storage_reuses_capacity_clears_length_and_grows_only_as_needed() {
+        let _mf = MediaFoundation::startup().unwrap();
+        let mut storage = OutputBuffer::default();
+        let first = storage.get(4096).unwrap();
+        unsafe { first.SetCurrentLength(4096).unwrap() };
+        let reused = storage.get(2048).unwrap();
+        assert_eq!(first, reused);
+        assert_eq!(unsafe { reused.GetCurrentLength().unwrap() }, 0);
+        let larger = storage.get(8192).unwrap();
+        assert_ne!(first, larger);
+        assert!(unsafe { larger.GetMaxLength().unwrap() } >= 8192);
+    }
+
+    #[test]
+    fn output_color_uses_only_explicit_media_type_attributes() {
+        let _mf = MediaFoundation::startup().unwrap();
+        unsafe {
+            let media_type = MFCreateMediaType().unwrap();
+            assert_eq!(output_color(&media_type), Nv12Color::default());
+            media_type.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32).unwrap();
+            assert_eq!(output_color(&media_type), Nv12Color { limited: true, bt709: false });
+            media_type.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32).unwrap();
+            assert_eq!(output_color(&media_type), Nv12Color { limited: true, bt709: true });
+        }
+    }
 }

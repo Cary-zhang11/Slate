@@ -26,7 +26,7 @@ const findNode = (node, matches) => {
   return matches(node) ? node : findNode(node.props.children, matches);
 };
 
-async function mountMirror(showFirstFrame = true) {
+async function mountMirror(showFirstFrame = true, supportsBinary = false) {
   let selectedSerial = "a";
   let cursor = 0;
   let dirty = true;
@@ -58,10 +58,15 @@ async function mountMirror(showFirstFrame = true) {
     useLayoutEffect: useEffectIn(layoutEffects)
   };
   const scheduledDelays = [];
+  const timers = new Map();
   const window = Object.assign(new EventTarget(), {
     localStorage: { getItem: () => null },
-    setTimeout: (_callback, delay) => scheduledDelays.push(delay),
-    clearTimeout: () => {}
+    setTimeout: (callback, delay) => {
+      const id = scheduledDelays.push(delay);
+      timers.set(id, { delay, callback });
+      return id;
+    },
+    clearTimeout: id => { timers.delete(id); }
   });
   const document = Object.assign(new EventTarget(), {
     hidden: false,
@@ -92,9 +97,9 @@ async function mountMirror(showFirstFrame = true) {
   const media = {
     setRendererMode: async () => {},
     destroyNativeSurface: async () => {},
-    startNativeScrcpy: async (serial, _server, requestId) => {
-      starts.push({ serial, requestId });
-      return { scid: "test", port: 0 };
+    startNativeScrcpy: async (serial, _server, requestId, binaryVideo) => {
+      starts.push({ serial, requestId, binaryVideo });
+      return { scid: "test", port: 0, webBinary: supportsBinary && binaryVideo };
     },
     stopNativeScrcpy: async () => true,
     nativeTouch: (...args) => {
@@ -129,7 +134,7 @@ async function mountMirror(showFirstFrame = true) {
     "../../hooks/useNativeVideo": {
       attachNativeVideo: async (_canvas, requestId, handlers) => {
         videoHandlers.set(requestId, handlers);
-        return () => {};
+        return { detach() {}, startBinary() {} };
       }
     }
   };
@@ -168,6 +173,12 @@ async function mountMirror(showFirstFrame = true) {
     assert.fail("MirrorPanel did not settle");
   };
   const present = requestId => videoHandlers.get(requestId)?.onFirstFrame?.();
+  const transportFailure = requestId => videoHandlers.get(requestId)?.onTransportError?.("synthetic raw IPC error");
+  const runTimer = delay => {
+    const [id, { callback }] = [...timers].find(([, entry]) => entry.delay === delay);
+    timers.delete(id);
+    callback();
+  };
   const open = (showFrame = true) => {
     const { requestId } = starts.at(-1);
     subscriptions.get("native-video-opened")({
@@ -200,7 +211,7 @@ async function mountMirror(showFirstFrame = true) {
   dispatches.length = 0;
   return {
     pointer, wheel, window, document, calls, requestId, flush, open, present, starts, captured, dispatches,
-    scheduledDelays,
+    scheduledDelays, transportFailure, runTimer,
     setReply: fn => { touchReply = fn; },
     setRect: value => { rect = value; },
     select: serial => { selectedSerial = serial; render(false); },
@@ -391,4 +402,18 @@ test("opening or painting only the first frame never starts a retry reset timer"
   assert.equal(m.scheduledDelays.includes(8000), false);
   m.present(m.requestId);
   assert.equal(m.scheduledDelays.includes(8000), false);
+});
+
+test("binary transport errors retry with legacy video only for the active request", async () => {
+  const m = await mountMirror(false, true);
+  assert.equal(m.starts[0].binaryVideo, true);
+  m.transportFailure(m.requestId);
+  await m.flush();
+  m.runTimer(800);
+  await m.flush();
+  assert.equal(m.starts.length, 2);
+  assert.equal(m.starts[1].binaryVideo, false);
+  assert.notEqual(m.starts[1].requestId, m.requestId);
+  m.transportFailure(m.requestId);
+  assert.equal(m.scheduledDelays.filter(delay => delay === 800).length, 1);
 });
