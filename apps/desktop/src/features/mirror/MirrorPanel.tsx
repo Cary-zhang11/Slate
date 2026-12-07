@@ -180,6 +180,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   // 重同步共用：矩形未变时不重复 resizeNativeSurface，避免多余 ResizeBuffers。
   const surfaceKeyRef = useRef("");
   const [embedded, setEmbedded] = useState(false);
+  const [frameReady, setFrameReady] = useState(false);
   const [nativeListenersReady, setNativeListenersReady] = useState(false);
   const [listenerAttempt, setListenerAttempt] = useState(0);
   const [listenerFailed, setListenerFailed] = useState(false);
@@ -241,6 +242,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
 
   const clearVideoState = () => {
     setEmbedded(false);
+    setFrameReady(false);
     setVideoSession(null);
     setVideoStats(null);
     setDiag(null);
@@ -278,6 +280,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   const onFirstVideoFrame = (requestId: string) => {
     if (activeRequestRef.current !== requestId || presentedRequestRef.current === requestId) return;
     presentedRequestRef.current = requestId;
+    setFrameReady(true);
   };
 
   const onVideoPlaybackStable = (requestId: string) => {
@@ -419,7 +422,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     }
     setEmbedded(true);
     pushEvent("start_mirror", `${serial} · ${renderer}`, "实时");
-    feedback(`${renderer}真机视频已启动 · ${stream.scid} · 主机端口 ${stream.port} · 聚焦画面后可用键盘`);
+    feedback(`${renderer}投屏会话 · ${serial} · 画面就绪后可点击或使用键盘`);
   };
   // 并发护栏：用户连点、F9、自动重连与切设备 effect 撞车时，重叠的 embed
   // 会销毁重建覆盖层与流（建窗+D3D11 初始化是重操作），直接丢弃后来者。
@@ -1178,6 +1181,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
               height={2340}
               style={{
                 display: embedded ? "block" : "none",
+                visibility: frameReady ? "visible" : "hidden",
                 position: "absolute",
                 inset: 0,
                 width: "100%",
@@ -1249,15 +1253,16 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
                 )}
               </div>
             )}
-            {!videoOnly && !embedded && (
+            {!videoOnly && !(embedded && frameReady) && (
               <div className="dc-screen-empty">
                 <span className="dc-screen-empty-icon" aria-hidden="true">
                   <Icon name="phone" size={38} />
                 </span>
-                <strong>{liveMirrorSupported === false ? "当前平台未接入实时投屏" : serial ? "未投屏" : "未连接设备"}</strong>
+                <strong>{liveMirrorSupported === false ? "当前平台未接入实时投屏" : embedded
+                  ? "等待投屏画面" : serial ? "未投屏" : "未连接设备"}</strong>
                 <span className="dc-screen-empty-hint">
                   {liveMirrorSupported === false ? "可使用依赖本机 ADB 的 Android 设备工具" : serial
-                    ? manualStopRef.current === serial
+                    ? embedded ? "设备已选中，正在建立视频流…" : manualStopRef.current === serial
                       ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
                       : `正在把「${headerTitle}」自动投屏到此处…`
                     : "连接 USB 真机或启动模拟器后即可投屏"}
@@ -1360,9 +1365,9 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
 
       {!compact && (
       <footer className="dc-bottom">
-        <span className="dc-pill dc-live">
-          <i className="dc-led" aria-hidden="true" />
-          <span data-live>{state.recording ? "REC" : "Live"}</span>
+        <span className="dc-pill dc-live" role="status">
+          <i className={`dc-led${embedded && frameReady ? "" : " muted"}`} aria-hidden="true" />
+          <span data-live>{state.recording ? "REC" : embedded ? frameReady ? "实时" : "连接中" : "未投屏"}</span>
         </span>
         <div className="dc-pill">
           {pill("back", "返回键", () => void tapKey(4, "返回键"))}

@@ -257,12 +257,14 @@ export interface VideoProfileView extends VideoProfile {
   warning?: string | null;
 }
 
-export function getVideoProfile(): Promise<VideoProfileView> {
-  return invoke<VideoProfileView>("device_console_get_video_profile");
+export type VideoProfileScope = "physical" | "emulator";
+
+export function getVideoProfile(scope: VideoProfileScope): Promise<VideoProfileView> {
+  return invoke<VideoProfileView>("device_console_get_video_profile", { scope });
 }
 
-export function saveVideoProfile(profile: VideoProfile): Promise<void> {
-  return invoke<void>("device_console_set_video_profile", { profile });
+export function saveVideoProfile(scope: VideoProfileScope, profile: VideoProfile): Promise<void> {
+  return invoke<void>("device_console_set_video_profile", { scope, profile });
 }
 
 export async function getRendererPreference(): Promise<RendererPreference> {

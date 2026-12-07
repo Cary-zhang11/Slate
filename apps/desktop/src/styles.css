@@ -542,6 +542,19 @@ body.dc-composition-video {
 }
 
 .dc-pane h3 { margin: 0 0 8px; font-size: 12px; color: var(--dc-soft); font-weight: 500; }
+.dc-pane .dc-video-profile-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dc-video-profile-scope {
+  padding: 2px 7px;
+  border: 1px solid var(--dc-line);
+  border-radius: 100px;
+  background: var(--dc-card);
+  color: var(--dc-ink);
+}
 
 .dc-group {
   background: var(--dc-card);

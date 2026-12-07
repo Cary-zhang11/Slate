@@ -6,32 +6,16 @@ import { Inspector } from "./features/inspector/Inspector";
 import { MirrorPanel } from "./features/mirror/MirrorPanel";
 import { readAppStatus, type AppStatus } from "./hooks/useAppStatus";
 import { consoleReducer, initialState, type ConsoleAction, type ConsoleState } from "./consoleState";
-import { listDevices, readDeviceInfo, type DiscoveredDeviceView } from "./hooks/useDevices";
+import { readDeviceInfo, type DiscoveredDeviceView } from "./hooks/useDevices";
 import { setCompactLayout } from "./hooks/useMedia";
 import { Icon } from "./components/Icon";
 
-/** 精简模式顶栏的设备选择下拉：自查设备列表并轮询，选中即切换投屏目标。 */
-function CompactDevicePicker({ state, dispatch }: { state: ConsoleState; dispatch: Dispatch<ConsoleAction> }) {
-  const [devices, setDevices] = useState<DiscoveredDeviceView[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    let timer = 0;
-    const load = async () => {
-      try {
-        const found = await listDevices();
-        if (!cancelled) setDevices(previous => previous.length === found.length
-          && previous.every((device, i) => device.serial === found[i].serial
-            && device.state === found[i].state && device.usable === found[i].usable)
-          ? previous : found);
-      } catch {
-        // 保留上次结果，下次轮询再试。
-      } finally {
-        if (!cancelled) timer = window.setTimeout(load, 3000);
-      }
-    };
-    void load();
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, []);
+/** The full and compact layouts use the same discovery snapshot. */
+function CompactDevicePicker({ state, dispatch, devices }: {
+  state: ConsoleState;
+  dispatch: Dispatch<ConsoleAction>;
+  devices: DiscoveredDeviceView[];
+}) {
   const selected = devices.find(d => d.serial === state.selectedSerial);
   const connected = !!selected && selected.usable;
   return (
@@ -50,7 +34,11 @@ function CompactDevicePicker({ state, dispatch }: { state: ConsoleState; dispatc
           aria-label="选择设备"
           onChange={event => dispatch({ type: "select-device", value: event.target.value || null })}
         >
-          {devices.length === 0 && <option value="">未发现设备</option>}
+          {!selected && (
+            <option value={state.selectedSerial ?? ""} disabled>
+              {state.selectedSerial ? "当前设备不可用" : devices.length ? "选择设备" : "未发现设备"}
+            </option>
+          )}
           {devices.map(device => (
             <option key={device.serial} value={device.serial}>{device.serial}{device.usable ? "" : "（不可用）"}</option>
           ))}
@@ -93,6 +81,7 @@ const toggleMaximizeFromTitlebar = (event: MouseEvent<HTMLElement>) => {
 
 export default function App() {
   const [state, dispatch] = useReducer(consoleReducer, initialState);
+  const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDeviceView[]>([]);
   const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
   // 启动提示只在读状态时显示，不以固定延时阻塞已就绪的界面。
   const [booting, setBooting] = useState(true);
@@ -409,7 +398,7 @@ export default function App() {
         </div>
         {compact && (
           <div className="dc-compact-left">
-            <CompactDevicePicker state={state} dispatch={dispatch} />
+            <CompactDevicePicker state={state} dispatch={dispatch} devices={discoveredDevices} />
           </div>
         )}
         <div className="dc-platform">
@@ -466,7 +455,8 @@ export default function App() {
         className={workspaceClass}
         style={sidebarWidth ? ({ "--dc-sidebar-width": `${sidebarWidth}px` } as CSSProperties) : undefined}
       >
-        <DeviceList state={state} dispatch={dispatch} onResizeStart={handleResizeStart} />
+        <DeviceList state={state} dispatch={dispatch} onResizeStart={handleResizeStart}
+          onDevicesChange={setDiscoveredDevices} />
         <MirrorPanel state={state} dispatch={dispatch} videoOnly={videoOnly !== null}
           liveMirrorSupported={status.liveMirrorSupported} />
         <Inspector state={state} dispatch={dispatch} />

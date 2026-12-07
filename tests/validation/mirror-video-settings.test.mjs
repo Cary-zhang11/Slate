@@ -32,20 +32,38 @@ test("right settings explain, validate and save video caps without touching the 
           const root = createRoot(document.getElementById("root"));
           let profile = { maxSize: 1280, maxFps: 90, bitRate: 16000000 };
           let persisted = false;
+          let emulatorProfile = { maxSize: 960, maxFps: 60, bitRate: 8000000 };
+          let emulatorPersisted = false;
           let fail = false;
+          let delayedRefresh;
+          const appTargets = [];
           const calls = [];
           mockIPC((cmd, args) => {
             calls.push(cmd);
-            if (cmd === "device_console_get_video_profile") return { ...profile, persisted };
+            if (cmd === "device_console_get_video_profile") return args?.scope === "emulator"
+              ? { ...emulatorProfile, persisted: emulatorPersisted } : { ...profile, persisted };
             if (cmd === "device_console_set_video_profile") {
               if (fail) throw Error("synthetic write refusal");
-              profile = args.profile;
-              persisted = true;
+              if (args.scope === "emulator") {
+                emulatorProfile = args.profile;
+                emulatorPersisted = true;
+              } else {
+                profile = args.profile;
+                persisted = true;
+              }
             }
+            if (cmd === "device_console_list_apps_detailed") {
+              appTargets.push(args.serial);
+              if (args.serial === "emulator-5556" && appTargets.length === 2) {
+                return new Promise(resolve => { delayedRefresh = resolve; });
+              }
+              return [{ package: args.serial === "emulator-5556" ? "test.emulator" : "test.phone", launchable: true }];
+            }
+            if (cmd === "device_console_device_info") return {};
             if (cmd === "device_console_capabilities" || cmd === "device_console_pending_approvals") return [];
           });
-          const render = (tab, platform = "windows") =>
-            root.render(<Inspector state={{...initialState, tab, platform}} dispatch={() => {}} />);
+          const render = (tab, platform = "windows", selectedSerial = null) =>
+            root.render(<Inspector state={{...initialState, tab, platform, selectedSerial}} dispatch={() => {}} />);
           const field = name => document.getElementById("dc-video-" + name);
           const size = () => field("max-size");
           const save = () => [...document.querySelectorAll("button")].find(x => x.textContent === "保存画质");
@@ -167,6 +185,27 @@ test("right settings explain, validate and save video caps without touching the 
             render("settings");
             await wait(() => size()?.value === "1600", "reopening did not show saved settings");
             check(save()?.disabled, "already saved settings should not prompt another write");
+            edit(size(), "1680");
+            await wait(() => !save()?.disabled, "phone draft was not edited");
+            render("settings", "windows", "emulator-5556");
+            await wait(() => size()?.value === "960", "emulator did not load its own profile");
+            check(document.getElementById("dc-video-profile-title").textContent.includes("模拟器"), "settings scope is unclear");
+            check(!calls.includes("device_console_list_apps_detailed"), "hidden apps queried the new device");
+            edit(size(), "1024");
+            save().click();
+            await wait(() => emulatorPersisted, "emulator profile was not saved separately");
+            check(profile.maxSize === 1600 && emulatorProfile.maxSize === 1024, "scope switch corrupted a profile");
+            render("apps", "windows", "emulator-5556");
+            const appsPane = () => document.getElementById("pane-apps");
+            await wait(() => appsPane()?.textContent.includes("test.emulator"), "opening apps did not load the device list");
+            document.querySelector('button[aria-label="刷新应用列表"]').click();
+            await wait(() => Boolean(delayedRefresh), "manual app refresh did not start");
+            render("settings", "windows", "physical-device");
+            await wait(() => size()?.value === "1680", "device switch discarded the unsaved phone draft");
+            delayedRefresh([{ package: "test.stale", launchable: true }]);
+            render("apps", "windows", "physical-device");
+            await wait(() => appsPane()?.textContent.includes("test.phone"), "stale response blocked reading the new device");
+            check(!appsPane().textContent.includes("test.stale"), "late emulator result leaked to the phone");
             render("settings", "mac");
             await wait(() => !size(), "unsupported platform should not expose encoder settings");
           }

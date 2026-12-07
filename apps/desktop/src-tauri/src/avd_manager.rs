@@ -104,7 +104,7 @@ fn emulator_serial(port: u16) -> String {
     format!("emulator-{port}")
 }
 
-fn emulator_port(serial: &str) -> Option<u16> {
+pub(crate) fn emulator_port(serial: &str) -> Option<u16> {
     let digits = serial.strip_prefix("emulator-")?;
     if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;

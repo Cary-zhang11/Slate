@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Icon } from "../../components/Icon";
-import { getVideoProfile, saveVideoProfile, type VideoProfile } from "../../hooks/useMedia";
+import { getVideoProfile, saveVideoProfile, type VideoProfile, type VideoProfileScope } from "../../hooks/useMedia";
 
 type VideoField = {
   key: keyof VideoProfile;
@@ -32,6 +32,11 @@ const fields: readonly VideoField[] = [
     recommendation: "12–20 Mbps；1600 px 可先用 16 Mbps。"
   }
 ];
+const emulatorRecommendations: Record<keyof VideoProfile, string> = {
+  maxSize: "先用 960 px；若已流畅、还想看清小字，再试 1280。",
+  maxFps: "先用 60 FPS；若仍不稳，可对比 30 或 45 FPS。",
+  bitRate: "先用 8 Mbps；可在 5–10 Mbps 之间对比。"
+};
 
 type Draft = Record<keyof VideoProfile, string>;
 const toDraft = ({ maxSize, maxFps, bitRate }: VideoProfile): Draft => ({
@@ -127,7 +132,11 @@ function VideoSettingHelp({ field, visible, setHelp }: {
   );
 }
 
-export function MirrorVideoSettings() {
+export function MirrorVideoSettings({ scope, active, selected }: {
+  scope: VideoProfileScope;
+  active: boolean;
+  selected: boolean;
+}) {
   const [saved, setSaved] = useState<Draft | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [activeHelp, setHelp] = useState<ActiveHelp>(null);
@@ -137,8 +146,12 @@ export function MirrorVideoSettings() {
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    if (!active || !selected) setHelp(null);
+  }, [active, selected]);
+
+  useEffect(() => {
     let cancelled = false;
-    void getVideoProfile().then(profile => {
+    void getVideoProfile(scope).then(profile => {
       if (cancelled) return;
       const initial = toDraft(profile);
       setSaved(profile.persisted ? initial : null);
@@ -148,7 +161,7 @@ export function MirrorVideoSettings() {
       if (!cancelled) setError(`读取画质设置失败：${String(reason)}`);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [scope]);
 
   const changed = draft !== null && (saved === null || fields.some(({ key }) => draft[key] !== saved[key]));
   const entries = draft ? fields.map(field => ({
@@ -167,7 +180,7 @@ export function MirrorVideoSettings() {
     };
     setBusy(true);
     try {
-      await saveVideoProfile(profile);
+      await saveVideoProfile(scope, profile);
       const next = toDraft(profile);
       setSaved(next);
       setDraft(next);
@@ -180,9 +193,14 @@ export function MirrorVideoSettings() {
     }
   };
 
+  if (!selected) return null;
+
   return (
     <>
-      <h3 id="dc-video-profile-title">投屏画质</h3>
+      <h3 id="dc-video-profile-title" className="dc-video-profile-title">
+        <span>投屏画质</span>
+        <span className="dc-video-profile-scope">{scope === "emulator" ? "模拟器" : "真机"}</span>
+      </h3>
       <form className="dc-group dc-video-profile" aria-labelledby="dc-video-profile-title" onSubmit={event => void save(event)}>
         {draft && entries.map(({ field, invalid }) => {
           const { key, id, name, unit, min, max, step } = field;
@@ -209,7 +227,11 @@ export function MirrorVideoSettings() {
                     setError("");
                   }}
                 />
-                <VideoSettingHelp field={field} visible={activeHelp === key} setHelp={setHelp} />
+                <VideoSettingHelp
+                  field={scope === "emulator" ? { ...field, recommendation: emulatorRecommendations[key] } : field}
+                  visible={active && activeHelp === key}
+                  setHelp={setHelp}
+                />
               </div>
               <span className="dc-video-field-error" id={errorId} aria-live="polite">
                 {invalid ? `请输入 ${allowedRange(field)}。` : ""}

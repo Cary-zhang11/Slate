@@ -55,6 +55,7 @@ const CLASS_NAME: &str = "DeviceConsoleVideoSurface";
 const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 const SURFACE_SUBCLASS_ID: usize = 0x534C4154; // "SLAT"
 const SCRCPY_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const VIDEO_READ_POLL: Duration = Duration::from_millis(500);
 
 // WM_SIZING 的 wparam：被拖动的边/角（windows-sys 未导出，按 winuser.h 定义）。
 const WMSZ_LEFT: usize = 1;
@@ -1258,6 +1259,57 @@ fn accept_connection(
     }
 }
 
+// A slow codec can send device metadata immediately but take longer than a
+// single read poll to configure and send the first video session packet.
+fn read_startup_header(
+    stream: &mut TcpStream,
+    header: &mut [u8],
+    cancel: &AtomicBool,
+    timeout: Duration,
+    mut server_alive: impl FnMut() -> bool,
+) -> io::Result<bool> {
+    let deadline = Instant::now() + timeout;
+    let mut filled = 0;
+    while filled < header.len() {
+        if cancel.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "等待 scrcpy 视频首包超时",
+            ));
+        }
+        stream.set_read_timeout(Some(remaining.min(VIDEO_READ_POLL)))?;
+        match stream.read(&mut header[filled..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "scrcpy 视频首包不完整",
+                ));
+            }
+            Ok(n) => filled += n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error)
+                if matches!(error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) =>
+            {
+                if cancel.load(Ordering::Acquire) {
+                    return Ok(false);
+                }
+                if !server_alive() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "scrcpy 在发送视频首包前退出",
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(true)
+}
+
 /// 诊断日志。release 构建没有控制台，eprintln 全部不可见，导致"控制通道为何
 /// 断开"只能靠猜。所有关键事件落盘到 %TEMP%\slate-mirror-diag.log。
 fn diag_log(message: &str) {
@@ -1680,33 +1732,39 @@ fn run_native_stream(
             Err("scrcpy video socket did not connect within 8 seconds".into())
         };
     };
-    let _ = stream.set_nonblocking(false);
+    stream.set_nonblocking(false)
+        .map_err(|error| format!("set blocking video socket failed: {error}"))?;
+    const DEVICE_META_SIZE: usize = 64;
+    const SESSION_OFFSET: usize = DEVICE_META_SIZE + 4;
+    let mut header = [0u8; SESSION_OFFSET + PACKET_HEADER_SIZE];
+    let startup = Instant::now();
+    if !read_startup_header(&mut stream, &mut header, cancel, SCRCPY_CONNECT_TIMEOUT, || {
+        matches!(server.try_wait(), Ok(None))
+    })
+    .map_err(|error| format!("read video startup header failed: {error}"))?
+    {
+        return Ok(());
+    }
+    let codec_id = header[DEVICE_META_SIZE..SESSION_OFFSET].try_into().unwrap();
+    if VideoCodec::from_id(u32::from_be_bytes(codec_id)) != VideoCodec::H264 {
+        return Err("native stream is not H.264".to_string());
+    }
+    let session_meta = header[SESSION_OFFSET..].try_into().unwrap();
+    let meta = VideoSessionPacket::parse(session_meta)
+        .ok_or("first packet is not a session packet")?;
+    diag_log(&format!(
+        "VIDEO startup header in {:.0}ms",
+        startup.elapsed().as_secs_f64() * 1000.0
+    ));
+
     // scrcpy only pushes frames when the device screen changes; a static
     // screen produces no packets for arbitrarily long periods. A long read
     // timeout would tear down a healthy stream, so poll with a short timeout
     // and treat idleness as "no new frame yet".
     stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
+        .set_read_timeout(Some(VIDEO_READ_POLL))
         .map_err(|error| format!("set_read_timeout failed: {error}"))?;
 
-    let mut device_meta = [0u8; 64];
-    if let Err(error) = stream.read_exact(&mut device_meta) {
-        return Err(format!("read device meta failed: {error}"));
-    }
-    let mut codec_id = [0u8; 4];
-    if let Err(error) = stream.read_exact(&mut codec_id) {
-        return Err(format!("read codec id failed: {error}"));
-    }
-    if VideoCodec::from_id(u32::from_be_bytes(codec_id)) != VideoCodec::H264 {
-        return Err("native stream is not H.264".to_string());
-    }
-
-    let mut session_meta = [0u8; PACKET_HEADER_SIZE];
-    if let Err(error) = stream.read_exact(&mut session_meta) {
-        return Err(format!("read session packet failed: {error}"));
-    }
-    let meta = VideoSessionPacket::parse(&session_meta)
-        .ok_or("first packet is not a session packet")?;
     let (width, height) = (meta.width, meta.height);
     if width == 0 || height == 0 || width > u32::from(u16::MAX) || height > u32::from(u16::MAX) {
         return Err("invalid scrcpy video dimensions".into());
@@ -3040,7 +3098,7 @@ fn start_native_scrcpy(
         request_id.unwrap_or_else(|| format!("diagnostic:{scid}")),
         scid.clone(),
         serial.clone(),
-        effective_video_profile(&app),
+        effective_video_profile(&app, Some(&serial)),
     ));
     let stream_session = session.clone();
     let presenter = state.presenter.clone();
@@ -3940,6 +3998,55 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(started.elapsed() >= timeout);
+    }
+
+    #[test]
+    fn video_startup_header_tolerates_a_gap_longer_than_the_original_read_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        peer.write_all(b"sl").unwrap();
+        let writer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(650));
+            peer.write_all(b"ate").unwrap();
+        });
+        let mut header = [0; 5];
+        assert!(read_startup_header(
+            &mut stream,
+            &mut header,
+            &AtomicBool::new(false),
+            Duration::from_secs(3),
+            || true,
+        )
+        .unwrap());
+        assert_eq!(&header, b"slate");
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn video_startup_header_has_a_deadline_and_honors_cancellation() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        peer.write_all(b"x").unwrap();
+        let mut header = [0; 5];
+        let error = read_startup_header(
+            &mut stream,
+            &mut header,
+            &AtomicBool::new(false),
+            Duration::from_millis(30),
+            || true,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(!read_startup_header(
+            &mut stream,
+            &mut header,
+            &AtomicBool::new(true),
+            Duration::from_secs(2),
+            || panic!("cancel must not probe the server"),
+        )
+        .unwrap());
     }
 
     #[test]

@@ -2,6 +2,31 @@ use serde::{Deserialize, Serialize};
 use std::{fs, path::Path, path::PathBuf, sync::Mutex};
 use tauri::{AppHandle, Manager};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ProfileScope {
+    #[default]
+    Physical,
+    Emulator,
+}
+
+impl ProfileScope {
+    fn for_serial(serial: Option<&str>) -> Self {
+        if serial.and_then(crate::avd_manager::emulator_port).is_some() {
+            Self::Emulator
+        } else {
+            Self::Physical
+        }
+    }
+
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Physical => "mirror-video.json",
+            Self::Emulator => "mirror-video-emulator.json",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VideoProfile {
@@ -74,10 +99,10 @@ impl VideoProfile {
     }
 }
 
-fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn config_path(app: &AppHandle, scope: ProfileScope) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
-        .map(|dir| dir.join("mirror-video.json"))
+        .map(|dir| dir.join(scope.file_name()))
         .map_err(|error| format!("找不到本地配置目录：{error}"))
 }
 
@@ -100,8 +125,9 @@ pub(crate) struct VideoProfileView {
     warning: Option<String>,
 }
 
-fn resolve_profile(
+fn resolve_scoped_profile(
     path: Option<&Path>,
+    scope: ProfileScope,
     read: impl FnMut(&str) -> Option<String>,
 ) -> VideoProfileView {
     match path.map_or(Ok(None), saved_profile) {
@@ -111,20 +137,28 @@ fn resolve_profile(
             warning: None,
         },
         result => VideoProfileView {
-            profile: VideoProfile::from_environment(read),
+            profile: match scope {
+                ProfileScope::Physical => VideoProfile::from_environment(read),
+                ProfileScope::Emulator => VideoProfile {
+                    max_size: 960,
+                    max_fps: 60.0,
+                    bit_rate: 8_000_000,
+                },
+            },
             persisted: false,
             warning: result.err(),
         },
     }
 }
 
-pub(crate) fn effective_video_profile(app: &AppHandle) -> VideoProfile {
-    read_profile(app).profile
+pub(crate) fn effective_video_profile(app: &AppHandle, serial: Option<&str>) -> VideoProfile {
+    read_profile(app, ProfileScope::for_serial(serial)).profile
 }
 
-fn read_profile(app: &AppHandle) -> VideoProfileView {
-    let path = config_path(app);
-    let mut view = resolve_profile(path.as_deref().ok(), |name| std::env::var(name).ok());
+fn read_profile(app: &AppHandle, scope: ProfileScope) -> VideoProfileView {
+    let path = config_path(app, scope);
+    let mut view =
+        resolve_scoped_profile(path.as_deref().ok(), scope, |name| std::env::var(name).ok());
     if let Err(error) = path {
         view.warning = Some(error);
     }
@@ -147,21 +181,62 @@ fn save_profile(path: &Path, profile: VideoProfile) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn device_console_get_video_profile(app: AppHandle) -> VideoProfileView {
-    read_profile(&app)
+pub(crate) fn device_console_get_video_profile(
+    app: AppHandle,
+    scope: Option<ProfileScope>,
+) -> VideoProfileView {
+    read_profile(&app, scope.unwrap_or_default())
 }
 
 #[tauri::command]
 pub(crate) fn device_console_set_video_profile(
     app: AppHandle,
     profile: VideoProfile,
+    scope: Option<ProfileScope>,
 ) -> Result<(), String> {
-    save_profile(&config_path(&app)?, profile)
+    save_profile(&config_path(&app, scope.unwrap_or_default())?, profile)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn resolve_profile(
+        path: Option<&Path>,
+        read: impl FnMut(&str) -> Option<String>,
+    ) -> VideoProfileView {
+        resolve_scoped_profile(path, ProfileScope::Physical, read)
+    }
+
+    #[test]
+    fn emulator_profile_is_lower_load_and_does_not_inherit_phone_environment() {
+        let phone_env = |name: &str| (name == "SLATE_MAX_SIZE").then(|| "1600".into());
+        let emulator = ProfileScope::for_serial(Some("emulator-5556"));
+        assert_eq!(emulator, ProfileScope::Emulator);
+        assert_eq!(
+            resolve_scoped_profile(None, emulator, phone_env)
+                .profile
+                .scrcpy_options(),
+            "video_bit_rate=8000000 max_size=960 max_fps=60"
+        );
+        for serial in [
+            None,
+            Some("physical-phone"),
+            Some("192.168.0.2:5555"),
+            Some("emulator-99999"),
+        ] {
+            let scope = ProfileScope::for_serial(serial);
+            assert_eq!(scope, ProfileScope::Physical);
+            assert_eq!(
+                resolve_scoped_profile(None, scope, phone_env)
+                    .profile
+                    .max_size,
+                1600
+            );
+        }
+        assert_ne!(emulator.file_name(), ProfileScope::Physical.file_name());
+        assert_eq!(ProfileScope::Physical.file_name(), "mirror-video.json");
+    }
 
     #[test]
     fn defaults_match_the_original_encoder_and_invalid_environment_fields_fall_back() {
@@ -205,7 +280,8 @@ mod tests {
             "slate-video-profile-{}-{stamp}",
             std::process::id()
         ));
-        let path = dir.join("mirror-video.json");
+        let path = dir.join(ProfileScope::Physical.file_name());
+        let emulator_path = dir.join(ProfileScope::Emulator.file_name());
         let fallback = |name: &str| (name == "SLATE_MAX_FPS").then(|| "60".into());
         let absent = resolve_profile(Some(&path), fallback);
         assert!(!absent.persisted && absent.warning.is_none());
@@ -229,11 +305,23 @@ mod tests {
         )
         .is_err());
         assert_eq!(resolve_profile(Some(&path), fallback).profile, high);
+        let emulator = VideoProfile {
+            max_size: 768,
+            max_fps: 30.0,
+            bit_rate: 5_000_000,
+        };
+        save_profile(&emulator_path, emulator).unwrap();
+        let saved_emulator =
+            resolve_scoped_profile(Some(&emulator_path), ProfileScope::Emulator, fallback);
+        assert!(saved_emulator.persisted);
+        assert_eq!(saved_emulator.profile, emulator);
+        assert_eq!(resolve_profile(Some(&path), fallback).profile, high);
         fs::write(&path, b"{ incomplete").unwrap();
         let invalid = resolve_profile(Some(&path), fallback);
         assert!(!invalid.persisted && invalid.warning.is_some());
         assert_eq!(invalid.profile.max_fps, 60.0);
         fs::remove_file(path).unwrap();
+        fs::remove_file(emulator_path).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 }

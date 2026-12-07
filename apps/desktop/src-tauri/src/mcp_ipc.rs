@@ -152,7 +152,8 @@ fn execute_tool(
                 .unwrap_or((None, false, None, None));
             #[cfg(not(windows))]
             let (size, control_ready, token, active_profile) = (None, false, None::<String>, None);
-            let profile = active_profile.unwrap_or_else(|| effective_video_profile(app));
+            let profile = active_profile
+                .unwrap_or_else(|| effective_video_profile(app, target.as_deref()));
             Ok(mirror_stats_payload(target, size, control_ready, token.as_deref(), cfg!(windows), profile, active_profile.is_some()))
         }
         // Read-only probes: all backed by adb, no GUI state needed.

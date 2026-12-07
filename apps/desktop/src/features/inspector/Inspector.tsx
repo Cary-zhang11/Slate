@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type ReactElement } from "react";
+import { useEffect, useRef, useState, type Dispatch, type ReactElement } from "react";
 import {
   TABS,
   type AgentKind,
@@ -13,7 +13,8 @@ import {
   NATIVE_SCRCPY_SERVER,
   getRendererPreference,
   setRendererPreference,
-  type RendererPreference
+  type RendererPreference,
+  type VideoProfileScope
 } from "../../hooks/useMedia";
 import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../hooks/useAppControl";
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
@@ -21,7 +22,7 @@ import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, cancelBuild, inspectProject, installBuild, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
 import { exportDiagnostics, readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
 import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
-import { virtualizationStatus } from "../../hooks/useAvd";
+import { isEmulatorSerial, virtualizationStatus } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
 import { MirrorVideoSettings } from "./MirrorVideoSettings";
 
@@ -31,6 +32,16 @@ interface Props {
 }
 
 export function Inspector({ state, dispatch }: Props) {
+  const visible = state.viewMode === "full" && !state.inspectorHidden;
+  const infoActive = visible && state.tab === "info";
+  const appsActive = visible && state.tab === "apps";
+  const mcpActive = visible && state.tab === "mcp";
+  const settingsActive = visible && state.tab === "settings";
+  const realSerial = state.selectedSerial;
+  const selectedSerial = useRef(realSerial);
+  selectedSerial.current = realSerial;
+  const videoScope = realSerial && isEmulatorSerial(realSerial) ? "emulator" : "physical";
+  const [visitedScopes, setVisitedScopes] = useState<VideoProfileScope[]>([]);
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
   const [tools, setTools] = useState<ToolManifestView | null>(null);
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
@@ -40,14 +51,27 @@ export function Inspector({ state, dispatch }: Props) {
   const [rendererRestartNotice, setRendererRestartNotice] = useState(false);
 
   useEffect(() => {
+    if (settingsActive) {
+      setVisitedScopes(previous => previous.includes(videoScope) ? previous : [...previous, videoScope]);
+    }
+  }, [settingsActive, videoScope]);
+
+  useEffect(() => {
     let cancelled = false;
     void getRendererPreference().then(value => {
       if (!cancelled) setRendererPreferenceState(value);
     });
     return () => { cancelled = true; };
   }, []);
-  const [deviceApps, setDeviceApps] = useState<DeviceAppEntry[] | null>(null);
-  const [appsError, setAppsError] = useState<string | null>(null);
+  const [appsResult, setAppsResult] = useState<{
+    serial: string;
+    entries: DeviceAppEntry[] | null;
+    error: string | null;
+  } | null>(null);
+  const currentApps = appsResult?.serial === realSerial ? appsResult : null;
+  const deviceApps = currentApps?.entries ?? null;
+  const appsError = currentApps?.error ?? null;
+  const appsRequest = useRef(0);
   const [appBusy, setAppBusy] = useState<string | null>(null);
   const [apkPath, setApkPath] = useState("");
   const [virtualization, setVirtualization] = useState<string | null>(null);
@@ -71,72 +95,81 @@ export function Inspector({ state, dispatch }: Props) {
   const [buildBusy, setBuildBusy] = useState(false);
 
   useEffect(() => {
+    if (!infoActive) return;
     let cancelled = false;
     readCapabilities().then(value => {
       if (!cancelled) setCapabilities(value);
     });
+    return () => { cancelled = true; };
+  }, [infoActive]);
+
+  useEffect(() => {
+    if (!mcpActive) return;
+    let cancelled = false;
     readTools().then(value => {
       if (!cancelled) setTools(value);
     });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // 跟随左侧选中的真实设备，重新读取设备信息与第三方应用列表。
-  useEffect(() => {
-    const serial = state.selectedSerial;
-    setDeviceInfo(null);
-    setDeviceApps(null);
-    setAppsError(null);
-    if (!serial) return;
-    let cancelled = false;
-    void readDeviceInfo(serial).then(info => {
-      if (!cancelled) setDeviceInfo(info);
+    readBridgePath().then(value => {
+      if (!cancelled) setBridge(value);
     });
-    void listDeviceAppsDetailed(serial, NATIVE_SCRCPY_SERVER).then(
+    return () => { cancelled = true; };
+  }, [mcpActive]);
+
+  useEffect(() => {
+    setDeviceInfo(null);
+    if (!infoActive || !realSerial) return;
+    let cancelled = false;
+    void readDeviceInfo(realSerial).then(info => {
+      if (!cancelled) setDeviceInfo(info);
+    }).catch(() => { /* Device may have disconnected while opening this tab. */ });
+    return () => { cancelled = true; };
+  }, [infoActive, realSerial]);
+
+  useEffect(() => {
+    if (!appsActive || !realSerial || currentApps) return;
+    const request = ++appsRequest.current;
+    let cancelled = false;
+    const isCurrent = () => !cancelled && request === appsRequest.current && selectedSerial.current === realSerial;
+    void listDeviceAppsDetailed(realSerial, NATIVE_SCRCPY_SERVER).then(
       apps => {
-        if (!cancelled) setDeviceApps(apps);
+        if (isCurrent()) setAppsResult({ serial: realSerial, entries: apps, error: null });
       },
       error => {
-        if (!cancelled) setAppsError(String(error));
+        if (isCurrent()) setAppsResult({ serial: realSerial, entries: null, error: String(error) });
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [state.selectedSerial]);
+  }, [appsActive, realSerial, currentApps]);
 
   useEffect(() => {
+    if (!mcpActive) return;
     let cancelled = false;
-    const refresh = () => {
-      pendingApprovals().then(value => {
+    let timer = 0;
+    const refresh = async () => {
+      await Promise.allSettled([pendingApprovals().then(value => {
         if (!cancelled) setApprovals(value);
-      }).catch(() => { /* preview without Tauri */ });
-      readApprovalEnabled().then(value => {
+      }), readApprovalEnabled().then(value => {
         if (!cancelled) setApprovalEnabledState(value);
-      }).catch(() => { /* preview without Tauri */ });
+      })]);
+      if (!cancelled) timer = window.setTimeout(refresh, 3000);
     };
-    refresh();
-    const timer = window.setInterval(refresh, 3000);
+    void refresh();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [mcpActive]);
 
   useEffect(() => {
     let cancelled = false;
-    readBridgePath().then(value => {
-      if (!cancelled) setBridge(value);
-    });
     readMcpEnabled().then(value => {
       if (!cancelled && typeof value === "boolean") dispatch({ type: "mcp", value });
     });
     return () => { cancelled = true; };
   }, []);
 
-  const realSerial = state.selectedSerial;
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const pushEvent = (name: string, detail: string, time = "刚完成") =>
     dispatch({ type: "push-event", value: { name, detail, time } });
@@ -199,7 +232,8 @@ export function Inspector({ state, dispatch }: Props) {
       await uninstallApp(realSerial, packageName);
       pushEvent("uninstall_app", packageName);
       feedback(`已卸载 ${packageName}`);
-      setDeviceApps(prev => (prev ? prev.filter(entry => entry.package !== packageName) : prev));
+      setAppsResult(previous => previous?.serial === realSerial && previous.entries
+        ? { ...previous, entries: previous.entries.filter(entry => entry.package !== packageName) } : previous);
     } catch (error) {
       feedback(`卸载失败 · ${String(error)}`);
     } finally {
@@ -208,14 +242,16 @@ export function Inspector({ state, dispatch }: Props) {
   };
 
   const refreshApps = async (quiet = false) => {
-    if (!realSerial) return;
+    if (!realSerial || selectedSerial.current !== realSerial) return;
+    const request = ++appsRequest.current;
+    const isCurrent = () => request === appsRequest.current && selectedSerial.current === realSerial;
     try {
       const apps = await listDeviceAppsDetailed(realSerial, NATIVE_SCRCPY_SERVER);
-      setDeviceApps(apps);
-      setAppsError(null);
+      if (!isCurrent()) return;
+      setAppsResult({ serial: realSerial, entries: apps, error: null });
       if (!quiet) feedback(`应用列表已刷新 · ${apps.length} 个第三方应用`);
     } catch (error) {
-      setAppsError(String(error));
+      if (isCurrent()) setAppsResult({ serial: realSerial, entries: null, error: String(error) });
     }
   };
 
@@ -296,7 +332,11 @@ export function Inspector({ state, dispatch }: Props) {
         </div>
       )}
     </div>
-    {state.platform === "windows" && <MirrorVideoSettings />}
+    {state.platform === "windows" && (["physical", "emulator"] as const)
+      .filter(scope => visitedScopes.includes(scope) || (scope === videoScope && settingsActive))
+      .map(scope => (
+        <MirrorVideoSettings key={scope} scope={scope} active={settingsActive} selected={scope === videoScope} />
+      ))}
     <div className="dc-group">
       <div className="dc-row">
         <label htmlFor="dc-appearance">外观</label>
@@ -1005,6 +1045,8 @@ export function Inspector({ state, dispatch }: Props) {
           {TABS.map(tab => (
             <button
               key={tab.id}
+              id={`inspector-tab-${tab.id}`}
+              className="dc-tab"
               type="button"
               role="tab"
               aria-selected={state.tab === tab.id}
@@ -1014,7 +1056,7 @@ export function Inspector({ state, dispatch }: Props) {
               onClick={() => dispatch({ type: "tab", value: tab.id })}
             >
               <Icon name={tab.icon} />
-                      </button>
+            </button>
           ))}
         </div>
       </div>
@@ -1025,10 +1067,12 @@ export function Inspector({ state, dispatch }: Props) {
           id={`pane-${tab.id}`}
           className="dc-pane"
           role="tabpanel"
-          aria-label={tab.label}
-          hidden={state.tab !== tab.id}
+          aria-labelledby={`inspector-tab-${tab.id}`}
+          hidden={!visible || state.tab !== tab.id}
         >
-          {panes[tab.id]()}
+          {(visible && state.tab === tab.id || tab.id === "settings" && visitedScopes.length > 0)
+            ? panes[tab.id]()
+            : null}
         </section>
       ))}
     </aside>

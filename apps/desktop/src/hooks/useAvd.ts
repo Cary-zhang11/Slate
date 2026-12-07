@@ -26,7 +26,7 @@ export interface AvdLaunchWatch {
 }
 
 export function isEmulatorSerial(serial: string): boolean {
-  return /^emulator-[1-9]\d{0,4}$/.test(serial);
+  return /^emulator-[1-9]\d{0,4}$/.test(serial) && Number(serial.slice(9)) <= 65535;
 }
 
 export function avdDeviceSerial(avd: AvdInfo, devices: DiscoveredDeviceView[]): string | null {

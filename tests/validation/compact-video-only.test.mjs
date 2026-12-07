@@ -35,12 +35,22 @@ test("compact video-only capture reuses the displayed stream and restores normal
           // This fixture supplies a synthetic canvas frame, never decoder or device input.
           globalThis.VideoDecoder ??= class {};
           globalThis.EncodedVideoChunk ??= class {};
+          // Drive one discovery tick explicitly. Chromium virtual time treats
+          // recurring/background timers differently from a live WebView.
+          const nativeSetInterval = window.setInterval.bind(window);
+          let tickDiscovery;
+          window.setInterval = (callback, delay, ...args) => {
+            if (delay === 3000) tickDiscovery = () => callback(...args);
+            return nativeSetInterval(callback, delay, ...args);
+          };
           mockWindows("main");
           const calls = [];
           let requestId;
           let failResize = false;
           let clampResize = false;
           let maximized = false;
+          let finishAvdProbe;
+          let avdProbeReleased = false;
           const dpr = devicePixelRatio;
           const size = { width: 800 * dpr, height: 600 * dpr };
           const root = document.getElementById("root");
@@ -68,7 +78,8 @@ test("compact video-only capture reuses the displayed stream and restores normal
                 return;
               }
               case "device_console_list_devices": return [{ serial: "synthetic", usable: true, state: "device" }];
-              case "device_console_list_avds":
+              case "device_console_list_avds": return avdProbeReleased ? []
+                : new Promise(resolve => { finishAvdProbe = () => { avdProbeReleased = true; resolve([]); }; });
               case "device_console_capabilities":
               case "device_console_pending_approvals":
               case "device_console_list_apps":
@@ -106,13 +117,30 @@ test("compact video-only capture reuses the displayed stream and restores normal
               throw Error(error.message + ": " + document.querySelector("[data-feedback]")?.textContent
                 + " (" + calls.map(([cmd]) => cmd).join(", ") + ")");
             });
+            await wait(() => document.querySelector("[data-live]")?.textContent === "连接中", "UI claimed live video before the first frame");
             await emit("native-video-opened", { requestId, scid: "test", width: 400, height: 800, codec: "h264" });
             await emit("native-video-stats", {
               requestId, scid: "test", width: 400, height: 800, packets: 1, emitted: 1, queueFull: 0,
               renderFrameIntervalP95Ms: 0, decoderQueueDelayP95Ms: 0, uiPresenterLockWaitP95Ms: 0
             });
+            const deviceScans = commands("device_console_list_devices").length;
+            const avdScans = commands("device_console_list_avds").length;
             read("切换到精简模式").click();
             await wait(() => read("展开操作栏") && !read("展开操作栏").disabled, "compact mode did not open");
+            check(document.querySelector(".dc-compact-device").value === "synthetic", "compact picker lost the discovery snapshot");
+            check(commands("device_console_list_devices").length === deviceScans, "changing layouts started a redundant device scan");
+            check(typeof tickDiscovery === "function", "no shared discovery poll registered");
+            tickDiscovery();
+            await wait(() => commands("device_console_list_devices").length === deviceScans + 1,
+              "compact discovery stopped instead of continuing the shared poll");
+            check(commands("device_console_list_avds").length === avdScans, "hidden AVD list still probes in the background");
+            check(finishAvdProbe && !avdProbeReleased, "fixture did not hold the original AVD probe");
+            finishAvdProbe();
+            check(document.querySelector(".dc-screen-empty strong")?.textContent === "等待投屏画面"
+              && getComputedStyle(canvas()).visibility === "hidden", "black canvas hides the waiting status");
+            await emit("native-video-first-frame", { requestId, scid: "test" });
+            await wait(() => !visible(".dc-screen-empty") && getComputedStyle(canvas()).visibility === "visible",
+              "first frame did not reveal the compact canvas");
             check(visible(".dc-systembar") && !visible(".dc-compact-rail") && !isCapture(), "normal compact default changed");
             check(!read("纯画面截图模式") && !document.querySelector('.dc-systembar [aria-label="截图"]'),
               "compact titlebar still has a second capture button");

@@ -12,10 +12,12 @@ interface Props {
   state: ConsoleState;
   dispatch: Dispatch<ConsoleAction>;
   onResizeStart: (event: MouseEvent<HTMLDivElement>) => void;
+  onDevicesChange: (devices: DiscoveredDeviceView[]) => void;
 }
 
 interface Discovery {
   scan: number;
+  avdScan: number;
   devices: DiscoveredDeviceView[];
   avds: AvdInfo[];
   deviceError: string;
@@ -29,36 +31,57 @@ interface BootWatch extends AvdLaunchWatch {
 
 const avdAuthHint = "请停止后重试；若仍未授权，可在 Android Studio 的模拟器窗口内确认调试。";
 
-export function DeviceList({ state, dispatch, onResizeStart }: Props) {
+function sameDevices(previous: DiscoveredDeviceView[], next: DiscoveredDeviceView[]): boolean {
+  return previous.length === next.length && previous.every((device, index) => {
+    const candidate = next[index];
+    return device.serial === candidate.serial && device.state === candidate.state && device.usable === candidate.usable;
+  });
+}
+
+export function DeviceList({ state, dispatch, onResizeStart, onDevicesChange }: Props) {
   const [discovery, setDiscovery] = useState<Discovery>({
-    scan: 0, devices: [], avds: [], deviceError: "", avdError: ""
+    scan: 0, avdScan: 0, devices: [], avds: [], deviceError: "", avdError: ""
   });
   const { devices, avds, deviceError, avdError } = discovery;
   const [refreshing, setRefreshing] = useState(false);
   const [avdBusy, setAvdBusy] = useState<string | null>(null);
   const [bootWatch, setBootWatch] = useState<BootWatch | null>(null);
   const scanRef = useRef(0);
-  const scanning = useRef(false);
+  const deviceProbe = useRef<Promise<void> | null>(null);
+  const avdProbe = useRef<Promise<void> | null>(null);
   const lastSelectionScan = useRef(0);
   const selectionRevision = useRef(0);
   const reportedUnauthorizedLaunch = useRef<number | null>(null);
+  const scanAvds = (state.viewMode === "full" && !state.sideHidden) || bootWatch !== null || avdBusy !== null;
+  const scanAvdsRef = useRef(scanAvds);
+  scanAvdsRef.current = scanAvds;
+
+  useEffect(() => onDevicesChange(devices), [devices, onDevicesChange]);
 
   const refresh = useCallback(async (silent = true) => {
     if (!silent) setRefreshing(true);
-    if (scanning.current) return;
-    scanning.current = true;
-    const scan = ++scanRef.current;
+    // A slow AVD console probe must never block the ADB picker.
+    if (!deviceProbe.current) {
+      const scan = ++scanRef.current;
+      deviceProbe.current = listDevices().then(
+        found => setDiscovery(previous => ({
+          ...previous, scan, deviceError: "",
+          devices: sameDevices(previous.devices, found) ? previous.devices : found
+        })),
+        error => setDiscovery(previous => ({ ...previous, scan, deviceError: String(error) }))
+      ).finally(() => { deviceProbe.current = null; });
+    }
+    if (scanAvdsRef.current && !avdProbe.current) {
+      const avdScan = ++scanRef.current;
+      avdProbe.current = listAvds().then(
+        avds => setDiscovery(previous => ({ ...previous, avdScan, avds, avdError: "" })),
+        error => setDiscovery(previous => ({ ...previous, avdScan, avdError: String(error) }))
+      ).finally(() => { avdProbe.current = null; });
+    }
+    if (silent) return;
     try {
-      const [found, foundAvds] = await Promise.allSettled([listDevices(), listAvds()]);
-      setDiscovery(previous => ({
-        scan,
-        devices: found.status === "fulfilled" ? found.value : previous.devices,
-        avds: foundAvds.status === "fulfilled" ? foundAvds.value : previous.avds,
-        deviceError: found.status === "rejected" ? String(found.reason) : "",
-        avdError: foundAvds.status === "rejected" ? String(foundAvds.reason) : ""
-      }));
+      await Promise.all([deviceProbe.current, avdProbe.current]);
     } finally {
-      scanning.current = false;
       setRefreshing(false);
     }
   }, []);
@@ -68,6 +91,10 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
     const timer = window.setInterval(() => void refresh(true), 3000);
     return () => window.clearInterval(timer);
   }, [refresh]);
+
+  useEffect(() => {
+    if (scanAvds) void refresh(true);
+  }, [refresh, scanAvds]);
 
   // Detect a selection change from the compact picker too, and never steal it back.
   useEffect(() => {
@@ -92,7 +119,7 @@ export function DeviceList({ state, dispatch, onResizeStart }: Props) {
   useEffect(() => {
     if (avdBusy) return;
     if (bootWatch) {
-      if (discovery.scan < bootWatch.firstScan) return;
+      if (Math.min(discovery.scan, discovery.avdScan) < bootWatch.firstScan) return;
       const status = observeAvdLaunch(bootWatch, avdError ? null : avds, deviceError ? null : devices, Date.now());
       if (status === "ready") {
         setBootWatch(null);

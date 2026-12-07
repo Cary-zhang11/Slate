@@ -25,8 +25,15 @@ export function listDevices(): Promise<DiscoveredDeviceView[]> {
     .finally(() => { discoveryInFlight = null; });
 }
 
-export async function readDeviceInfo(serial: string): Promise<DeviceInfoView> {
-  return invoke<DeviceInfoView>("device_console_device_info", { serial });
+const infoInFlight = new Map<string, Promise<DeviceInfoView>>();
+
+export function readDeviceInfo(serial: string): Promise<DeviceInfoView> {
+  const pending = infoInFlight.get(serial);
+  if (pending) return pending;
+  const request = invoke<DeviceInfoView>("device_console_device_info", { serial })
+    .finally(() => infoInFlight.delete(serial));
+  infoInFlight.set(serial, request);
+  return request;
 }
 
 export async function listDeviceApps(serial: string): Promise<string[]> {
