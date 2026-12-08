@@ -16,13 +16,87 @@
   overflow-wrap: anywhere;
 }
 
-.dc-mcp-result:not(:empty),
-.dc-mcp-tools {
+.dc-mcp-result:not(:empty) {
   padding: 8px 12px;
 }
 
-.dc-mcp-tools summary {
-  cursor: pointer;
+.dc-mcp-tools-dialog {
+  width: min(560px, calc(100% - 24px));
+  max-width: none;
+  max-height: min(620px, calc(100% - 24px));
+  padding: 0;
+  border: 1px solid var(--dc-line);
+  border-radius: 14px;
+  background: var(--dc-paper);
+  color: var(--dc-ink);
+  overflow: hidden;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 35%);
+}
+
+.dc-mcp-tools-dialog[open] {
+  display: flex;
+}
+
+.dc-mcp-tools-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.dc-mcp-tools-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dc-mcp-tools-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--dc-line);
+}
+
+.dc-mcp-tools-header h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.dc-mcp-tools-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 16px;
+}
+
+.dc-mcp-tools-list:focus-visible {
+  outline: 2px solid var(--dc-blue);
+  outline-offset: -2px;
+}
+
+.dc-mcp-tool {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--dc-line);
+  overflow-wrap: anywhere;
+}
+
+.dc-mcp-tool:last-child {
+  border-bottom: 0;
+}
+
+.dc-mcp-tool-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.dc-mcp-tool-head span,
+.dc-mcp-tool-desc {
+  color: var(--dc-soft);
+  font-size: 12px;
 }
 
 .dc-mcp-cards {

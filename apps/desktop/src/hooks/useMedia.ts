@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 export const GATE_DEVICE_SERIAL = "XWN0221608022027";
 export const NATIVE_SCRCPY_SERVER =
@@ -62,6 +62,16 @@ export async function destroyNativeSurface(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+let videoPopupUpdate = Promise.resolve();
+/** Win32's owned video popup is above the WebView; hide its window, not the stream. */
+export function setVideoPopupCovered(covered: boolean): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  // A close from an unmount must finish before a new catalog can claim the popup.
+  const next = videoPopupUpdate.then(() => invoke<void>("device_console_set_video_popup_covered", { covered }));
+  videoPopupUpdate = next.catch(() => {});
+  return next;
 }
 
 // 精简模式几何收归后端：titlebarH/railW/footerH 为实测物理像素（反馈栏隐藏时

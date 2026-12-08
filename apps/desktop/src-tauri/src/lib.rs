@@ -236,6 +236,19 @@ fn device_console_minimize_window(window: tauri::Window) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn device_console_set_video_popup_covered(covered: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        video_surface::set_video_popup_covered(covered)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = covered;
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 必须早于配置窗口的 webview 创建（tauri 先建窗口后跑 setup）。
@@ -247,6 +260,14 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "windows")]
     let builder = builder
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main"
+                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+            {
+                // A full WebView reload doesn't unmount React. Discard the old dialog's hold.
+                let _ = video_surface::set_video_popup_covered(false);
+            }
+        })
         .manage(media::ScrcpyState::default())
         .manage(video_surface::NativeSurfaceState::default());
     builder
@@ -313,6 +334,7 @@ pub fn run() {
             video_surface::device_console_resize_video_surface,
             #[cfg(target_os = "windows")]
             video_surface::device_console_destroy_video_surface,
+            device_console_set_video_popup_covered,
             #[cfg(target_os = "windows")]
             video_surface::device_console_start_native_scrcpy,
             #[cfg(target_os = "windows")]

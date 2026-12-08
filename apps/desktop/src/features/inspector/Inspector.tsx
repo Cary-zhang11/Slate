@@ -715,8 +715,8 @@ export function Inspector({ state, dispatch, mirrorStatus, selectedDeviceState }
       {!realSerial && (
         <div className="dc-empty">
           <span aria-hidden="true">◌</span>
-          <span>设备日志需要真实设备连接</span>
-          <span className="dc-runtime">在左侧选择一台已连接设备</span>
+          <span>请先选择 Android 设备</span>
+          <span className="dc-runtime">支持已连接的真机和模拟器</span>
         </div>
       )}
       {realSerial && (
@@ -733,6 +733,7 @@ export function Inspector({ state, dispatch, mirrorStatus, selectedDeviceState }
             </button>
           </div>
           <div className="dc-group">
+            <div className="dc-row"><small className="dc-runtime">读取所选设备内的应用和系统日志，不含 Slate 的连接或投屏日志。</small></div>
             <div className="dc-row">
               <label htmlFor="dc-log-filter">搜索日志</label>
               <input

@@ -45,8 +45,8 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWi
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetCursorPos, GetWindowRect,
     LoadCursorW,
-    RegisterClassW, SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    RegisterClassW, SetCursor, SetWindowPos, ShowWindow, IDC_ARROW, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW, WNDCLASSW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MOUSEMOVE, WM_MOVE, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SHOWWINDOW, WM_SIZE, WM_SIZING,
     WM_WINDOWPOSCHANGED, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
 };
@@ -848,6 +848,19 @@ struct CompactLayout {
 
 static COMPACT_LAYOUT: Mutex<Option<(CompactLayout, Weak<NativeSessions>)>> = Mutex::new(None);
 
+// A Win32 owned popup is above every WebView element, including HTML dialogs.
+// Keep visibility separate from presenter/session lifetime, including repositions
+// or reconnects while the dialog is open.
+static VIDEO_POPUP_COVERED: AtomicBool = AtomicBool::new(false);
+
+fn popup_visibility_flag() -> u32 {
+    if VIDEO_POPUP_COVERED.load(Ordering::Acquire) {
+        SWP_HIDEWINDOW
+    } else {
+        SWP_SHOWWINDOW
+    }
+}
+
 /// 覆盖层与主窗的跟随关系。`x/y/width/height` 始终存主窗客户区坐标，
 /// 显示时经 `ClientToScreen` 换算成屏幕坐标（顶层窗口用屏幕坐标定位）。
 /// HWND 存 isize：裸指针非 Sync，无法放进 static Mutex。
@@ -866,7 +879,7 @@ struct SurfaceTracker {
 }
 
 impl SurfaceTracker {
-    fn reposition(&self) {
+    fn reposition(&self) -> bool {
         unsafe {
             let mut point = POINT {
                 x: self.client_x,
@@ -880,8 +893,8 @@ impl SurfaceTracker {
                 point.y,
                 self.width as i32,
                 self.height as i32,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
-            );
+                SWP_NOACTIVATE | SWP_NOZORDER | popup_visibility_flag(),
+            ) != 0
         }
     }
 
@@ -939,6 +952,26 @@ impl SurfaceTracker {
 }
 
 static TRACKER: Mutex<Option<SurfaceTracker>> = Mutex::new(None);
+
+/// Called by the synchronous Tauri command on the window thread.
+pub fn set_video_popup_covered(covered: bool) -> Result<(), String> {
+    if VIDEO_POPUP_COVERED.swap(covered, Ordering::AcqRel) == covered {
+        return Ok(());
+    }
+    let tracker = TRACKER.lock().ok().and_then(|guard| guard.clone());
+    if let Some(tracker) = tracker {
+        if covered {
+            surface_finish_drag(hwnd_from_isize(tracker.popup), None);
+        }
+        if !tracker.reposition() {
+            let error = unsafe { GetLastError() };
+            // Don't carry a failed hide into future repositions or reconnects.
+            VIDEO_POPUP_COVERED.store(false, Ordering::Release);
+            return Err(format!("changing video popup visibility failed: {error}"));
+        }
+    }
+    Ok(())
+}
 
 /// 精简几何开启且当前是 popup 覆盖层时，按主窗尺寸重算并同步位置与缓冲。
 /// 矩形未变时不动（去重，避免 WM_SIZE 风暴期多余 ResizeBuffers）。
@@ -2564,12 +2597,14 @@ fn create_surface_under(
         ClientToScreen(parent, &mut point);
         (point.x, point.y)
     };
+    let visibility = popup_visibility_flag();
+    let visible_style = if visibility == SWP_SHOWWINDOW { WS_VISIBLE } else { 0 };
     let hwnd = unsafe {
         CreateWindowExW(
             video_surface_ex_style(),
             class_name.as_ptr(),
             std::ptr::null(),
-            (WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as u32,
+            WS_POPUP | visible_style | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
             screen_x,
             screen_y,
             width as i32,
@@ -2586,7 +2621,9 @@ fn create_surface_under(
         }));
     }
     unsafe {
-        ShowWindow(hwnd, SW_SHOW);
+        if visibility == SWP_SHOWWINDOW {
+            ShowWindow(hwnd, SW_SHOW);
+        }
         SetWindowPos(
             hwnd,
             std::ptr::null_mut(),
@@ -2594,7 +2631,7 @@ fn create_surface_under(
             screen_y,
             width as i32,
             height as i32,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            SWP_NOACTIVATE | visibility,
         );
     }
     install_parent_tracker(parent, hwnd, x, y, width, height, presenter_slot, sessions);
@@ -4364,8 +4401,9 @@ mod tests {
     fn create_surface_under_initializes_presenter_for_real_hwnd() {
         use device_console_host_windows::presenter::Nv12Frame;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, RegisterClassW, ShowWindow,
-            CS_HREDRAW, CS_VREDRAW, GW_OWNER, SW_SHOW, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, IsWindowVisible,
+            RegisterClassW, ShowWindow, CS_HREDRAW, CS_VREDRAW, GW_OWNER, SW_SHOW, WNDCLASSW,
+            WS_OVERLAPPEDWINDOW,
         };
 
         unsafe extern "system" fn test_proc(
@@ -4437,6 +4475,17 @@ mod tests {
                         && (rect.left, rect.top, rect.right, rect.bottom)
                             == (origin.x, origin.y, origin.x + 195, origin.y + 439)
                 };
+                let starts_visible = unsafe { IsWindowVisible(surface) != 0 };
+                let cover = set_video_popup_covered(true);
+                let hidden = unsafe { IsWindowVisible(surface) == 0 };
+                // Moving or resizing the app must not pop video back over the dialog.
+                update_tracker_rect(18, 34, 195, 439);
+                if let Some(tracker) = TRACKER.lock().unwrap().as_ref() {
+                    tracker.reposition();
+                }
+                let stays_hidden = unsafe { IsWindowVisible(surface) == 0 };
+                let uncover = set_video_popup_covered(false);
+                let visible_again = unsafe { IsWindowVisible(surface) != 0 };
                 let pixels = [81, 81, 81, 81, 90, 240];
                 let presented = presenter.present_nv12(Nv12Frame {
                     data: &pixels,
@@ -4450,10 +4499,12 @@ mod tests {
                 unsafe {
                     DestroyWindow(surface);
                 }
-                if bounds_match {
-                    presented
-                } else {
+                if !bounds_match {
                     Err("video window bounds did not match the separate video rectangle".into())
+                } else if !(starts_visible && hidden && stays_hidden && visible_again) {
+                    Err("video popup did not stay hidden until the tool dialog closed".into())
+                } else {
+                    cover.and(uncover).and(presented)
                 }
             }
             Err(error) => Err(error),

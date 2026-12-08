@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AgentKind } from "../../consoleState";
 import {
   approveRequest, denyRequest, pendingApprovals, runMcpSelfTest, setApprovalEnabled, useMcpStatus,
@@ -7,6 +7,7 @@ import {
 import {
   exportDiagnostics, readBridgePath, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView
 } from "../../hooks/useTools";
+import { setVideoPopupCovered } from "../../hooks/useMedia";
 import "./mcp.css";
 
 export interface McpPanelProps {
@@ -35,6 +36,73 @@ function agentConfig(agent: AgentKind, path: string): string {
   }
   const quoted = `'${path.replace(/'/g, path.toLowerCase().endsWith(".exe") ? "''" : "'\\''")}'`;
   return `${agent === "Claude Code" ? "claude" : "codex"} mcp add device-console -- ${quoted}`;
+}
+
+function ToolCatalog({ manifest, onFeedback }: { manifest: ToolManifestView | null; onFeedback: (message: string) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const [open, setOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const covered = useRef(false);
+
+  const uncoverVideo = useCallback(() => {
+    if (!covered.current) return;
+    covered.current = false;
+    void setVideoPopupCovered(false).catch(() => {});
+  }, []);
+  useEffect(() => uncoverVideo, [uncoverVideo]);
+
+  const dismiss = () => {
+    dialog.current?.close();
+    setOpen(false);
+    uncoverVideo();
+  };
+
+  return <>
+    <div className="dc-row">
+      <span><strong>工具清单</strong>
+        {manifest && <small className="dc-runtime">{manifest.tools.length} 项 · Manifest v{manifest.version}</small>}
+      </span>
+      <button type="button" className="dc-small-button" aria-haspopup="dialog" aria-disabled={opening}
+        onClick={event => {
+          if (!dialog.current || covered.current) return;
+          const trigger = event.currentTarget;
+          covered.current = true;
+          setOpening(true);
+          void setVideoPopupCovered(true).then(() => {
+            if (!covered.current || !dialog.current) return;
+            trigger.focus();
+            dialog.current.showModal();
+            setOpen(true);
+          }).catch(() => {
+            if (!covered.current) return;
+            uncoverVideo();
+            onFeedback("未能打开工具清单 · 请重试");
+          }).finally(() => {
+            if (dialog.current) setOpening(false);
+          });
+        }}>{opening ? "打开中…" : "查看全部"}</button>
+    </div>
+    <dialog ref={dialog} className="dc-mcp-tools-dialog" aria-labelledby={title}
+      onKeyDown={event => event.stopPropagation()}
+      onCancel={event => {
+        event.preventDefault();
+        dismiss();
+      }}>
+      <div className="dc-mcp-tools-card">
+        <div className="dc-mcp-tools-header">
+          <h2 id={title}>MCP 工具清单</h2>
+          <button type="button" className="dc-small-button" onClick={dismiss}>关闭</button>
+        </div>
+        {open && <div className="dc-mcp-tools-list" role="region" aria-label="工具列表" tabIndex={0}>
+          {manifest?.tools.length ? manifest.tools.map(tool => <div key={tool.name} className="dc-mcp-tool">
+            <div className="dc-mcp-tool-head"><code>{tool.name}</code><span>{tool.scope}</span></div>
+            <div className="dc-mcp-tool-desc">{tool.description}</div>
+          </div>) : <p className="dc-runtime">{manifest ? "暂无工具。" : "未读取到工具清单。"}</p>}
+        </div>}
+      </div>
+    </dialog>
+  </>;
 }
 
 export function McpPanel({ active, selectedSerial, agent, onAgentChange, onFeedback, status: sharedStatus }: McpPanelProps) {
@@ -131,7 +199,7 @@ export function McpPanel({ active, selectedSerial, agent, onAgentChange, onFeedb
         </span>
       </div>
       <div className="dc-row">
-        <span><strong>本机自检</strong><small className="dc-runtime">检查 IPC 和当前所选设备的截图读取，不点击设备、不保存、不复制。不会启动 Bridge 或 Agent。</small></span>
+        <span><strong>本机自检</strong><small className="dc-runtime">验证 Slate 本机通信；已选设备时再验证截图读取。不操作设备、不保存或复制截图，不验证外部 Agent 的连接配置。</small></span>
         <button type="button" className="dc-small-button" disabled={selfTestBusy}
           onClick={() => void selfTest()}>{selfTestBusy ? "自检中…" : "运行只读自检"}</button>
       </div>
@@ -201,13 +269,7 @@ export function McpPanel({ active, selectedSerial, agent, onAgentChange, onFeedb
       </> : <div className="dc-row"><small className="dc-runtime">找到 Bridge 后才会显示真实路径的配置。</small></div>}
     </div>
     <div className="dc-group">
-      <details className="dc-mcp-tools">
-        <summary>{tools ? `工具清单（${tools.tools.length}） · Manifest v${tools.version}` : "工具清单"}</summary>
-        {tools ? tools.tools.map(tool => <div key={tool.name} className="dc-tool-item">
-          <div className="dc-tool-head"><span className="dc-tool-name">{tool.name}</span><span className="dc-tool-scope">{tool.scope}</span></div>
-          <div className="dc-tool-desc">{tool.description}</div>
-        </div>) : <small className="dc-runtime">未读取到工具清单。</small>}
-      </details>
+      <ToolCatalog manifest={tools} onFeedback={onFeedback} />
       <div className="dc-row">
         <span><strong>导出诊断</strong><small className="dc-runtime">按需生成脱敏快照 · 无遥测</small></span>
         <button type="button" className="dc-small-button" disabled={busy} onClick={() => {
