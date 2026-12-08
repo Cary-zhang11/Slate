@@ -42,8 +42,9 @@ import {
 import { listDevices, readDeviceInfo, type DeviceInfoView } from "../../hooks/useDevices";
 import { deviceTransport } from "../devices/transport";
 import { Icon, type IconName } from "../../components/Icon";
-import { captureScreenshot } from "../../hooks/useScreenshot";
-import { recordScreen, recordingSupport } from "../../hooks/useRecording";
+import { captureScreenshot, retryScreenshotCopy, showSavedMedia } from "../../hooks/useScreenshot";
+import { recordScreen } from "../../hooks/useRecording";
+import type { MirrorWorkspaceStatus } from "./workspaceStatus";
 import {
   attachNativeVideo,
   type NativeVideoSession,
@@ -130,7 +131,19 @@ interface Props {
   dispatch: Dispatch<ConsoleAction>;
   videoOnly: boolean;
   liveMirrorSupported?: boolean;
+  onWorkspaceStatus?: (status: MirrorWorkspaceStatus) => void;
+  diagnosticsOpen?: boolean;
+  onToggleDiagnostics?: () => void;
 }
+
+type MediaFeedback = {
+  serial: string;
+  kind: "screenshot" | "recording";
+  message: string;
+  short: string;
+  path?: string;
+  retryCopy?: boolean;
+};
 
 interface TouchGesture {
   pointerId: number;
@@ -140,7 +153,8 @@ interface TouchGesture {
   pressStart: Point | null;
 }
 
-export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }: Props) {
+export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported, onWorkspaceStatus,
+  diagnosticsOpen, onToggleDiagnostics }: Props) {
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const pushEvent = (name: string, detail: string, time: string) =>
     dispatch({ type: "push-event", value: { name, detail, time } });
@@ -184,28 +198,47 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   const [nativeListenersReady, setNativeListenersReady] = useState(false);
   const [listenerAttempt, setListenerAttempt] = useState(0);
   const [listenerFailed, setListenerFailed] = useState(false);
-  const [recordingBusy, setRecordingBusy] = useState(false);
+  const [recordingTarget, setRecordingTarget] = useState<string | null>(null);
+  const [captureBusy, setCaptureBusy] = useState(false);
+  const captureLock = useRef(false);
+  const recordingLock = useRef(false);
+  const [mediaFeedback, setMediaFeedback] = useState<Partial<Record<MediaFeedback["kind"], MediaFeedback>>>({});
+  const [mediaActionBusy, setMediaActionBusy] = useState(false);
+  const [railMore, setRailMore] = useState(false);
+  const [streamInfo, setStreamInfo] = useState<Pick<MirrorWorkspaceStatus, "renderer" | "profile"> | null>(null);
+  const [connectionNotice, setConnectionNotice] = useState<{
+    serial: string | null; phase: "connecting" | "retrying" | "failed"; error: string | null;
+  } | null>(null);
   const [videoSession, setVideoSession] = useState<NativeVideoSession | null>(null);
-  const [videoStats, setVideoStats] = useState<NativeVideoStats | null>(null);
-  const [diag, setDiag] = useState<WebCodecsDiagnostics | null>(null);
+  const videoStatsRef = useRef<NativeVideoStats | null>(null);
+  const diagRef = useRef<WebCodecsDiagnostics | null>(null);
+  const diagnosticsVisibleRef = useRef(false);
+  diagnosticsVisibleRef.current = !!diagnosticsOpen && !videoOnly;
+  // Keep incoming telemetry available for diagnostics without repainting the
+  // workspace on stats ticks when the user hasn't opened diagnostics.
+  const [, refreshDiagnostics] = useState(0);
   const [textInputOpen, setTextInputOpen] = useState(false);
   const [textInput, setTextInput] = useState("");
+  const textOpener = useRef<HTMLButtonElement | null>(null);
   const [screenOn, setScreenOn] = useState(true);
-  const [headerInfo, setHeaderInfo] = useState<DeviceInfoView | null>(null);
+  const [deviceHeader, setDeviceHeader] = useState<{ serial: string; info: DeviceInfoView }>();
 
   // 顶栏跟随真实选中设备：读取型号/系统版本用于展示。
   useEffect(() => {
     const serial = state.selectedSerial;
-    setHeaderInfo(null);
     if (!serial) return;
     let cancelled = false;
     readDeviceInfo(serial)
-      .then(info => { if (!cancelled) setHeaderInfo(info); })
+      .then(info => { if (!cancelled) setDeviceHeader({ serial, info }); })
       .catch(() => { /* 读取失败仅影响顶栏文案 */ });
     return () => { cancelled = true; };
   }, [state.selectedSerial]);
 
   const serial = state.selectedSerial;
+  const headerInfo = deviceHeader?.serial === serial ? deviceHeader?.info : undefined;
+  const recordingBusy = recordingTarget !== null;
+  const recordingLabel = !recordingBusy ? "录制10秒"
+    : recordingTarget === serial ? "正在处理录制…" : "其他设备的录制尚未完成";
   const transport = serial ? deviceTransport(serial) : null;
   const headerTitle = headerInfo?.model?.trim() || serial || "未连接设备";
   const headerSubtitle = serial
@@ -217,6 +250,31 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
         .filter(Boolean)
         .join(" · ")
     : "连接 USB 真机或启动模拟器";
+  const streamMatches = !!activeRequestRef.current && !!serialRef.current
+    && (!serial || serialRef.current === serial);
+  const notice = connectionNotice?.serial === serial ? connectionNotice : null;
+  const workspacePhase = liveMirrorSupported === false ? "unsupported"
+    : streamMatches && embedded && frameReady ? "ready"
+    : notice?.phase ?? (streamMatches && embedded ? "connecting" : "idle");
+  const workspaceFrameReady = streamMatches && frameReady;
+  const workspaceControlReady = streamMatches && videoSession?.requestId === activeRequestRef.current;
+  const workspaceRenderer = streamMatches ? streamInfo?.renderer ?? null : null;
+  const workspaceProfile = streamMatches ? streamInfo?.profile ?? null : null;
+  const workspaceError = notice?.error ?? null;
+  useEffect(() => {
+    setTextInputOpen(false);
+    setTextInput("");
+    setScreenOn(true);
+    textOpener.current = null;
+  }, [serial]);
+  useEffect(() => {
+    onWorkspaceStatus?.({
+      serial, phase: workspacePhase, frameReady: workspaceFrameReady,
+      controlReady: workspaceControlReady, renderer: workspaceRenderer,
+      profile: workspaceProfile, error: workspaceError
+    });
+  }, [serial, workspacePhase, workspaceFrameReady, workspaceControlReady,
+    workspaceRenderer, workspaceProfile, workspaceError, onWorkspaceStatus]);
 
   const stopTransport = () => {
     const requestId = activeRequestRef.current;
@@ -244,8 +302,9 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     setEmbedded(false);
     setFrameReady(false);
     setVideoSession(null);
-    setVideoStats(null);
-    setDiag(null);
+    videoStatsRef.current = null;
+    diagRef.current = null;
+    setStreamInfo(null);
   };
 
   const queueReconnect = (failedSerial: string | null, message: string) => {
@@ -255,12 +314,15 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     if (plan.kind === "switch") {
       retry.attempts = 0;
       serialRef.current = null;
+      setConnectionNotice(null);
     } else if (plan.kind === "retry") {
       retry.attempts = plan.attempt;
+      setConnectionNotice({ serial: failedSerial, phase: "retrying", error: message });
       feedback(`投屏流中断 · ${message} · 自动重连（${plan.attempt}/2）…`);
     } else {
       retry.timer = 0;
       manualStopRef.current = failedSerial;
+      setConnectionNotice({ serial: failedSerial, phase: "failed", error: message });
       feedback(`投屏流中断 · ${message} · 自动重连未成功，请手动重启投屏`);
       return;
     }
@@ -311,7 +373,10 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     if (serial && !discovered.some(device => device.serial === serial && device.usable)) {
       const message = `设备 ${serial} 当前不可用 · 未切换到其他设备`;
       if (serial === retrySerial) queueReconnect(serial, message);
-      else feedback(message);
+      else {
+        setConnectionNotice({ serial, phase: "failed", error: message });
+        feedback(message);
+      }
       return;
     }
     if (!serial) {
@@ -329,8 +394,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     detachVideoRef.current?.();
     detachVideoRef.current = null;
     setVideoSession(null);
-    setVideoStats(null);
-    setDiag(null);
+    videoStatsRef.current = null;
+    diagRef.current = null;
 
     let stream = null;
     const startStream = async (binaryVideo = false) => {
@@ -388,7 +453,9 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
           onFirstFrame: () => onFirstVideoFrame(requestId),
           onPlaybackStable: () => onVideoPlaybackStable(requestId),
           onDiagnostics: (value) => {
-            if (activeRequestRef.current === requestId) setDiag(value);
+            if (activeRequestRef.current !== requestId) return;
+            diagRef.current = value;
+            if (diagnosticsVisibleRef.current) refreshDiagnostics(revision => revision + 1);
           },
           onPlaybackError: reason => onStreamFailed(requestId, reason),
           onTransportError: reason => {
@@ -403,6 +470,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
         }
         detachVideoRef.current = playback.detach;
       } catch (error) {
+        if (listening()) setConnectionNotice({ serial, phase: "failed", error: "无法初始化视频显示" });
         feedback(`WebCodecs 初始化失败 · ${String(error)}`);
         return;
       }
@@ -417,10 +485,15 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       if (!listening()) return;
       const message = "H.264 视频流启动失败 · 请检查 ADB 与 scrcpy server";
       if (serial === retrySerial) queueReconnect(serial, message);
-      else feedback(message);
+      else {
+        setConnectionNotice({ serial, phase: "failed", error: message });
+        feedback(message);
+      }
       return;
     }
     setEmbedded(true);
+    setStreamInfo({ renderer, profile: stream.profile ?? null });
+    setConnectionNotice(null);
     pushEvent("start_mirror", `${serial} · ${renderer}`, "实时");
     feedback(`${renderer}投屏会话 · ${serial} · 画面就绪后可点击或使用键盘`);
   };
@@ -442,6 +515,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     if (!scope || !nativeListenersReady || embeddingRef.current || activeRequestRef.current) return;
     const stopIntent = stopIntentRef.current;
     embeddingRef.current = true;
+    setConnectionNotice(current => current?.phase === "retrying" ? current
+      : { serial: selectedSerialRef.current, phase: "connecting", error: null });
     try {
       await stopTaskRef.current;
       if (listenerScopeRef.current === scope && stopIntentRef.current === stopIntent) {
@@ -468,6 +543,7 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     serialRef.current = null;
     const stopTask = stopTransport();
     clearVideoState();
+    setConnectionNotice(null);
     const streamStopped = await stopTask;
     pushEvent("stop_mirror", stoppedSerial ?? "已断开", "实时");
     feedback(streamStopped ? "投屏已停止" : "投屏已停止 · 视频流此前已断开");
@@ -529,8 +605,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     event: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number },
     clampOutside = false
   ) => {
-    const width = videoSession?.width ?? videoStats?.width ?? 1080;
-    const height = videoSession?.height ?? videoStats?.height ?? 2340;
+    const width = videoSession?.width ?? videoStatsRef.current?.width ?? 1080;
+    const height = videoSession?.height ?? videoStatsRef.current?.height ?? 2340;
     const rect = event.currentTarget.getBoundingClientRect();
     try {
       return mapViewportPoint(
@@ -552,50 +628,78 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       feedback("请先投屏到当前设备，再截取原图");
       return;
     }
-    feedback("正在截取原分辨率画面…");
+    if (captureLock.current) return;
+    captureLock.current = true;
+    setCaptureBusy(true);
+    const report = (data: Omit<MediaFeedback, "serial" | "kind">) => {
+      setMediaFeedback(previous => ({ ...previous, screenshot: { ...data, serial, kind: "screenshot" } }));
+      if (selectedSerialRef.current === serial) feedback(data.message);
+    };
+    report({ short: "截图中", message: "正在截取原分辨率画面…" });
     try {
       const shot = await captureScreenshot(serial);
       pushEvent("take_screenshot", `${shot.width}×${shot.height} · 已保存`, "刚完成");
-      feedback(`截图并复制成功 · 已存至 ${shot.path}`);
+      report({
+        short: shot.clipboardCopied ? "已复制" : "已保存",
+        message: `截图已保存 · ${shot.clipboardCopied ? "已复制到剪贴板" : "未复制到剪贴板"} · ${shot.width}×${shot.height}`,
+        path: shot.path,
+        retryCopy: shot.clipboardCopied !== true
+      });
     } catch (error) {
-      feedback(`截图失败 · ${String(error)}`);
+      report({ short: "未成功", message: `截图失败 · ${String(error)}` });
+    } finally {
+      captureLock.current = false;
+      setCaptureBusy(false);
     }
   };
 
   const handleRecord = async () => {
-    if (!serialRef.current) {
-      feedback("录制需要已连接真实设备 · 请先投屏");
+    const serial = serialRef.current;
+    if (!embedded || !serial || !isMirrorInputTarget(serial, selectedSerialRef.current)) {
+      feedback("请先投屏到当前设备，再开始录制");
       return;
     }
-    if (recordingBusy) return;
-    let supported = false;
+    if (recordingLock.current) return;
+    recordingLock.current = true;
+    setRecordingTarget(serial);
+    const report = (data: Omit<MediaFeedback, "serial" | "kind">) => {
+      setMediaFeedback(previous => ({ ...previous, recording: { ...data, serial, kind: "recording" } }));
+      if (selectedSerialRef.current === serial) feedback(data.message);
+    };
+    // The backend chooses the recorder. Do not repeat capability probing or
+    // invent an exact capture countdown before the backend confirms a start.
+    report({ short: "处理中", message: "正在处理 10 秒录制 · 准备与保存可能额外耗时" });
     try {
-      supported = await recordingSupport(serialRef.current);
-    } catch (error) {
-      feedback(`录制能力探测失败 · ${String(error)} · 请检查设备连接后重试`);
-      return;
-    }
-    if (!supported) {
-      feedback("当前设备既无 screenrecord 也无内置 scrcpy · 录制不可用");
-      return;
-    }
-    dispatch({ type: "record" });
-    try {
-      setRecordingBusy(true);
-      feedback("正在录制 10 秒…（录制期间请勿断开设备）");
-      const result = await recordScreen(serialRef.current, 10);
+      const result = await recordScreen(serial, 10);
       const segmentNote = result.segments.length > 1 ? ` · ${result.segments.length} 段（方向变化分段）` : "";
-      const probe = result.segments[0]?.probe;
-      const qcNote = probe
-        ? ` · ${probe.codec} ${probe.width}x${probe.height} ${(probe.durationMs / 1000).toFixed(1)}s ${(probe.frames / (probe.durationMs / 1000)).toFixed(0)}fps`
-        : " · 品控解析失败";
       pushEvent("record_screen", `${result.seconds}s · ${result.channel} · ${Math.round(result.bytes / 1024)}KB`, "刚完成");
-      feedback(`录制已保存[${result.channel}]${qcNote} · ${Math.round(result.bytes / 1024)}KB${segmentNote} · ${result.path}`);
+      report({ short: "已保存", message: `录制已保存 · ${Math.round(result.bytes / 1024)} KB${segmentNote}`, path: result.path });
     } catch (error) {
-      feedback(`录制失败 · ${String(error)}`);
+      report({ short: "未成功", message: `录制失败 · ${String(error)}` });
     } finally {
-      setRecordingBusy(false);
-      dispatch({ type: "record" });
+      recordingLock.current = false;
+      setRecordingTarget(null);
+    }
+  };
+
+  const actOnMedia = async (action: "copy" | "open" | "reveal", result: MediaFeedback) => {
+    if (!result.path || mediaActionBusy) return;
+    setMediaActionBusy(true);
+    try {
+      if (action === "copy") {
+        await retryScreenshotCopy(result.path);
+        setMediaFeedback(current => current[result.kind]?.path === result.path
+          ? { ...current, [result.kind]: { ...result, short: "已复制", message: "原图已复制到剪贴板", retryCopy: false } }
+          : current);
+      } else {
+        await showSavedMedia(result.path, result.kind, action === "reveal");
+      }
+    } catch (error) {
+      const message = `${action === "copy" ? "复制" : "打开"}失败 · ${String(error)}`;
+      setMediaFeedback(current => current[result.kind]?.path === result.path
+        ? { ...current, [result.kind]: { ...result, message, short: "再试" } } : current);
+    } finally {
+      setMediaActionBusy(false);
     }
   };
 
@@ -726,12 +830,12 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
 
   const tapKey = async (keycode: number, label: string, onOk?: () => void) => {
     const requestId = activeRequestRef.current;
-    if (!embedded || !requestId) {
+    if (!embedded || !requestId || !stillTargetsMirror(requestId)) {
       feedback("请先启动真机视频");
       return;
     }
     const sent = await nativeTapKey(requestId, keycode);
-    if (activeRequestRef.current !== requestId) return;
+    if (!stillTargetsMirror(requestId)) return;
     if (sent) onOk?.();
     feedback(sent ? `${label} 已提交` : `${label} 提交失败`);
   };
@@ -739,17 +843,26 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
   // 真实设备控制操作（需投屏中）：统一做 embedded 校验与结果反馈。
   const runDeviceAction = async (label: string, fn: (requestId: string) => Promise<boolean>) => {
     const requestId = activeRequestRef.current;
-    if (!embedded || !requestId) {
+    if (!embedded || !requestId || !stillTargetsMirror(requestId)) {
       feedback("请先启动真机视频");
       return;
     }
     const ok = await fn(requestId);
-    if (activeRequestRef.current === requestId) feedback(ok ? `${label}已提交` : `${label}失败`);
+    if (stillTargetsMirror(requestId)) feedback(ok ? `${label}已提交` : `${label}失败`);
+  };
+
+  const closeText = () => {
+    setTextInputOpen(false);
+    const trigger = textOpener.current;
+    textOpener.current = null;
+    if (trigger?.isConnected && !trigger.disabled && trigger.getClientRects().length) {
+      trigger.focus({ preventScroll: true });
+    }
   };
 
   const submitText = async () => {
     const requestId = activeRequestRef.current;
-    if (!embedded || !requestId) {
+    if (!embedded || !requestId || !stillTargetsMirror(requestId)) {
       feedback("请先启动真机视频");
       return;
     }
@@ -759,11 +872,11 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       return;
     }
     const ok = await nativeText(requestId, value);
-    if (activeRequestRef.current !== requestId) return;
-    feedback(ok ? `文本已提交 · ${value}` : "文本提交失败");
+    if (!stillTargetsMirror(requestId)) return;
+    feedback(ok ? "文本已提交" : "文本提交失败");
     if (ok) {
       setTextInput("");
-      setTextInputOpen(false);
+      closeText();
     }
   };
 
@@ -1077,7 +1190,10 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
         layoutGeneration.current += 1;
         setVideoSession(session);
       }),
-      subscribe<NativeVideoStats>("native-video-stats", setVideoStats),
+      subscribe<NativeVideoStats>("native-video-stats", stats => {
+        videoStatsRef.current = stats;
+        if (diagnosticsVisibleRef.current) refreshDiagnostics(revision => revision + 1);
+      }),
       subscribe<MirrorRequestEvent & { occurredAtMs?: number }>("native-video-focus", ({ occurredAtMs }) => {
         const stage = screenRef.current;
         const focused = document.activeElement;
@@ -1134,12 +1250,49 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
     : landscape ? 19.3 / 9 : 9 / 19.3;
   // 精简模式：投屏占主体，设备操作移到右侧竖排操作栏（复用下方同一批控制函数）。
   const compact = state.viewMode === "compact";
+  const videoStats = videoStatsRef.current;
+  const diag = diagRef.current;
 
-  const pill = (icon: IconName, label: string, action: () => void, className = "") => (
-    <button type="button" className={className} aria-label={label} title={label} onClick={action}>
+  const pill = (icon: IconName, label: string, action: () => void, className = "", disabled = false) => (
+    <button type="button" className={className} aria-label={label}
+      title={disabled ? `${label} · 当前不可用` : label} onClick={action} disabled={disabled}>
       <Icon name={icon} />
     </button>
   );
+  const textButton = (label: string, className = "") => (
+    <button type="button" className={className} aria-label={label} title={label}
+      aria-expanded={textInputOpen} disabled={!workspaceControlReady}
+      onClick={event => {
+        if (textInputOpen) closeText();
+        else {
+          textOpener.current = event.currentTarget;
+          setTextInputOpen(true);
+        }
+      }}><Icon name="keyboard" /></button>
+  );
+  const mediaResults = Object.values(mediaFeedback)
+    .filter((result): result is MediaFeedback => !!result && result.serial === serial).map(currentMedia => (
+    <div key={currentMedia.kind} className="dc-media-result" data-mirror-media-result={currentMedia.kind}>
+      <span role="status" title={currentMedia.message}>
+        <span className="dc-media-short" aria-hidden="true">
+          {currentMedia.kind === "screenshot" ? "截图" : "录制"}<br />{currentMedia.short}
+        </span>
+        <span className="dc-media-message">{currentMedia.message}</span>
+      </span>
+      {currentMedia.path && (
+        <div className="dc-media-actions">
+          {currentMedia.retryCopy && pill("recent", "重试复制截图", () => void actOnMedia("copy", currentMedia), "", mediaActionBusy)}
+          {pill("play", currentMedia.kind === "screenshot" ? "打开图片" : "打开录制文件",
+            () => void actOnMedia("open", currentMedia), "", mediaActionBusy)}
+          {pill("sidebar", currentMedia.kind === "screenshot" ? "定位截图文件" : "定位录制文件",
+            () => void actOnMedia("reveal", currentMedia), "", mediaActionBusy)}
+        </div>
+      )}
+      {compact && state.compactRailHidden && !(currentMedia.kind === "screenshot" ? captureBusy : recordingBusy)
+        && <button type="button" aria-label={currentMedia.kind === "screenshot" ? "关闭截图提示" : "关闭录制提示"}
+          onClick={() => setMediaFeedback(previous => ({ ...previous, [currentMedia.kind]: undefined }))}>×</button>}
+    </div>
+  ));
 
   return (
     <main className={compact ? "dc-center dc-compact-mode" : "dc-center"}>
@@ -1150,84 +1303,110 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
             <small>{headerSubtitle}</small>
           </div>
           <div className="dc-head-actions">
+            {onToggleDiagnostics && (
+              <button type="button" className="dc-round" aria-label="投屏诊断" title="投屏诊断"
+                aria-pressed={!!diagnosticsOpen} onClick={onToggleDiagnostics}><Icon name="diagnostic" /></button>
+            )}
             <button type="button" className="dc-round" aria-label="显示或隐藏设备列表" title="设备列表" onClick={() => dispatch({ type: "toggle-side" })}><Icon name="sidebar" /></button>
             <button type="button" className="dc-round" aria-label="显示或隐藏 Inspector" title="Inspector" onClick={() => dispatch({ type: "toggle-inspector" })}><Icon name="inspector" /></button>
           </div>
         </header>
       )}
 
-      <div className="dc-mirror-space">
-        <div
-          className={landscape ? "dc-phone landscape" : "dc-phone"}
-          style={{
-            transform: videoOnly ? "none" : `scale(${state.zoom})`,
-            "--dc-ar": `${videoAspect}`
-          } as CSSProperties}
-          aria-label="设备投屏画面"
-        >
+      <div className="dc-mirror-column">
+        <div className="dc-mirror-space">
           <div
-            className="dc-screen"
-            ref={screenRef}
-            tabIndex={embedded ? 0 : -1}
-            aria-label="投屏画面，聚焦后可用键盘操作设备"
-            onKeyDown={onMirrorKeyDown}
-            onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) releaseMirrorInputs();
-            }}
+            className={landscape ? "dc-phone landscape" : "dc-phone"}
+            style={{
+              transform: videoOnly ? "none" : `scale(${state.zoom})`,
+              "--dc-ar": `${videoAspect}`
+            } as CSSProperties}
+            aria-label="设备投屏画面"
           >
-            <canvas
-              ref={canvasRef}
-              width={1080}
-              height={2340}
-              style={{
-                display: embedded ? "block" : "none",
-                visibility: frameReady ? "visible" : "hidden",
-                position: "absolute",
-                inset: 0,
-                width: "100%",
-                height: "100%",
-                zIndex: 8,
-                background: "#000",
-                pointerEvents: embedded ? "auto" : "none",
-                touchAction: "none"
+            <div
+              className="dc-screen"
+              ref={screenRef}
+              tabIndex={embedded ? 0 : -1}
+              aria-label="投屏画面，聚焦后可用键盘操作设备"
+              onKeyDown={onMirrorKeyDown}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) releaseMirrorInputs();
               }}
-              onPointerDown={startTouch}
-              onPointerMove={moveTouch}
-              onPointerUp={finishTouch}
-              onPointerCancel={(event) => finishTouch(event, true)}
-              onLostPointerCapture={(event) => finishTouch(event, true)}
-              onWheel={sendWheel}
-              // 对齐 scrcpy：右键=返回键，中键=主页键。
-              onAuxClick={(event) => {
-                if (event.button !== 1 || !pointerInputRequest()) return;
-                event.preventDefault();
-                void tapKey(3, "主页键");
-              }}
-              onContextMenu={(event) => {
-                if (!pointerInputRequest()) return;
-                event.preventDefault();
-                void tapKey(4, "返回键");
-              }}
-            />
-            {!videoOnly && (videoStats || diag) && (
-              <div
-                data-mirror-diagnostics
+            >
+              <canvas
+                ref={canvasRef}
+                width={1080}
+                height={2340}
                 style={{
+                  display: embedded ? "block" : "none",
+                  visibility: frameReady ? "visible" : "hidden",
                   position: "absolute",
-                  left: 6,
-                  top: 6,
-                  zIndex: 9,
-                  maxWidth: "calc(100% - 12px)",
-                  padding: "3px 6px",
-                  borderRadius: 6,
-                  background: "rgba(0, 0, 0, 0.68)",
-                  color: "#fff",
-                  fontSize: 10,
-                  lineHeight: 1.4,
-                  pointerEvents: "none",
-                  whiteSpace: "normal"
+                  inset: 0,
+                  width: "100%",
+                  height: "100%",
+                  zIndex: 8,
+                  background: "#000",
+                  pointerEvents: embedded ? "auto" : "none",
+                  touchAction: "none"
                 }}
-              >
+                onPointerDown={startTouch}
+                onPointerMove={moveTouch}
+                onPointerUp={finishTouch}
+                onPointerCancel={(event) => finishTouch(event, true)}
+                onLostPointerCapture={(event) => finishTouch(event, true)}
+                onWheel={sendWheel}
+                // 对齐 scrcpy：右键=返回键，中键=主页键。
+                onAuxClick={(event) => {
+                  if (event.button !== 1 || !pointerInputRequest()) return;
+                  event.preventDefault();
+                  void tapKey(3, "主页键");
+                }}
+                onContextMenu={(event) => {
+                  if (!pointerInputRequest()) return;
+                  event.preventDefault();
+                  void tapKey(4, "返回键");
+                }}
+              />
+              {!videoOnly && !(embedded && frameReady) && (
+                <div className="dc-screen-empty">
+                  <span className="dc-screen-empty-icon" aria-hidden="true">
+                    <Icon name="phone" size={38} />
+                  </span>
+                  <strong>{liveMirrorSupported === false ? "当前平台未接入实时投屏" : embedded
+                    ? "等待投屏画面" : serial ? "未投屏" : "未连接设备"}</strong>
+                  <span className="dc-screen-empty-hint">
+                    {workspaceError && (workspacePhase === "failed" || workspacePhase === "retrying")
+                      ? workspaceError
+                      : liveMirrorSupported === false ? "可使用依赖本机 ADB 的 Android 设备工具" : serial
+                      ? embedded ? "设备已选中，正在建立视频流…" : manualStopRef.current === serial
+                        ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
+                        : `正在把「${headerTitle}」自动投屏到此处…`
+                      : "连接 USB 真机或启动模拟器后即可投屏"}
+                  </span>
+                  {workspacePhase === "failed" && (
+                    <button type="button" className="dc-small-button primary" onClick={embedRealDevice}>重新连接</button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="dc-zoom">
+            {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动实机投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice, "dc-zoom-button")}
+            {textButton("注入文本", "dc-zoom-button")}
+            {pill("zoomIn", "放大", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
+            {pill("maximize", "适应屏幕", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
+            {pill("zoomOut", "缩小", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
+          </div>
+
+        </div>
+        {/* Native video can mask or overpaint everything inside the stage.
+            Receipts and other controls belong in unmasked desktop chrome. */}
+        {(textInputOpen || diagnosticsOpen && (videoStats || diag)
+          || compact && state.compactRailHidden && mediaResults.length > 0) && (
+          <div className="dc-mirror-accessories" hidden={videoOnly}>
+            {diagnosticsOpen && (videoStats || diag) && (
+              <div className="dc-mirror-diagnostics" data-mirror-diagnostics>
                 {videoStats && (
                   <>
                     {videoStats.width}×{videoStats.height} · 主机重同步 {videoStats.hostQueueResyncs ?? videoStats.queueFull}
@@ -1253,113 +1432,85 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
                 )}
               </div>
             )}
-            {!videoOnly && !(embedded && frameReady) && (
-              <div className="dc-screen-empty">
-                <span className="dc-screen-empty-icon" aria-hidden="true">
-                  <Icon name="phone" size={38} />
-                </span>
-                <strong>{liveMirrorSupported === false ? "当前平台未接入实时投屏" : embedded
-                  ? "等待投屏画面" : serial ? "未投屏" : "未连接设备"}</strong>
-                <span className="dc-screen-empty-hint">
-                  {liveMirrorSupported === false ? "可使用依赖本机 ADB 的 Android 设备工具" : serial
-                    ? embedded ? "设备已选中，正在建立视频流…" : manualStopRef.current === serial
-                      ? `点击下方播放按钮，把「${headerTitle}」投屏到此处`
-                      : `正在把「${headerTitle}」自动投屏到此处…`
-                    : "连接 USB 真机或启动模拟器后即可投屏"}
-                </span>
+            {textInputOpen && (
+              <div className="dc-text-entry" role="group" aria-label="输入到设备"
+                onKeyDown={event => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                    event.stopPropagation();
+                    closeText();
+                  }
+                }}>
+                <input
+                  aria-label="注入到真机的文本"
+                  value={textInput}
+                  autoFocus
+                  onChange={(event) => setTextInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                      event.preventDefault();
+                      void submitText();
+                    }
+                  }}
+                />
+                <button type="button" className="dc-small-button primary" disabled={!workspaceControlReady}
+                  onClick={() => void submitText()}>注入</button>
+                <button type="button" className="dc-small-button" onClick={closeText}>关闭</button>
               </div>
             )}
-          </div>
-        </div>
-
-        <div className="dc-zoom">
-          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动实机投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice, "dc-zoom-button")}
-          {pill("keyboard", "注入文本", () => setTextInputOpen((open) => !open), "dc-zoom-button")}
-          {pill("zoomIn", "放大", () => dispatch({ type: "zoom", value: "in" }), "dc-zoom-button")}
-          {pill("maximize", "适应屏幕", () => dispatch({ type: "zoom", value: "fit" }), "dc-zoom-button")}
-          {pill("zoomOut", "缩小", () => dispatch({ type: "zoom", value: "out" }), "dc-zoom-button")}
-        </div>
-
-        {!videoOnly && textInputOpen && (
-          <div
-            style={{
-              position: "absolute",
-              left: "50%",
-              bottom: 64,
-              transform: "translateX(-50%)",
-              zIndex: 20,
-              display: "flex",
-              gap: 6,
-              alignItems: "center",
-              padding: 8,
-              borderRadius: 10,
-              background: "rgba(18, 18, 20, 0.94)",
-              boxShadow: "0 8px 24px rgba(0,0,0,0.28)"
-            }}
-          >
-            <input
-              aria-label="注入到真机的文本"
-              value={textInput}
-              autoFocus
-              onChange={(event) => setTextInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void submitText();
-                if (event.key === "Escape") setTextInputOpen(false);
-              }}
-              style={{
-                width: 220,
-                padding: "6px 8px",
-                border: "1px solid rgba(255,255,255,0.18)",
-                borderRadius: 6,
-                background: "#232326",
-                color: "#fff",
-                outline: "none"
-              }}
-            />
-            <button type="button" onClick={() => void submitText()}>注入</button>
-            <button type="button" onClick={() => setTextInputOpen(false)}>关闭</button>
+            {compact && state.compactRailHidden && mediaResults.length > 0 && (
+              <div className="dc-compact-media-notice" aria-label="媒体结果">{mediaResults}</div>
+            )}
           </div>
         )}
       </div>
 
       {compact && !state.compactRailHidden && (
-        <aside className="dc-compact-rail" aria-label="设备操作" hidden={videoOnly}>
-          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice)}
+        <aside className="dc-compact-rail" aria-label="设备操作" hidden={videoOnly}
+          onKeyDown={event => { if (event.key === "Escape" && railMore) {
+            event.stopPropagation();
+            setRailMore(false);
+            event.currentTarget.querySelector<HTMLButtonElement>("[data-rail-more]")?.focus();
+          } }}>
+          {pill(embedded ? "stop" : "play", embedded ? "停止投屏" : "启动投屏", embedded ? () => void stopRealDevice(true) : embedRealDevice,
+            workspacePhase === "ready" ? "dc-rail-connected" : "")}
           <span className="dc-rail-sep" aria-hidden="true" />
-          {pill("back", "返回键", () => void tapKey(4, "返回键"))}
-          {pill("home", "主页键", () => void tapKey(3, "主页键"))}
-          {pill("recent", "最近任务", () => void tapKey(187, "最近任务键"))}
+          {pill("back", "返回键", () => void tapKey(4, "返回键"), "", !workspaceControlReady)}
+          {pill("home", "主页键", () => void tapKey(3, "主页键"), "", !workspaceControlReady)}
+          {pill("recent", "最近任务", () => void tapKey(187, "最近任务键"), "", !workspaceControlReady)}
           <span className="dc-rail-sep" aria-hidden="true" />
-          {pill("rotate", "旋转设备", () => void runDeviceAction("旋转", rotateDevice))}
-          {pill("power", "电源键", () => void tapKey(26, "电源键", () => setScreenOn(on => !on)))}
-          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", (requestId) => expandPanel(requestId, "notification")))}
+          <button type="button" aria-label="截图" aria-keyshortcuts="Control+Shift+S"
+            title="保存并复制原图（Ctrl+Shift+S）· F10 进入纯画面"
+            disabled={!streamMatches || !embedded || captureBusy} onClick={() => void handleCapture()}>
+            <Icon name="camera" />
+          </button>
+          {pill("record", recordingLabel, () => void handleRecord(),
+            recordingBusy ? "recording" : "", !streamMatches || !embedded || recordingBusy)}
+          {textButton("输入文字")}
+          <button type="button" data-rail-more aria-expanded={railMore} aria-label="更多设备操作"
+            title="更多设备操作" onClick={() => setRailMore(open => !open)}>···</button>
+          {railMore && <div className="dc-rail-extra" aria-label="更多设备操作">
+          {pill("rotate", "旋转设备", () => void runDeviceAction("旋转", rotateDevice), "", !workspaceControlReady)}
+          {pill("power", "按设备电源键", () => void tapKey(26, "电源键", () => setScreenOn(on => !on)), "", !workspaceControlReady)}
+          {pill("bell", "通知栏", () => void runDeviceAction("通知栏", (requestId) => expandPanel(requestId, "notification")), "", !workspaceControlReady)}
           {pill(
             screenOn ? "moon" : "sun",
-            screenOn ? "息屏" : "亮屏",
+            screenOn ? "仅关闭设备屏幕" : "开启设备屏幕",
             () =>
               void runDeviceAction(screenOn ? "息屏" : "亮屏", async (requestId) => {
                 const next = !screenOn;
                 const ok = await setScreenPower(requestId, next);
-                if (ok && activeRequestRef.current === requestId) setScreenOn(next);
+                if (ok && stillTargetsMirror(requestId)) setScreenOn(next);
                 return ok;
-              })
+              }),
+            "", !workspaceControlReady
           )}
-          <span className="dc-rail-sep" aria-hidden="true" />
-          {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
-          {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"))}
-          <span className="dc-rail-sep" aria-hidden="true" />
-          <button
-            type="button"
-            aria-label="截图"
-            aria-keyshortcuts="Control+Shift+S"
-            title="保存并复制原图（Ctrl+Shift+S）· F10 进入纯画面"
-            onClick={() => void handleCapture()}
-          >
-            <Icon name="camera" />
-          </button>
-          {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
+          {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"), "", !workspaceControlReady)}
+          {pill("volumeDown", "音量-", () => void tapKey(25, "音量-"), "", !workspaceControlReady)}
+          {onToggleDiagnostics && pill("diagnostic", diagnosticsOpen ? "关闭投屏诊断" : "打开投屏诊断", onToggleDiagnostics)}
+          </div>}
           <span className="dc-rail-sep" aria-hidden="true" />
           {pill("chevronRight", "收起操作栏", () => dispatch({ type: "toggle-compact-rail" }))}
+          {mediaResults}
         </aside>
       )}
 
@@ -1367,7 +1518,9 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
       <footer className="dc-bottom">
         <span className="dc-pill dc-live" role="status">
           <i className={`dc-led${embedded && frameReady ? "" : " muted"}`} aria-hidden="true" />
-          <span data-live>{state.recording ? "REC" : embedded ? frameReady ? "实时" : "连接中" : "未投屏"}</span>
+          <span data-live>{recordingBusy && recordingTarget === serial ? "录制任务" : workspacePhase === "ready" ? "实时"
+            : workspacePhase === "retrying" ? "重连中" : workspacePhase === "connecting" ? "连接中"
+              : workspacePhase === "failed" ? "未连接" : "未投屏"}</span>
         </span>
         <div className="dc-pill">
           {pill("back", "返回键", () => void tapKey(4, "返回键"))}
@@ -1375,8 +1528,9 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
           {pill("recent", "最近任务", () => void tapKey(187, "最近任务键"))}
         </div>
         <div className="dc-pill">
-          {pill("camera", "截图", () => void handleCapture())}
-          {pill("record", recordingBusy ? "录制中…" : "录制10秒", () => void handleRecord(), recordingBusy ? "recording" : "")}
+          {pill("camera", "截图", () => void handleCapture(), "", captureBusy || !streamMatches || !embedded)}
+          {pill("record", recordingLabel, () => void handleRecord(),
+            recordingBusy ? "recording" : "", recordingBusy || !streamMatches || !embedded)}
         </div>
         <div className="dc-pill">
           {pill("volumeUp", "音量+", () => void tapKey(24, "音量+"))}
@@ -1390,11 +1544,12 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported }:
               void runDeviceAction(screenOn ? "息屏" : "亮屏", async (requestId) => {
                 const next = !screenOn;
                 const ok = await setScreenPower(requestId, next);
-                if (ok && activeRequestRef.current === requestId) setScreenOn(next);
+                if (ok && stillTargetsMirror(requestId)) setScreenOn(next);
                 return ok;
               })
           )}
         </div>
+        {mediaResults}
         <div className="dc-pill">
           {pill("rotate", "旋转设备", () => void runDeviceAction("旋转", rotateDevice))}
           {pill("mcp", "MCP 配置", () => dispatch({ type: "tab", value: "mcp" }))}

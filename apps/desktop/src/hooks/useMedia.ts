@@ -93,6 +93,7 @@ export interface NativeStreamView {
   width: number;
   height: number;
   webBinary?: boolean;
+  profile?: VideoProfile;
 }
 
 export async function startNativeScrcpy(

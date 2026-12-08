@@ -1,0 +1,67 @@
+.dc-inspector .dc-tabs {
+  border-radius: 12px;
+}
+
+.dc-inspector .dc-tab {
+  position: relative;
+  min-height: 39px;
+  height: auto;
+  padding: 4px 1px;
+  grid-template-rows: auto auto;
+  gap: 2px;
+  border-radius: 8px;
+  line-height: 1.2;
+}
+
+.dc-tab-badge {
+  position: absolute;
+  top: 1px;
+  left: calc(50% + 4px);
+  padding: 0 3px;
+  min-width: 12px;
+  border-radius: 8px;
+  text-align: center;
+  color: white;
+  background: #a24423;
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.dc-inspector .dc-tab span {
+  white-space: nowrap;
+}
+
+.dc-inspector .dc-tab:focus-visible,
+.dc-inspector .dc-pane:focus-visible,
+.dc-inspector .dc-log-preview:focus-visible {
+  outline: 2px solid var(--dc-blue);
+  outline-offset: -2px;
+}
+
+.dc-inspector-feedback:not(:empty) {
+  flex: 0 0 auto;
+  max-height: 5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: 7px 12px;
+  border-top: 1px solid var(--dc-line);
+  color: var(--dc-ink);
+  background: var(--dc-card);
+  font-size: 11px;
+}
+
+.dc-inspector input[type="search"] {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--dc-line);
+  border-radius: 6px;
+  background: var(--dc-paper);
+  color: inherit;
+}
+
+.dc-inspector-log-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 7px 0;
+}

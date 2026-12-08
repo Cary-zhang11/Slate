@@ -51,6 +51,7 @@ test("compact video-only capture reuses the displayed stream and restores normal
           let maximized = false;
           let finishAvdProbe;
           let avdProbeReleased = false;
+          let finishRecording;
           const dpr = devicePixelRatio;
           const size = { width: 800 * dpr, height: 600 * dpr };
           const root = document.getElementById("root");
@@ -90,7 +91,12 @@ test("compact video-only capture reuses the displayed stream and restores normal
                 requestId = payload.requestId;
                 return { serial: "synthetic", scid: "test", width: 400, height: 800, port: 1 };
               case "device_console_native_key": return true;
-              case "device_console_capture_screenshot": return { width: 400, height: 800, path: "mock.png" };
+              case "device_console_capture_screenshot": return { width: 400, height: 800, path: "mock.png", clipboardCopied: false };
+              case "device_console_retry_screenshot_copy": return undefined;
+              case "device_console_record_screen":
+                return new Promise(resolve => { finishRecording = () => resolve({
+                  path: "mock.mp4", bytes: 1024, seconds: 10, channel: "test", segments: []
+                }); });
               default: return undefined;
             }
           }, { shouldMockEvents: true });
@@ -144,7 +150,7 @@ test("compact video-only capture reuses the displayed stream and restores normal
             check(visible(".dc-systembar") && !visible(".dc-compact-rail") && !isCapture(), "normal compact default changed");
             check(!read("纯画面截图模式") && !document.querySelector('.dc-systembar [aria-label="截图"]'),
               "compact titlebar still has a second capture button");
-            check(visible("[data-mirror-diagnostics]"), "fixture did not present diagnostics before capture");
+            check(!visible("[data-mirror-diagnostics]"), "diagnostics should not cover the default view");
             const streamCanvas = canvas();
             const ctx = streamCanvas.getContext("2d");
             ctx.fillStyle = "#ff0000";
@@ -176,6 +182,11 @@ test("compact video-only capture reuses the displayed stream and restores normal
             railScreenshot().click();
             await wait(() => commands("device_console_capture_screenshot").length === 1, "rail screenshot did not directly capture the phone");
             check(commands("device_console_capture_screenshot")[0][1].serial === "synthetic", "rail screenshot did not target the displayed device");
+            await wait(() => read("重试复制截图"), "partial screenshot success did not offer a clipboard-only retry");
+            read("重试复制截图").click();
+            await wait(() => commands("device_console_retry_screenshot_copy").length === 1, "retry did not copy the already saved file");
+            check(commands("device_console_capture_screenshot").length === 1, "clipboard retry captured the device again");
+            await wait(() => !railScreenshot().disabled, "screenshot did not leave its busy state");
             stage.dispatchEvent(new KeyboardEvent("keydown", {
               key: "S", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true
             }));
@@ -183,7 +194,9 @@ test("compact video-only capture reuses the displayed stream and restores normal
             check(commands("device_console_capture_screenshot")[1][1].serial === "synthetic", "shortcut did not target the displayed device");
             check(!isCapture() && size.width === originalSize.width && size.height === originalSize.height,
               "original capture unexpectedly resized the window");
+            await wait(() => !railScreenshot().disabled, "shortcut capture did not leave its busy state");
             railScreenshot().focus();
+            check(document.activeElement === railScreenshot(), "screenshot did not receive focus before F10");
             press("F10");
             await wait(isCapture, "keyboard shortcut did not enter capture mode");
             check(!visible(".dc-compact-rail"), "previously open rail leaked into capture");
@@ -193,6 +206,51 @@ test("compact video-only capture reuses the displayed stream and restores normal
             exit.click();
             await wait(() => !isCapture() && visible(".dc-compact-rail") && document.activeElement === railScreenshot(),
               "exit button did not restore rail and focus");
+            const record = read("录制10秒");
+            record.click();
+            record.click();
+            await wait(() => finishRecording && read("正在处理录制…")?.disabled, "recording did not expose a busy state");
+            check(commands("device_console_record_screen").length === 1, "repeated click started two recordings");
+            check(commands("device_console_record_screen")[0][1].serial === "synthetic", "recording used the wrong device");
+            check(commands("device_console_recording_support").length === 0, "recording invoked an extra capability probe");
+            railScreenshot().click();
+            await wait(() => commands("device_console_capture_screenshot").length === 3 && !railScreenshot().disabled,
+              "screenshot could not complete while the recording was pending");
+            finishRecording();
+            await wait(() => !read("录制10秒")?.disabled && read("打开录制文件"), "recording did not expose its saved file");
+            check(read("重试复制截图"), "recording result replaced the independent screenshot result");
+            read("更多设备操作").click();
+            await wait(() => read("打开投屏诊断"), "diagnostics was missing from More");
+            read("打开投屏诊断").click();
+            await wait(() => visible("[data-mirror-diagnostics]"), "opt-in diagnostics did not appear");
+            check(!stage.contains(document.querySelector("[data-mirror-diagnostics]")), "native video could mask diagnostics");
+            read("关闭投屏诊断").click();
+            await wait(() => !visible("[data-mirror-diagnostics]"), "diagnostics did not close");
+            const textButton = read("输入文字");
+            textButton.click();
+            await wait(() => read("注入到真机的文本") && document.activeElement === read("注入到真机的文本"),
+              "text control did not focus the editor");
+            const textEntry = read("注入到真机的文本");
+            check(!stage.contains(textEntry), "native video could cover the text input");
+            document.execCommand("insertText", false, "test");
+            press("F10");
+            await wait(() => isCapture() && !visible(".dc-text-entry"), "text editor leaked into the pure picture");
+            press("Escape");
+            await wait(() => !isCapture() && document.activeElement === textEntry && textEntry.value === "test",
+              "F10 did not restore the text editor draft and focus");
+            textEntry.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+            check(commands("device_console_native_text").length === 0, "IME confirmation was sent as device input");
+            textEntry.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+            await wait(() => !read("注入到真机的文本") && document.activeElement === textButton, "closing text did not restore focus");
+            read("收起操作栏").click();
+            await wait(() => !visible(".dc-compact-rail"), "rail could not collapse");
+            stage.dispatchEvent(new KeyboardEvent("keydown", {
+              key: "S", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true
+            }));
+            await wait(() => commands("device_console_capture_screenshot").length === 4
+              && visible(".dc-compact-media-notice") && read("重试复制截图"),
+              "shortcut capture did not show a result or retry with the rail collapsed");
+            check(!stage.contains(document.querySelector(".dc-compact-media-notice")), "native video could hide the media notice");
             const beforeClampedResize = { ...size };
             clampResize = true;
             press("F10");

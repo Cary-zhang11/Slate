@@ -204,8 +204,9 @@ fn device_console_mcp_enabled() -> bool {
 /// Toggle the MCP master switch; while off every IPC tool call is rejected
 /// with a readable reason instead of being executed.
 #[tauri::command]
-fn device_console_mcp_set_enabled(enabled: bool) -> bool {
+fn device_console_mcp_set_enabled(state: tauri::State<'_, service::CommandServiceState>, enabled: bool) -> bool {
     mcp_ipc::set_mcp_enabled(enabled);
+    state.notify_mcp_switch_changed();
     mcp_ipc::mcp_enabled()
 }
 
@@ -260,6 +261,8 @@ pub fn run() {
             device_console_mcp_bridge_path,
             device_console_mcp_enabled,
             device_console_mcp_set_enabled,
+            service::device_console_mcp_status,
+            mcp_ipc::device_console_mcp_self_test,
             #[cfg(target_os = "windows")]
             device_console_minimize_window,
             device_discovery::device_console_list_devices,
@@ -274,6 +277,8 @@ pub fn run() {
             app_control::device_console_uninstall_app,
             screenshot::device_console_capture_screenshot,
             screenshot::device_console_reveal_in_folder,
+            screenshot::device_console_retry_screenshot_copy,
+            screenshot::device_console_show_saved_media,
             recording::device_console_record_screen,
             recording::device_console_recording_support,
             accessibility::device_console_accessibility_snapshot,
@@ -348,6 +353,7 @@ pub fn run() {
             video_surface::device_console_get_fallback_reason
         ])
         .setup(|app| {
+            service::start_mcp_status_emitter(app.handle().clone());
             // Start the loopback IPC server so MCP bridge can call read-only tools.
             // The JoinHandle is intentionally detached; the listener stops with the process.
             if let Err(error) = mcp_ipc::start_mcp_ipc(app.handle()) {

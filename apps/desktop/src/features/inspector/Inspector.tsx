@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type Dispatch, type ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactElement, type SetStateAction } from "react";
 import {
   TABS,
-  type AgentKind,
   type Appearance,
   type ConsoleAction,
   type ConsoleState,
@@ -20,35 +19,107 @@ import { installApp, launchApp, resolveApp, stopApp, uninstallApp } from "../../
 import { captureAccessibility, type AccessibilitySnapshotView } from "../../hooks/useAccessibility";
 import { readDeviceLogs, type DeviceLogView } from "../../hooks/useDeviceLogs";
 import { buildProject, cancelBuild, inspectProject, installBuild, type BuildRunView, type ProjectPlanView } from "../../hooks/useProjectBuild";
-import { exportDiagnostics, readBridgePath, readMcpEnabled, readTools, writeMcpEnabled, type BridgePathView, type ToolManifestView } from "../../hooks/useTools";
-import { approveRequest, denyRequest, pendingApprovals, readApprovalEnabled, setApprovalEnabled, type ApprovalRequest } from "../../hooks/useApprovals";
+import { useMcpStatus } from "../../hooks/useApprovals";
+import { McpPanel } from "./McpPanel";
 import { isEmulatorSerial, virtualizationStatus } from "../../hooks/useAvd";
 import { Icon } from "../../components/Icon";
-import { MirrorVideoSettings } from "./MirrorVideoSettings";
+import { formatVideoProfile, MirrorVideoSettings } from "./MirrorVideoSettings";
+import type { MirrorWorkspaceStatus } from "../mirror/workspaceStatus";
+import "./inspector.css";
 
 interface Props {
   state: ConsoleState;
   dispatch: Dispatch<ConsoleAction>;
+  mirrorStatus?: MirrorWorkspaceStatus;
+  selectedDeviceState?: string | null;
 }
 
-export function Inspector({ state, dispatch }: Props) {
+// Keep reducer IDs stable; these shorter labels fit the narrow Inspector.
+const tabLabels: Partial<Record<InspectorTab, string>> = { info: "设备", crashes: "日志" };
+const mirrorPhases: Record<MirrorWorkspaceStatus["phase"], string> = {
+  idle: "未启动", connecting: "连接中", ready: "已连接",
+  retrying: "重试中", failed: "连接失败", unsupported: "不支持"
+};
+
+function formatAdbState(state: string | null | undefined): string {
+  switch (state) {
+    case "device": return "已连接";
+    case "unauthorized": return "未授权";
+    case "offline": return "离线";
+    default: return state || "未知";
+  }
+}
+
+type DeviceSelection = { serial: string | null };
+
+// Scope data to this selection, not just the serial: A → B → A is a new selection.
+function useDeviceValue<T>(selection: DeviceSelection, initial: T) {
+  const [entry, setEntry] = useState<{ selection: DeviceSelection; value: T }>();
+  const setValue = useCallback((value: SetStateAction<T>) => setEntry(previous => ({
+    selection,
+    value: typeof value === "function"
+      ? (value as (previous: T) => T)(previous?.selection === selection ? previous.value : initial)
+      : value
+  })), [initial, selection]);
+  return [entry?.selection === selection ? entry.value : initial, setValue] as const;
+}
+
+export function Inspector({ state, dispatch, mirrorStatus, selectedDeviceState }: Props) {
   const visible = state.viewMode === "full" && !state.inspectorHidden;
   const infoActive = visible && state.tab === "info";
   const appsActive = visible && state.tab === "apps";
   const mcpActive = visible && state.tab === "mcp";
+  const mcpStatus = useMcpStatus();
+  const pendingMcp = mcpStatus?.pendingCount ?? 0;
+  const [mcpFeedback, setMcpFeedback] = useState("");
   const settingsActive = visible && state.tab === "settings";
   const realSerial = state.selectedSerial;
-  const selectedSerial = useRef(realSerial);
-  selectedSerial.current = realSerial;
+  const selection = useMemo(() => ({ serial: realSerial }), [realSerial]);
+  const activeSelection = useRef<DeviceSelection | null>(null);
+  const isCurrentDevice = useCallback(() => activeSelection.current === selection, [selection]);
+  useLayoutEffect(() => {
+    activeSelection.current = selection;
+    return () => { activeSelection.current = null; };
+  }, [selection]);
+  const session = realSerial && mirrorStatus?.serial === realSerial ? mirrorStatus : undefined;
+  const tabNodes = useRef<Partial<Record<InspectorTab, HTMLButtonElement | null>>>({});
+  const paneNodes = useRef<Partial<Record<InspectorTab, HTMLElement | null>>>({});
+  const scrollPositions = useMemo<Partial<Record<InspectorTab, number>>>(() => ({}), [selection]);
+  const [localFeedback, setLocalFeedback] = useDeviceValue<Partial<Record<InspectorTab, string>> | null>(selection, null);
+  const [settingsFeedback, setSettingsFeedback] = useState("");
+  const reportDevice = useCallback((tab: InspectorTab, text: string) => {
+    if (isCurrentDevice()) setLocalFeedback(previous => ({ ...previous, [tab]: text }));
+  }, [isCurrentDevice, setLocalFeedback]);
+
+  useLayoutEffect(() => {
+    const pane = paneNodes.current[state.tab];
+    if (visible && pane) pane.scrollTop = scrollPositions[state.tab] ?? 0;
+  }, [state.tab, visible, scrollPositions]);
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+    let nextIndex: number;
+    switch (event.key) {
+      case "ArrowLeft": nextIndex = (index + TABS.length - 1) % TABS.length; break;
+      case "ArrowRight": nextIndex = (index + 1) % TABS.length; break;
+      case "Home": nextIndex = 0; break;
+      case "End": nextIndex = TABS.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const tab = TABS[nextIndex].id;
+    tabNodes.current[tab]?.focus({ preventScroll: true });
+    dispatch({ type: "tab", value: tab });
+  };
+
   const videoScope = realSerial && isEmulatorSerial(realSerial) ? "emulator" : "physical";
   const [visitedScopes, setVisitedScopes] = useState<VideoProfileScope[]>([]);
   const [capabilities, setCapabilities] = useState<CapabilityView[]>([]);
-  const [tools, setTools] = useState<ToolManifestView | null>(null);
-  const [deviceInfo, setDeviceInfo] = useState<DeviceInfoView | null>(null);
-  const [rendererPreference, setRendererPreferenceState] = useState<RendererPreference>(() =>
-    window.localStorage.getItem("slate.native") === "1" ? "composition" : "web"
-  );
-  const [rendererRestartNotice, setRendererRestartNotice] = useState(false);
+  const [deviceDetails, setDeviceDetails] = useDeviceValue<{ info?: DeviceInfoView; error?: string } | null>(selection, null);
+  const deviceInfo = deviceDetails?.info;
+  const [rendererPreference, setRendererPreferenceState] = useState<RendererPreference | null>(null);
+  const [rendererSaving, setRendererSaving] = useState(false);
 
   useEffect(() => {
     if (settingsActive) {
@@ -60,32 +131,30 @@ export function Inspector({ state, dispatch }: Props) {
     let cancelled = false;
     void getRendererPreference().then(value => {
       if (!cancelled) setRendererPreferenceState(value);
+    }, error => {
+      if (!cancelled) setSettingsFeedback(`读取下次应用启动模式失败 · ${String(error)}`);
     });
     return () => { cancelled = true; };
   }, []);
-  const [appsResult, setAppsResult] = useState<{
-    serial: string;
+  const [appsResult, setAppsResult] = useDeviceValue<{
     entries: DeviceAppEntry[] | null;
     error: string | null;
-  } | null>(null);
-  const currentApps = appsResult?.serial === realSerial ? appsResult : null;
-  const deviceApps = currentApps?.entries ?? null;
-  const appsError = currentApps?.error ?? null;
-  const appsRequest = useRef(0);
-  const [appBusy, setAppBusy] = useState<string | null>(null);
-  const [apkPath, setApkPath] = useState("");
+  } | null>(selection, null);
+  const deviceApps = appsResult?.entries ?? null;
+  const appsError = appsResult?.error ?? null;
+  const [appsLoading, setAppsLoading] = useDeviceValue(selection, false);
+  const [appBusy, setAppBusy] = useDeviceValue<string | null>(selection, null);
+  const [appQuery, setAppQuery] = useDeviceValue(selection, "");
+  const [apkPath, setApkPath] = useDeviceValue(selection, "");
   const [virtualization, setVirtualization] = useState<string | null>(null);
   const [virtualizationBusy, setVirtualizationBusy] = useState(false);
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
-  const [approvalEnabled, setApprovalEnabledState] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const [bridge, setBridge] = useState<BridgePathView | null>(null);
-  const [snapshot, setSnapshot] = useState<AccessibilitySnapshotView | null>(null);
-  const [snapshotBusy, setSnapshotBusy] = useState(false);
-  const [logView, setLogView] = useState<DeviceLogView | null>(null);
-  const [logFilter, setLogFilter] = useState("");
-  const [logBusy, setLogBusy] = useState(false);
-  const [crashOnly, setCrashOnly] = useState(false);
+  const [snapshot, setSnapshot] = useDeviceValue<AccessibilitySnapshotView | null>(selection, null);
+  const [snapshotBusy, setSnapshotBusy] = useDeviceValue(selection, false);
+  const [logView, setLogView] = useDeviceValue<DeviceLogView | null>(selection, null);
+  const [logFilter, setLogFilter] = useDeviceValue(selection, "");
+  const [logBusy, setLogBusy] = useDeviceValue(selection, false);
+  const [crashOnly, setCrashOnly] = useDeviceValue(selection, false);
+  const [logContext, setLogContext] = useDeviceValue(selection, false);
   const [projectPath, setProjectPath] = useState("");
   const [projectPlan, setProjectPlan] = useState<ProjectPlanView | null>(null);
   const [confirmedProjectPath, setConfirmedProjectPath] = useState<string | null>(null);
@@ -104,174 +173,139 @@ export function Inspector({ state, dispatch }: Props) {
   }, [infoActive]);
 
   useEffect(() => {
-    if (!mcpActive) return;
-    let cancelled = false;
-    readTools().then(value => {
-      if (!cancelled) setTools(value);
-    });
-    readBridgePath().then(value => {
-      if (!cancelled) setBridge(value);
-    });
-    return () => { cancelled = true; };
-  }, [mcpActive]);
-
-  useEffect(() => {
-    setDeviceInfo(null);
     if (!infoActive || !realSerial) return;
     let cancelled = false;
     void readDeviceInfo(realSerial).then(info => {
-      if (!cancelled) setDeviceInfo(info);
-    }).catch(() => { /* Device may have disconnected while opening this tab. */ });
-    return () => { cancelled = true; };
-  }, [infoActive, realSerial]);
-
-  useEffect(() => {
-    if (!appsActive || !realSerial || currentApps) return;
-    const request = ++appsRequest.current;
-    let cancelled = false;
-    const isCurrent = () => !cancelled && request === appsRequest.current && selectedSerial.current === realSerial;
-    void listDeviceAppsDetailed(realSerial, NATIVE_SCRCPY_SERVER).then(
-      apps => {
-        if (isCurrent()) setAppsResult({ serial: realSerial, entries: apps, error: null });
-      },
-      error => {
-        if (isCurrent()) setAppsResult({ serial: realSerial, entries: null, error: String(error) });
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [appsActive, realSerial, currentApps]);
-
-  useEffect(() => {
-    if (!mcpActive) return;
-    let cancelled = false;
-    let timer = 0;
-    const refresh = async () => {
-      await Promise.allSettled([pendingApprovals().then(value => {
-        if (!cancelled) setApprovals(value);
-      }), readApprovalEnabled().then(value => {
-        if (!cancelled) setApprovalEnabledState(value);
-      })]);
-      if (!cancelled) timer = window.setTimeout(refresh, 3000);
-    };
-    void refresh();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [mcpActive]);
-
-  useEffect(() => {
-    let cancelled = false;
-    readMcpEnabled().then(value => {
-      if (!cancelled && typeof value === "boolean") dispatch({ type: "mcp", value });
+      if (!cancelled && isCurrentDevice()) setDeviceDetails({ info });
+    }, error => {
+      if (!cancelled && isCurrentDevice()) setDeviceDetails({ error: String(error) });
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [infoActive, realSerial, isCurrentDevice, setDeviceDetails]);
+
+  const appsRequest = useRef(0);
+  const refreshApps = useCallback(async (quiet = false) => {
+    if (!realSerial || !isCurrentDevice()) return;
+    const request = ++appsRequest.current;
+    const isCurrent = () => request === appsRequest.current && isCurrentDevice();
+    setAppsLoading(true);
+    if (!quiet) reportDevice("apps", "正在刷新应用列表…");
+    try {
+      const entries = await listDeviceAppsDetailed(realSerial, NATIVE_SCRCPY_SERVER);
+      if (!isCurrent()) return;
+      setAppsResult({ entries, error: null });
+      if (!quiet) reportDevice("apps", `应用列表已刷新 · ${entries.length} 个第三方应用`);
+    } catch (error) {
+      if (!isCurrent()) return;
+      setAppsResult(previous => ({ entries: previous?.entries ?? null, error: String(error) }));
+      if (!quiet) reportDevice("apps", "刷新应用列表失败");
+    } finally {
+      if (isCurrent()) setAppsLoading(false);
+    }
+  }, [realSerial, isCurrentDevice, setAppsLoading, setAppsResult, reportDevice]);
+  useEffect(() => {
+    if (appsActive && !appsResult && !appsLoading) void refreshApps(true);
+  }, [appsActive, appsResult, appsLoading, refreshApps]);
+
 
   const feedback = (value: string) => dispatch({ type: "feedback", value });
   const pushEvent = (name: string, detail: string, time = "刚完成") =>
     dispatch({ type: "push-event", value: { name, detail, time } });
 
   const handleAccessibility = async () => {
-    if (!realSerial || snapshotBusy) {
-      if (!realSerial) feedback("可访问性快照需要真实设备");
-      return;
-    }
+    if (!realSerial || snapshotBusy || !isCurrentDevice()) return;
     setSnapshotBusy(true);
+    reportDevice("info", "正在抓取 UI 树…");
     try {
       const value = await captureAccessibility(realSerial);
+      if (!isCurrentDevice()) return;
+      if (value.serial !== realSerial) {
+        reportDevice("info", "快照失败 · 返回设备与当前选择不匹配");
+        return;
+      }
       setSnapshot(value);
-      feedback(`可访问性快照 · ${value.nodes.length} 节点 · gen ${value.generation}`);
+      reportDevice("info", `可访问性快照 · ${value.nodes.length} 节点 · gen ${value.generation}`);
     } catch (error) {
-      feedback(`快照失败 · ${String(error)}`);
+      reportDevice("info", `快照失败 · ${String(error)}`);
     } finally {
-      setSnapshotBusy(false);
+      if (isCurrentDevice()) setSnapshotBusy(false);
     }
   };
 
+  const canRunAppAction = () => !appBusy && !appsLoading && isCurrentDevice();
   const handleLaunch = async (packageName: string) => {
-    if (!realSerial || appBusy) return;
+    if (!realSerial || !canRunAppAction()) return;
     setAppBusy(packageName);
+    reportDevice("apps", `正在启动 ${packageName}…`);
     try {
       const target = await resolveApp(realSerial, packageName);
+      if (!isCurrentDevice()) return;
       if (!target.launchable || !target.component) {
-        feedback(`无法启动 ${packageName} · ${target.reason ?? "没有可启动的 Activity"}`);
+        reportDevice("apps", `无法启动 ${packageName} · ${target.reason ?? "没有可启动的 Activity"}`);
         return;
       }
       await launchApp(realSerial, packageName);
+      if (!isCurrentDevice()) return;
       pushEvent("launch_app", packageName);
-      feedback(`已启动 ${target.component}`);
+      reportDevice("apps", `已启动 ${target.component}`);
     } catch (error) {
-      feedback(`启动失败 · ${String(error)}`);
+      reportDevice("apps", `启动失败 · ${String(error)}`);
     } finally {
-      setAppBusy(null);
+      if (isCurrentDevice()) setAppBusy(null);
     }
   };
 
   const handleStop = async (packageName: string) => {
-    if (!realSerial || appBusy) return;
+    if (!realSerial || !canRunAppAction()) return;
     setAppBusy(packageName);
+    reportDevice("apps", `正在结束 ${packageName}…`);
     try {
       await stopApp(realSerial, packageName);
+      if (!isCurrentDevice()) return;
       pushEvent("stop_app", packageName);
-      feedback(`已结束 ${packageName}`);
+      reportDevice("apps", `已结束 ${packageName}`);
     } catch (error) {
-      feedback(`结束失败 · ${String(error)}`);
+      reportDevice("apps", `结束失败 · ${String(error)}`);
     } finally {
-      setAppBusy(null);
+      if (isCurrentDevice()) setAppBusy(null);
     }
   };
 
   const handleUninstall = async (packageName: string) => {
-    if (!realSerial || appBusy) return;
-    if (!window.confirm(`确认卸载 ${packageName}？此操作不可撤销。`)) return;
+    if (!realSerial || !canRunAppAction()) return;
+    if (!window.confirm(`确认从 ${realSerial} 卸载 ${packageName}？此操作不可撤销。`) || !isCurrentDevice()) return;
     setAppBusy(packageName);
+    reportDevice("apps", `正在卸载 ${packageName}…`);
     try {
       await uninstallApp(realSerial, packageName);
+      if (!isCurrentDevice()) return;
       pushEvent("uninstall_app", packageName);
-      feedback(`已卸载 ${packageName}`);
-      setAppsResult(previous => previous?.serial === realSerial && previous.entries
+      reportDevice("apps", `已卸载 ${packageName}`);
+      setAppsResult(previous => previous?.entries
         ? { ...previous, entries: previous.entries.filter(entry => entry.package !== packageName) } : previous);
     } catch (error) {
-      feedback(`卸载失败 · ${String(error)}`);
+      reportDevice("apps", `卸载失败 · ${String(error)}`);
     } finally {
-      setAppBusy(null);
-    }
-  };
-
-  const refreshApps = async (quiet = false) => {
-    if (!realSerial || selectedSerial.current !== realSerial) return;
-    const request = ++appsRequest.current;
-    const isCurrent = () => request === appsRequest.current && selectedSerial.current === realSerial;
-    try {
-      const apps = await listDeviceAppsDetailed(realSerial, NATIVE_SCRCPY_SERVER);
-      if (!isCurrent()) return;
-      setAppsResult({ serial: realSerial, entries: apps, error: null });
-      if (!quiet) feedback(`应用列表已刷新 · ${apps.length} 个第三方应用`);
-    } catch (error) {
-      if (isCurrent()) setAppsResult({ serial: realSerial, entries: null, error: String(error) });
+      if (isCurrentDevice()) setAppBusy(null);
     }
   };
 
   const handleInstall = async () => {
-    if (!realSerial || appBusy) return;
-    if (!apkPath.trim()) {
-      feedback("请先输入本机 APK 绝对路径");
-      return;
-    }
+    const path = apkPath.trim();
+    if (!realSerial || !canRunAppAction() || !path) return;
     setAppBusy("install");
+    reportDevice("apps", `正在安装 ${path}…`);
     try {
-      await installApp(realSerial, apkPath.trim());
-      pushEvent("install_app", apkPath.trim());
-      feedback(`已安装 ${apkPath.trim()}`);
+      await installApp(realSerial, path);
+      if (!isCurrentDevice()) return;
+      pushEvent("install_app", path);
+      reportDevice("apps", `已安装 ${path}`);
       setApkPath("");
       await refreshApps(true);
     } catch (error) {
-      feedback(`安装失败 · ${String(error)}`);
+      reportDevice("apps", `安装失败 · ${String(error)}`);
     } finally {
-      setAppBusy(null);
+      if (isCurrentDevice()) setAppBusy(null);
     }
   };
 
@@ -280,25 +314,34 @@ export function Inspector({ state, dispatch }: Props) {
     try {
       const virt = await virtualizationStatus();
       setVirtualization(virt);
-      feedback(`虚拟化 ${virt}`);
+      setSettingsFeedback(`虚拟化 ${virt}`);
     } catch (error) {
-      feedback(`检测虚拟化失败 · ${String(error)}`);
+      setSettingsFeedback(`检测虚拟化失败 · ${String(error)}`);
     } finally {
       setVirtualizationBusy(false);
     }
   };
 
-  // Real bridge binary next to the running executable; the placeholder only
-  // shows in preview environments without Tauri.
-  const bridgeCommand = bridge?.path
-    ?? (state.platform === "mac"
-      ? "/Applications/Device Console.app/Contents/MacOS/device-console-mcp-bridge"
-      : "C:\\Program Files\\DeviceConsole\\device-console-mcp-bridge.exe");
-  const config = state.agent === "Claude Code"
-    ? `claude mcp add device-console -- ${JSON.stringify(bridgeCommand)}`
-    : state.agent === "Codex"
-      ? `codex mcp add device-console -- ${JSON.stringify(bridgeCommand)}`
-      : JSON.stringify({ mcpServers: { "device-console": { command: bridgeCommand, args: [] } } }, null, 2);
+  const handleRendererPreference = async (next: RendererPreference) => {
+    if (rendererSaving || rendererPreference === next) return;
+    setRendererSaving(true);
+    setSettingsFeedback("正在保存下次应用启动模式…");
+    try {
+      const previous = window.localStorage.getItem("slate.native");
+      if (!await setRendererPreference(next)) {
+        if (previous === null) window.localStorage.removeItem("slate.native");
+        else window.localStorage.setItem("slate.native", previous);
+        setSettingsFeedback("未能保存启动模式 · 保留原设置");
+        return;
+      }
+      setRendererPreferenceState(next);
+      setSettingsFeedback("启动模式已保存 · 重启应用后生效");
+    } catch (error) {
+      setSettingsFeedback(`保存启动模式失败 · ${String(error)}`);
+    } finally {
+      setRendererSaving(false);
+    }
+  };
 
   const infoRow = (key: string, value: string) => (
     <div className="dc-row" key={key}>
@@ -309,28 +352,26 @@ export function Inspector({ state, dispatch }: Props) {
 
   const settingsPane = () => (
     <>
+    <h3>当前投屏</h3>
+    <div className="dc-group">
+      {infoRow("渲染器", session?.renderer || "未知")}
+      {infoRow("画质", formatVideoProfile(session?.profile))}
+    </div>
     <div className="dc-group">
       <div className="dc-row">
-        <label htmlFor="dc-renderer">投屏模式</label>
+        <label htmlFor="dc-renderer">下次应用启动模式</label>
         <select
           id="dc-renderer"
-          value={rendererPreference}
-          onChange={event => {
-            const next = event.target.value as RendererPreference;
-            setRendererPreferenceState(next);
-            void setRendererPreference(next);
-            setRendererRestartNotice(true);
-          }}
+          value={rendererPreference ?? ""}
+          disabled={rendererSaving || rendererPreference === null}
+          onChange={event => void handleRendererPreference(event.target.value as RendererPreference)}
         >
+          {rendererPreference === null && <option value="">未知</option>}
           <option value="web">Web 模式（WebCodecs）</option>
           <option value="composition">原生合成（DirectComposition）</option>
         </select>
       </div>
-      {rendererRestartNotice && (
-        <div className="dc-row">
-          <span className="dc-hint">切换后需重启应用生效（合成树只能在启动时建立）</span>
-        </div>
-      )}
+      <div className="dc-row"><span className="dc-hint">仅在应用重启后生效。</span></div>
     </div>
     {state.platform === "windows" && (["physical", "emulator"] as const)
       .filter(scope => visitedScopes.includes(scope) || (scope === videoScope && settingsActive))
@@ -407,25 +448,36 @@ export function Inspector({ state, dispatch }: Props) {
       )}
       {realSerial && (
         <>
-          <h3>设备 · ADB</h3>
-          <div className="dc-group">
+          <h3 id="dc-device-card-title">设备 · ADB</h3>
+          <div className="dc-group" role="group" aria-labelledby="dc-device-card-title">
             {infoRow("序列号", realSerial)}
-            {infoRow("型号", deviceInfo?.model ?? "未读取")}
-            {infoRow("Android", deviceInfo?.release ?? "未读取")}
-            {infoRow("API", deviceInfo?.apiLevel ?? "未读取")}
-            {infoRow("ABI", deviceInfo?.abi ?? "未读取")}
-            {infoRow("密度", deviceInfo?.density ?? "未读取")}
+            {infoRow("ADB 状态", formatAdbState(selectedDeviceState))}
+            {infoRow("型号", deviceInfo?.model ?? "未知")}
+            {infoRow("Android", deviceInfo?.release ?? "未知")}
+            {infoRow("API", deviceInfo?.apiLevel ?? "未知")}
+            {infoRow("ABI", deviceInfo?.abi ?? "未知")}
+            {infoRow("密度", deviceInfo?.density ?? "未知")}
             {infoRow(
               "分辨率",
               deviceInfo?.width && deviceInfo?.height
                 ? `${deviceInfo.width} × ${deviceInfo.height}`
-                : "未读取"
+                : "未知"
             )}
             {infoRow(
               "电量",
-              deviceInfo && deviceInfo.batteryLevel !== null ? `${deviceInfo.batteryLevel}%` : "未读取"
+              deviceInfo?.batteryLevel != null ? `${deviceInfo.batteryLevel}%` : "未知"
             )}
-            {infoRow("方向", deviceInfo?.rotation ?? "未读取")}
+            {infoRow("方向", deviceInfo?.rotation ?? "未知")}
+            {!deviceDetails && infoRow("设备信息", "正在读取…")}
+            {deviceDetails?.error && infoRow("读取设备信息失败", deviceDetails.error)}
+          </div>
+          <h3 id="dc-device-mirror-title">投屏状态</h3>
+          <div className="dc-group" role="group" aria-labelledby="dc-device-mirror-title">
+            {infoRow("会话", session ? mirrorPhases[session.phase] : "未知")}
+            {infoRow("画面", session ? session.frameReady ? "已就绪" : "未就绪" : "未知")}
+            {infoRow("控制", session?.controlReady == null ? "未知" : session.controlReady ? "已就绪" : "未就绪")}
+            {infoRow("渲染器", session?.renderer || "未知")}
+            {session?.error && infoRow("投屏错误", session.error)}
           </div>
           <div className="dc-group">
             <div className="dc-row">
@@ -481,13 +533,15 @@ export function Inspector({ state, dispatch }: Props) {
         </div>
       );
     }
-    if (appsError) {
+    if (appsError && !deviceApps) {
       return (
         <div className="dc-empty">
           <span aria-hidden="true">!</span>
           <span>读取应用列表失败</span>
           <span className="dc-runtime">{appsError}</span>
-          <button type="button" className="dc-small-button" onClick={() => void refreshApps()}>重试</button>
+          <button type="button" className="dc-small-button" disabled={appsLoading} onClick={() => void refreshApps()}>
+            {appsLoading ? "读取中…" : "重试"}
+          </button>
         </div>
       );
     }
@@ -500,21 +554,38 @@ export function Inspector({ state, dispatch }: Props) {
         </div>
       );
     }
+    const query = appQuery.trim().toLowerCase();
+    const filteredApps = query ? deviceApps.filter(app =>
+      app.label?.toLowerCase().includes(query) || app.package.toLowerCase().includes(query)
+    ) : deviceApps;
+    const disabled = appBusy !== null || appsLoading;
     return (
       <>
         <div className="dc-pane-toolbar">
-          <span>第三方应用 · {deviceApps.length} 个</span>
+          <span>第三方应用 · {query ? `${filteredApps.length} / ` : ""}{deviceApps.length} 个</span>
           <button
             type="button"
             className="dc-round"
             aria-label="刷新应用列表"
             title="刷新应用列表"
+            disabled={disabled}
             onClick={() => void refreshApps()}
           >
             <Icon name="rotate" size={14} />
           </button>
         </div>
+        {appsError && <div className="dc-runtime" role="status">刷新失败，仍显示上次读取结果 · {appsError}</div>}
         <div className="dc-group">
+          <div className="dc-row">
+            <label htmlFor="dc-app-search">搜索应用</label>
+            <input
+              id="dc-app-search"
+              type="search"
+              value={appQuery}
+              placeholder="名称或包名"
+              onChange={event => setAppQuery(event.target.value)}
+            />
+          </div>
           <div className="dc-row">
             <label htmlFor="dc-apk-path">安装 APK</label>
             <input
@@ -526,7 +597,7 @@ export function Inspector({ state, dispatch }: Props) {
             <button
               type="button"
               className="dc-small-button"
-              disabled={appBusy !== null || !apkPath.trim()}
+              disabled={disabled || !apkPath.trim()}
               onClick={() => void handleInstall()}
             >{appBusy === "install" ? "安装中…" : "安装"}</button>
           </div>
@@ -537,9 +608,14 @@ export function Inspector({ state, dispatch }: Props) {
             <span>设备没有第三方应用</span>
             <span className="dc-runtime">{realSerial} · 系统应用不计入</span>
           </div>
+        ) : filteredApps.length === 0 ? (
+          <div className="dc-empty">
+            <span>没有匹配的应用</span>
+            <button type="button" className="dc-small-button" onClick={() => setAppQuery("")}>清除搜索</button>
+          </div>
         ) : (
           <div className="dc-app-list">
-            {deviceApps.map(app => {
+            {filteredApps.map(app => {
               const title = app.label?.trim() || app.package.split(".").pop() || app.package;
               return (
                 <div key={app.package} className="dc-app-row">
@@ -552,20 +628,20 @@ export function Inspector({ state, dispatch }: Props) {
                     <button
                       type="button"
                       className="dc-small-button"
-                      disabled={appBusy !== null || !app.launchable}
+                      disabled={disabled || !app.launchable}
                       title={app.launchable ? undefined : "该应用没有可启动的入口"}
                       onClick={() => void handleLaunch(app.package)}
                     >启动</button>
                     <button
                       type="button"
                       className="dc-small-button"
-                      disabled={appBusy !== null}
+                      disabled={disabled}
                       onClick={() => void handleStop(app.package)}
                     >结束</button>
                     <button
                       type="button"
                       className="dc-small-button danger"
-                      disabled={appBusy !== null}
+                      disabled={disabled}
                       onClick={() => void handleUninstall(app.package)}
                     >卸载</button>
                   </span>
@@ -579,21 +655,58 @@ export function Inspector({ state, dispatch }: Props) {
   };
 
   const handleReadLogs = async () => {
-    if (!realSerial || logBusy) {
-      if (!realSerial) feedback("设备日志需要真实设备");
-      return;
-    }
+    if (!realSerial || logBusy || !isCurrentDevice()) return;
     setLogBusy(true);
+    reportDevice("crashes", `正在读取 ${realSerial} 的日志…`);
     try {
-      const view = await readDeviceLogs(realSerial, logFilter, 300);
+      const view = await readDeviceLogs(realSerial, "", 300);
+      if (!isCurrentDevice()) return;
+      if (view.serial !== realSerial) {
+        reportDevice("crashes", "读取日志失败 · 返回设备与当前选择不匹配");
+        return;
+      }
       setLogView(view);
-      feedback(view.crashCount > 0
+      reportDevice("crashes", view.crashCount > 0
         ? `本窗口发现 ${view.crashCount} 条崩溃线索`
         : "本窗口未采集到崩溃线索 · 不代表设备没有崩溃");
     } catch (error) {
-      feedback(`读取日志失败 · ${String(error)}`);
+      reportDevice("crashes", `读取日志失败 · ${String(error)}`);
     } finally {
-      setLogBusy(false);
+      if (isCurrentDevice()) setLogBusy(false);
+    }
+  };
+
+  const logQuery = logFilter.trim().toLowerCase();
+  const logLines = logView?.lines ?? [];
+  const matches = new Set<number>();
+  logLines.forEach((line, index) => {
+    if ((!crashOnly || line.crashSource)
+      && (!logQuery || line.text.toLowerCase().includes(logQuery) || line.crashSource?.toLowerCase().includes(logQuery))) {
+      matches.add(index);
+    }
+  });
+  const hasContext = matches.size > 0 && matches.size < logLines.length;
+  const displayed = new Set(matches);
+  if (logContext && hasContext) {
+    for (const index of matches) {
+      for (let neighbor = Math.max(index - 2, 0); neighbor < Math.min(index + 3, logLines.length); neighbor++) {
+        displayed.add(neighbor);
+      }
+    }
+  }
+  const visibleLogLines = logLines.flatMap((line, index) => displayed.has(index) ? [{ ...line, index }] : []);
+
+  const handleCopyLogs = async () => {
+    if (!logView || !visibleLogLines.length || !isCurrentDevice()) return;
+    const copy = [
+      `设备: ${logView.serial} · ${logView.source} · ${visibleLogLines.length}/${logLines.length} 行${logView.truncated ? " · 已截断" : ""}`,
+      ...visibleLogLines.map(line => `${line.crashSource ? `[${line.crashSource}] ` : ""}${line.text}`)
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(copy);
+      reportDevice("crashes", `已复制 ${visibleLogLines.length} 行日志`);
+    } catch {
+      reportDevice("crashes", "无法写入剪贴板 · 可选中日志文本后手动复制");
     }
   };
 
@@ -621,14 +734,15 @@ export function Inspector({ state, dispatch }: Props) {
           </div>
           <div className="dc-group">
             <div className="dc-row">
-              <label htmlFor="dc-log-filter">过滤标签</label>
+              <label htmlFor="dc-log-filter">搜索日志</label>
               <input
                 id="dc-log-filter"
+                type="search"
                 value={logFilter}
-                placeholder="如 AndroidRuntime，可留空"
-                onChange={event => setLogFilter(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === "Enter" && !logBusy) void handleReadLogs();
+                placeholder="在已读取的日志中搜索"
+                onChange={event => {
+                  setLogFilter(event.target.value);
+                  setLogContext(false);
                 }}
               />
             </div>
@@ -638,7 +752,10 @@ export function Inspector({ state, dispatch }: Props) {
                 id="dc-crash-only"
                 type="checkbox"
                 checked={crashOnly}
-                onChange={event => setCrashOnly(event.target.checked)}
+                onChange={event => {
+                  setCrashOnly(event.target.checked);
+                  setLogContext(false);
+                }}
               />
             </div>
           </div>
@@ -652,22 +769,39 @@ export function Inspector({ state, dispatch }: Props) {
           {logView && (
             <>
               <div className="dc-runtime">
-                {logView.source} · {logView.lines.length} 行 · 崩溃线索 {logView.crashCount}
+                {logView.source} · 显示 {visibleLogLines.length}/{logLines.length} 行 · 崩溃线索 {logView.crashCount}
                 {logView.truncated ? " · 已截断" : ""}
                 {logView.crashCount === 0 ? " · 本窗口未采集到 ≠ 没有崩溃" : ""}
               </div>
-              <div className="dc-log-preview">
-                {logView.lines
-                  .filter(line => !crashOnly || line.crashSource)
-                  .map((line, index) => (
-                    <div key={index} className={`dc-log-row${line.crashSource ? " crash" : ""}`} title={line.text}>
+              <div className="dc-inspector-log-actions">
+                <button
+                  type="button"
+                  className="dc-small-button"
+                  aria-pressed={logContext && hasContext}
+                  title="显示每条匹配日志前后各两行"
+                  disabled={!hasContext}
+                  onClick={() => setLogContext(!logContext)}
+                >{logContext && hasContext ? "隐藏上下文" : "显示上下文"}</button>
+                <button
+                  type="button"
+                  className="dc-small-button"
+                  disabled={visibleLogLines.length === 0}
+                  onClick={() => void handleCopyLogs()}
+                >复制当前日志</button>
+              </div>
+              {visibleLogLines.length ? (
+                <div className="dc-log-preview" role="region" aria-label="日志内容" tabIndex={0}>
+                  {visibleLogLines.map(line => (
+                    <div key={line.index} className={`dc-log-row${line.crashSource ? " crash" : ""}`} title={line.text}>
                       {line.crashSource && <strong>{line.crashSource} </strong>}{line.text}
                     </div>
                   ))}
-                {crashOnly && logView.crashCount === 0 && (
-                  <div className="dc-log-row">本窗口没有崩溃线索</div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="dc-empty">
+                  <span>{logLines.length === 0 ? "本窗口未读取到日志" : "没有匹配的日志"}</span>
+                </div>
+              )}
             </>
           )}
         </>
@@ -861,160 +995,12 @@ export function Inspector({ state, dispatch }: Props) {
     );
   };
 
-  const copyConfig = () => {
-    const writer = navigator.clipboard?.writeText;
-    if (writer) {
-      writer(config).then(
-        () => feedback(bridge?.exists ? "已复制配置 · 含真实 bridge 路径" : "已复制配置 · 请确认 bridge 路径"),
-        () => feedback("请选中配置文本后复制")
-      );
-    } else {
-      feedback("请选中配置文本后复制");
-    }
-  };
-
   const mcpPane = () => (
     <>
-      <div className="dc-group">
-        <div className="dc-row">
-          <span>
-            <strong className="dc-icon-label"><Icon name="mcp" size={13} />MCP Server</strong>
-            <small className="dc-runtime">{state.mcpEnabled ? "本地 MCP 已启用 · Agent 可经 bridge 调用工具" : "已关闭 · 所有 IPC 工具调用被拒绝"}</small>
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={state.mcpEnabled}
-            className={`dc-switch${state.mcpEnabled ? " on" : ""}`}
-            onClick={() => {
-              const next = !state.mcpEnabled;
-              dispatch({ type: "mcp", value: next });
-              void writeMcpEnabled(next);
-            }}
-          >
-            <span className="dc-switch-knob" />
-            <span className="dc-switch-label">{state.mcpEnabled ? "开" : "关"}</span>
-          </button>
-        </div>
-      </div>
-      <h3>MCP 功能</h3>
-      <div className="dc-group">
-        <div className="dc-row">
-          <span>
-            <strong>审批开关</strong>
-            <small className="dc-runtime">开＝风险审批 · 关＝全不审批（信任模式）</small>
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={approvalEnabled}
-            className={`dc-switch${approvalEnabled ? " on" : ""}`}
-            onClick={() => {
-              const next = !approvalEnabled;
-              setApprovalEnabledState(next);
-              void setApprovalEnabled(next).catch(() => {});
-            }}
-          >
-            <span className="dc-switch-knob" />
-            <span className="dc-switch-label">{approvalEnabled ? "开" : "关"}</span>
-          </button>
-        </div>
-        <div className="dc-row">
-          <span>
-            <strong>{tools ? `${tools.tools.length} 个工具` : "工具清单"}</strong>
-            <small className="dc-runtime">Manifest v{tools?.version ?? "—"} · slate_ 前缀</small>
-          </span>
-          <button type="button" className="dc-small-button" onClick={() => setToolsOpen(true)}>查看全部</button>
-        </div>
-        <div className="dc-row">
-          <span>
-            <strong>导出诊断</strong>
-            <small className="dc-runtime">脱敏快照 · 仅在你点击时生成 · 无遥测</small>
-          </span>
-          <button
-            type="button"
-            className="dc-small-button"
-            onClick={() => {
-              void exportDiagnostics()
-                .then(view => feedback(`诊断已导出 · ${view.bytes}B · 脱敏 ${view.redactions} 处 · ${view.path}`))
-                .catch(error => feedback(`导出失败 · ${String(error)}`));
-            }}
-          >
-            导出
-          </button>
-        </div>
-        {approvals.length > 0 && (
-          <div>
-            <div className="dc-activity-title"><span>待审批（{approvals.length}）</span></div>
-            {approvals.map(request => (
-              <div key={request.requestId} className="dc-row">
-                <span>
-                  <strong>{request.tool}</strong>
-                  <small className="dc-runtime"> · {request.scope} · {request.device || "未知设备"} · {request.argumentDigest.slice(0, 12)} · 至 {new Date(request.expiresAt * 1000).toLocaleTimeString()}</small>
-                </span>
-                <span className="dc-app-actions">
-                  <button type="button" className="dc-small-button primary" onClick={() => void approveRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>批准</button>
-                  <button type="button" className="dc-small-button danger" onClick={() => void denyRequest(request.requestId).then(() => pendingApprovals().then(setApprovals))}>拒绝</button>
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      {toolsOpen && (
-        <div className="dc-modal" role="dialog" aria-modal="true" onClick={() => setToolsOpen(false)}>
-          <div className="dc-modal-card" onClick={event => event.stopPropagation()}>
-            <div className="dc-modal-head">
-              <span>MCP 工具（{tools?.tools.length ?? 0}）</span>
-              <button type="button" className="dc-small-button" onClick={() => setToolsOpen(false)}>关闭</button>
-            </div>
-            <div className="dc-modal-body">
-              {tools
-                ? tools.tools.map(tool => (
-                    <div key={tool.name} className="dc-tool-item">
-                      <div className="dc-tool-head">
-                        <span className="dc-tool-name">{tool.name}</span>
-                        <span className="dc-tool-scope">{tool.scope}</span>
-                      </div>
-                      <div className="dc-tool-desc">{tool.description}</div>
-                    </div>
-                  ))
-                : <div className="dc-runtime">未获取 · 预览环境未运行 Tauri 命令</div>}
-            </div>
-          </div>
-        </div>
-      )}
-      <h3>连接 Agent</h3>
-      <div className="dc-group">
-        <div className="dc-agent-tabs">
-          {(["Claude Code", "Codex", "手动配置"] as AgentKind[]).map(agent => (
-            <button key={agent} type="button" aria-pressed={state.agent === agent} onClick={() => dispatch({ type: "agent", value: agent })}>{agent}</button>
-          ))}
-        </div>
-        <pre><code>{config}</code></pre>
-        <div className="dc-runtime dc-bridge-hint">
-          {bridge
-            ? bridge.exists
-              ? `bridge：${bridge.path}`
-              : `bridge 未找到：${bridge.path} · 需先构建 device-console-mcp-bridge`
-            : "bridge 路径读取中…（预览环境显示占位路径）"}
-        </div>
-        <div className="dc-runtime dc-bridge-hint">
-          {state.agent === "Claude Code"
-            ? "终端执行上面一行即可注册；项目级配置见「手动配置」标签页"
-            : state.agent === "Codex"
-              ? state.platform === "mac"
-                ? "终端执行上面一行即写入用户级 config.toml；手动合并见 ~/.codex/config.toml，重启 Codex 生效"
-                : "终端执行上面一行即写入用户级 config.toml；手动合并见 %USERPROFILE%\\.codex\\config.toml，重启 Codex 生效"
-              : "合并到 Agent 的 mcpServers；使用期间保持 Device Console 运行"}
-        </div>
-        <div className="dc-config-foot">
-          <span>添加到 {state.agent} 配置</span>
-          <button type="button" className="dc-small-button" onClick={copyConfig}>复制</button>
-        </div>
-      </div>
+      <McpPanel active={mcpActive} selectedSerial={realSerial} agent={state.agent}
+        onAgentChange={value => dispatch({ type: "agent", value })} onFeedback={setMcpFeedback} status={mcpStatus} />
       <div className="dc-activity-title">
-        <span>活动</span>
+        <span>本次工作区活动</span>
         <button type="button" onClick={() => dispatch({ type: "clear-events" })}>清除</button>
       </div>
       <div className="dc-group">
@@ -1037,25 +1023,34 @@ export function Inspector({ state, dispatch }: Props) {
     projects: projectsPane,
     mcp: mcpPane
   };
+  const notice = state.tab === "settings" ? settingsFeedback
+    : state.tab === "mcp" ? mcpFeedback : localFeedback?.[state.tab];
 
   return (
     <aside className="dc-inspector" aria-label="设备 Inspector">
       <div className="dc-tabs-wrap">
         <div className="dc-tabs" role="tablist" aria-label="Inspector 页面">
-          {TABS.map(tab => (
+          {TABS.map((tab, index) => (
             <button
               key={tab.id}
               id={`inspector-tab-${tab.id}`}
+              ref={node => { tabNodes.current[tab.id] = node; }}
               className="dc-tab"
               type="button"
               role="tab"
               aria-selected={state.tab === tab.id}
               aria-controls={`pane-${tab.id}`}
-              aria-label={tab.label}
-              title={tab.label}
+              tabIndex={(state.tab === tab.id || state.tab === "projects" && index === 0) ? 0 : -1}
+              title={tabLabels[tab.id] ?? tab.label}
+              aria-label={tab.id === "mcp" && pendingMcp > 0 ? `MCP · ${pendingMcp} 个待审批` : undefined}
               onClick={() => dispatch({ type: "tab", value: tab.id })}
+              onKeyDown={event => onTabKeyDown(event, index)}
             >
-              <Icon name={tab.icon} />
+              <Icon name={tab.icon} size={16} />
+              <span>{tabLabels[tab.id] ?? tab.label}</span>
+              {tab.id === "mcp" && pendingMcp > 0 && (
+                <span className="dc-tab-badge" aria-hidden="true">{pendingMcp > 99 ? "99+" : pendingMcp}</span>
+              )}
             </button>
           ))}
         </div>
@@ -1065,16 +1060,26 @@ export function Inspector({ state, dispatch }: Props) {
         <section
           key={tab.id}
           id={`pane-${tab.id}`}
+          ref={node => { paneNodes.current[tab.id] = node; }}
           className="dc-pane"
           role="tabpanel"
           aria-labelledby={`inspector-tab-${tab.id}`}
           hidden={!visible || state.tab !== tab.id}
+          tabIndex={0}
+          onScroll={event => {
+            if (visible && state.tab === tab.id) scrollPositions[tab.id] = event.currentTarget.scrollTop;
+          }}
         >
           {(visible && state.tab === tab.id || tab.id === "settings" && visitedScopes.length > 0)
             ? panes[tab.id]()
             : null}
         </section>
       ))}
+      {visible && (
+        <div className="dc-inspector-feedback" role="status" aria-live="polite" aria-atomic="true">
+          {notice}
+        </div>
+      )}
     </aside>
   );
 }

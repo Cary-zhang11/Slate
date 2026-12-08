@@ -1,0 +1,41 @@
+.dc-mcp-panel .dc-row > span {
+  min-width: 0;
+}
+
+.dc-mcp-panel .dc-row > span:first-child small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dc-mcp-panel .dc-row > button {
+  flex-shrink: 0;
+}
+
+.dc-mcp-path {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.dc-mcp-result:not(:empty),
+.dc-mcp-tools {
+  padding: 8px 12px;
+}
+
+.dc-mcp-tools summary {
+  cursor: pointer;
+}
+
+.dc-mcp-cards {
+  display: grid;
+  padding: 10px;
+  gap: 8px;
+}
+
+.dc-mcp-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--dc-line, currentColor);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}

@@ -561,6 +561,7 @@ pub struct NativeStreamView {
     pub width: u32,
     pub height: u32,
     pub web_binary: bool,
+    pub(crate) profile: VideoProfile,
 }
 
 #[derive(Debug, Serialize)]
@@ -3094,11 +3095,12 @@ fn start_native_scrcpy(
         .local_addr()
         .map_err(|error| format!("local_addr failed: {error}"))?
         .port();
+    let profile = effective_video_profile(&app, Some(&serial));
     let session = Arc::new(NativeStreamHandle::new(
         request_id.unwrap_or_else(|| format!("diagnostic:{scid}")),
         scid.clone(),
         serial.clone(),
-        effective_video_profile(&app, Some(&serial)),
+        profile,
     ));
     let stream_session = session.clone();
     let presenter = state.presenter.clone();
@@ -3149,6 +3151,7 @@ fn start_native_scrcpy(
         width: 0,
         height: 0,
         web_binary,
+        profile,
     })
 }
 

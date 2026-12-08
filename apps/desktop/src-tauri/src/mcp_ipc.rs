@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
 use device_console_mcp_bridge::ipc::{
-    generate_token, write_endpoint, IpcEndpoint, IpcRequest, IpcResponse, IPC_VERSION,
+    generate_token, read_endpoint, write_endpoint, IpcEndpoint, IpcRequest, IpcResponse, IPC_VERSION,
 };
 use serde_json::json;
 use tauri::Manager;
@@ -45,6 +45,9 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
 /// is rejected with a readable reason — the bridge stays spawnable so hosts
 /// get a proper error instead of a connection timeout.
 static MCP_ENABLED: AtomicBool = AtomicBool::new(true);
+const MCP_DISABLED: &str = "MCP is disabled in Device Console (toggle it in the MCP pane)";
+const SELF_TEST_TOOL: &str = "__slate_desktop_self_test";
+const SELF_TEST_ACK: &str = "\"slate-ipc-ok\"";
 
 pub fn mcp_enabled() -> bool {
     MCP_ENABLED.load(Ordering::Relaxed)
@@ -63,9 +66,7 @@ fn execute_tool(
     data_dir: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
     if !mcp_enabled() {
-        return Err(
-            "MCP is disabled in Device Console (toggle it in the MCP pane)".to_string(),
-        );
+        return Err(MCP_DISABLED.to_string());
     }
     // The MCP host sends the external `slate_` name; dispatch on the internal name.
     let tool = internal_name(tool);
@@ -124,7 +125,7 @@ fn execute_tool(
             let before = probe_display(&chosen).ok();
             // The PNG comes from Android screencap, not the live (possibly
             // resized) mirror. Don't retry the same ADB command under a new path.
-            let view = capture_screenshot_to(data_dir, &chosen, false)?;
+            let view = capture_screenshot_to(data_dir, &chosen)?;
             let coordinate_space = before
                 .filter(|geometry| geometry.size == (view.width, view.height))
                 .filter(|geometry| probe_display(&chosen).as_ref().is_ok_and(|after| after == geometry))
@@ -263,6 +264,7 @@ fn execute_tool(
         | "set_setting" | "set_appearance" => {
             let scope = "device.write";
             let device = serial()?;
+            // Exact matching key for policy only; never log or return it to the WebView.
             let digest = format!("{tool}:{device}:{}", arguments);
             let service = app.state::<CommandServiceState>();
             match service.decide_mcp(tool, scope, &device, &digest)? {
@@ -1061,6 +1063,241 @@ mod coverage_tests {
     }
 }
 
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum IpcCheck {
+    Passed,
+    Disabled,
+    Failed,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ScreenshotCheck {
+    Passed,
+    Failed,
+    NoTarget,
+    Skipped,
+}
+
+#[derive(serde::Serialize)]
+pub struct McpSelfTest {
+    ipc: IpcCheck,
+    screenshot: ScreenshotCheck,
+}
+
+async fn run_self_test<Probe: std::future::Future<Output = bool>>(
+    target: Option<&str>,
+    ipc: IpcCheck,
+    check_screenshot: impl FnOnce(String) -> Probe,
+) -> McpSelfTest {
+    let screenshot = match (ipc == IpcCheck::Passed, target.filter(|s| !s.trim().is_empty())) {
+        (false, _) => ScreenshotCheck::Skipped,
+        (true, None) => ScreenshotCheck::NoTarget,
+        (true, Some(target)) => {
+            if check_screenshot(target.to_string()).await { ScreenshotCheck::Passed }
+            else { ScreenshotCheck::Failed }
+        }
+    };
+    McpSelfTest { ipc, screenshot }
+}
+
+async fn self_test_ipc(dir: &std::path::Path) -> Result<IpcResponse, String> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let dir = dir.to_path_buf();
+    let IpcEndpoint { path, token, .. } = tauri::async_runtime::spawn_blocking(move || read_endpoint(&dir))
+        .await.map_err(|error| error.to_string())??;
+    #[cfg(windows)]
+    let mut stream = tokio::net::windows::named_pipe::ClientOptions::new()
+        .open(path).map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    let mut stream = tokio::net::UnixStream::connect(path).await.map_err(|e| e.to_string())?;
+    let mut line = serde_json::to_vec(&IpcRequest {
+        token, tool: SELF_TEST_TOOL.into(), arguments: "{}".into(),
+    }).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    stream.write_all(&line).await.map_err(|e| e.to_string())?;
+    line.clear();
+    BufReader::new(stream.take(4096)).read_until(b'\n', &mut line).await.map_err(|e| e.to_string())?;
+    if line.last() != Some(&b'\n') {
+        return Err("missing IPC response line".into());
+    }
+    serde_json::from_slice(&line).map_err(|e| e.to_string())
+}
+
+async fn self_test_screenshot(target: String, deadline: tokio::time::Instant) -> bool {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+    use crate::screenshot::{validate_png, MAX_PNG_BYTES};
+    if tokio::time::Instant::now() >= deadline {
+        return false;
+    }
+    let mut command = crate::app_control::adb_command();
+    command.args(["-s", &target, "exec-out", "screencap", "-p"])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let Ok(mut child) = tokio::process::Command::from(command).kill_on_drop(true).spawn() else { return false };
+    let output = tokio::time::timeout_at(deadline, async {
+        let mut bytes = Vec::new();
+        child.stdout.take()?.take(MAX_PNG_BYTES as u64 + 1).read_to_end(&mut bytes).await.ok()?;
+        if bytes.len() > MAX_PNG_BYTES || !child.wait().await.ok()?.success() {
+            return None;
+        }
+        Some(bytes)
+    }).await;
+    let Ok(Some(bytes)) = output else {
+        // Kill only the child owned by this probe; never touch the ADB server.
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return false;
+    };
+    let check = tauri::async_runtime::spawn_blocking(move || validate_png(&bytes).is_some());
+    matches!(tokio::time::timeout_at(deadline, check).await, Ok(Ok(true)))
+}
+
+/// Check the installed app's real IPC endpoint using the bridge's client
+/// protocol. The optional target read stays in memory; no artifact, clipboard,
+/// device selection, input, or approval is changed by this command.
+#[tauri::command]
+pub async fn device_console_mcp_self_test(
+    app: tauri::AppHandle,
+    serial: Option<String>,
+) -> Result<McpSelfTest, &'static str> {
+    use std::time::Duration;
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    const TIMEOUT: Duration = Duration::from_secs(8);
+
+    let dir = app_data_dir(&app).map_err(|_| "ipc directory unavailable")?;
+    if RUNNING.swap(true, Ordering::AcqRel) {
+        return Err("self-test already running");
+    }
+    struct ResetOnExit;
+    impl Drop for ResetOnExit {
+        fn drop(&mut self) {
+            RUNNING.store(false, Ordering::Release);
+        }
+    }
+    let _reset = ResetOnExit;
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    let ipc = match tokio::time::timeout_at(deadline, self_test_ipc(&dir)).await {
+        Ok(Ok(response)) if response.ok && response.payload == SELF_TEST_ACK => IpcCheck::Passed,
+        Ok(Ok(response)) if !response.ok && response.payload == MCP_DISABLED => IpcCheck::Disabled,
+        _ => IpcCheck::Failed,
+    };
+    Ok(run_self_test(serial.as_deref(), ipc, |target| self_test_screenshot(target, deadline)).await)
+}
+
+fn handle_ipc_request(
+    line: &str,
+    token: &str,
+    enabled: bool,
+    dispatch: impl FnOnce(&str, &serde_json::Value) -> Result<serde_json::Value, String>,
+) -> IpcResponse {
+    let response = match serde_json::from_str::<IpcRequest>(line.trim()) {
+        Ok(request) if request.token != token => Err("IPC token rejected".to_string()),
+        Ok(request) if request.tool == SELF_TEST_TOOL => {
+            if enabled { Ok(SELF_TEST_ACK.to_string()) } else { Err(MCP_DISABLED.to_string()) }
+        }
+        Ok(request) => {
+            let args = serde_json::from_str(&request.arguments).unwrap_or_else(|_| json!({}));
+            dispatch(&request.tool, &args).map(|payload| payload.to_string())
+        }
+        Err(error) => Err(format!("invalid IPC request: {error}")),
+    };
+    match response {
+        Ok(payload) => IpcResponse { ok: true, payload },
+        Err(payload) => IpcResponse { ok: false, payload },
+    }
+}
+
+#[cfg(test)]
+mod mcp_self_test_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn mcp_probe_uses_local_pipe_and_can_timeout_then_retry() {
+        use std::time::Duration;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        use tokio::net::windows::named_pipe::ServerOptions;
+        use tokio::time::timeout;
+
+        let token = generate_token();
+        let dir = std::env::temp_dir().join(format!("slate-self-test-{token}"));
+        let path = format!(r"\\.\pipe\slate-self-test-{token}");
+        write_endpoint(&dir, &IpcEndpoint {
+            version: IPC_VERSION, transport: "named-pipe".to_string(), path: path.clone(), token: token.clone(),
+        }).unwrap();
+        tauri::async_runtime::block_on(async {
+            let stalled = ServerOptions::new().create(&path).unwrap();
+            let result = timeout(Duration::from_millis(100), self_test_ipc(&dir)).await;
+            assert!(result.is_err());
+            // Cancellation closed the blocked client. A fresh server can
+            // serve the next probe using the same endpoint and token.
+            let _ = stalled.disconnect();
+            drop(stalled);
+            let server = ServerOptions::new().create(&path).unwrap();
+            let responder = tauri::async_runtime::spawn(async move {
+                server.connect().await.unwrap();
+                let mut stream = tokio::io::BufReader::new(server);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                let reply = handle_ipc_request(&line, &token, true, |_, _| panic!("probe was dispatched"));
+                let reply = format!("{}\n", serde_json::to_string(&reply).unwrap());
+                stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                // Keep the endpoint open until the client reads its reply.
+                line.clear();
+                stream.read_line(&mut line).await.unwrap();
+            });
+            let response = timeout(Duration::from_secs(3), self_test_ipc(&dir)).await.unwrap().unwrap();
+            assert!(response.ok);
+            assert_eq!(response.payload, SELF_TEST_ACK);
+            timeout(Duration::from_secs(3), responder).await.unwrap().unwrap();
+        });
+        std::fs::remove_file(dir.join("mcp-ipc.json")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn mcp_probe_skips_screenshot_when_ipc_fails_or_target_is_missing() {
+        let disconnected = tauri::async_runtime::block_on(run_self_test(Some("explicit-target"), IpcCheck::Failed, |_| async {
+            panic!("do not touch the target if the IPC probe fails");
+        }));
+        assert_eq!(disconnected.screenshot, ScreenshotCheck::Skipped);
+        let no_target = tauri::async_runtime::block_on(run_self_test(None, IpcCheck::Passed, |_| async {
+            panic!("do not fall back to an Agent or implicit target");
+        }));
+        assert_eq!(no_target.screenshot, ScreenshotCheck::NoTarget);
+    }
+
+    #[test]
+    fn mcp_probe_only_checks_the_explicit_target_and_returns_no_data() {
+        let result = tauri::async_runtime::block_on(run_self_test(Some("private-serial"), IpcCheck::Passed, |target| async move {
+            assert_eq!(target, "private-serial");
+            false
+        }));
+        assert_eq!(serde_json::to_value(result).unwrap(), json!({
+            "ipc": "passed", "screenshot": "failed"
+        }));
+    }
+
+    #[test]
+    fn mcp_probe_and_untrusted_ipc_do_not_count_as_agent_requests() {
+        let request = |token: &str, tool: &str| serde_json::to_string(&IpcRequest {
+            token: token.into(), tool: tool.into(), arguments: "{}".into(),
+        }).unwrap();
+        let mut activity = 0;
+        let mut dispatch = |_: &str, _: &serde_json::Value| -> Result<serde_json::Value, String> {
+            activity += 1;
+            Ok(json!({}))
+        };
+        assert!(!handle_ipc_request(&request("bad", "slate_list_devices"), "good", true, &mut dispatch).ok);
+        assert!(handle_ipc_request(&request("good", SELF_TEST_TOOL), "good", true, &mut dispatch).ok);
+        assert!(!handle_ipc_request(&request("good", SELF_TEST_TOOL), "good", false, &mut dispatch).ok);
+        assert!(handle_ipc_request(&request("good", "slate_list_devices"), "good", true, &mut dispatch).ok);
+        assert_eq!(activity, 1);
+    }
+}
+
 fn handle_client<S: std::io::Read + std::io::Write>(
     app: &tauri::AppHandle,
     stream: S,
@@ -1072,30 +1309,10 @@ fn handle_client<S: std::io::Read + std::io::Write>(
     if reader.read_line(&mut line).is_err() {
         return;
     }
-    let response: IpcResponse = match serde_json::from_str::<IpcRequest>(line.trim()) {
-        Ok(request) if request.token == token => {
-            let args: serde_json::Value = serde_json::from_str(&request.arguments)
-                .unwrap_or_else(|_| json!({}));
-            match execute_tool(app, &request.tool, &args, data_dir) {
-                Ok(payload) => IpcResponse {
-                    ok: true,
-                    payload: payload.to_string(),
-                },
-                Err(message) => IpcResponse {
-                    ok: false,
-                    payload: message,
-                },
-            }
-        }
-        Ok(_) => IpcResponse {
-            ok: false,
-            payload: "IPC token rejected".to_string(),
-        },
-        Err(error) => IpcResponse {
-            ok: false,
-            payload: format!("invalid IPC request: {error}"),
-        },
-    };
+    let response = handle_ipc_request(&line, token, mcp_enabled(), |tool, args| {
+        app.state::<CommandServiceState>().record_agent_request();
+        execute_tool(app, tool, args, data_dir)
+    });
     let mut stream = reader.into_inner();
     let payload = match serde_json::to_string(&response) {
         Ok(value) => value,
@@ -1148,7 +1365,7 @@ pub fn start_mcp_ipc(app: &tauri::AppHandle) -> Result<JoinHandle<()>, String> {
 #[cfg(windows)]
 fn serve_named_pipe(app: &tauri::AppHandle, path: &str, token: &str, data_dir: &std::path::Path) {
     use std::os::windows::io::FromRawHandle;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE,
@@ -1177,7 +1394,9 @@ fn serve_named_pipe(app: &tauri::AppHandle, path: &str, token: &str, data_dir: &
             continue;
         }
         let connected = unsafe { ConnectNamedPipe(handle, std::ptr::null_mut()) };
-        if connected != 0 {
+        // A client can connect after CreateNamedPipeW but before the blocking
+        // ConnectNamedPipe call; Windows reports that successful race as 535.
+        if connected != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED {
             let mut file = unsafe {
                 std::fs::File::from_raw_handle(handle as isize as *mut std::ffi::c_void)
             };

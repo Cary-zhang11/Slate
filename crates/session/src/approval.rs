@@ -51,6 +51,7 @@ pub struct ApprovalPolicy {
     enabled: bool,
     always_allowed: Vec<String>,
     requests: BTreeMap<String, ApprovalRequest>,
+    next_request: u64,
     /// Approved lease token -> (device, digest, expiry). Single-use and bound
     /// to the device the human approved.
     grants: BTreeMap<String, Grant>,
@@ -71,6 +72,7 @@ impl Default for ApprovalPolicy {
             enabled: false,
             always_allowed: Vec::new(),
             requests: BTreeMap::new(),
+            next_request: 0,
             grants: BTreeMap::new(),
             deny: Vec::new(),
         }
@@ -145,10 +147,13 @@ impl ApprovalPolicy {
                 expires_at: request.expires_at,
             };
         }
-        let request_id = format!(
-            "req-{:016x}",
-            (now << 32) ^ (self.requests.len() as u64 + 1)
-        );
+        // Never recycle an ID while the desktop is running. A stale UI card
+        // must not authorize a different request after a queue removal.
+        let Some(sequence) = self.next_request.checked_add(1) else {
+            return ApprovalDecision::Unsupported;
+        };
+        self.next_request = sequence;
+        let request_id = format!("req-{now:016x}-{sequence:016x}");
         self.requests.insert(
             request_id.clone(),
             ApprovalRequest {
@@ -217,6 +222,30 @@ impl ApprovalPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_card_cannot_approve_another_request_in_the_same_second() {
+        let mut policy = ApprovalPolicy::default();
+        policy.set_enabled(true);
+        let enqueue = |policy: &mut ApprovalPolicy, digest: &str| {
+            match policy.decide("install_app", "device.write", "device-A", digest, 120, 50) {
+                ApprovalDecision::Pending { request_id, .. } => request_id,
+                other => panic!("expected pending, got {other:?}"),
+            }
+        };
+        let first = enqueue(&mut policy, "first");
+        let second = enqueue(&mut policy, "second");
+        policy.approve(&first, 50).unwrap();
+        let third = enqueue(&mut policy, "third");
+        assert_ne!(second, third);
+        assert!(policy.approve(&first, 50).is_err());
+        policy.approve(&second, 50).unwrap();
+        assert_eq!(enqueue(&mut policy, "third"), third);
+        assert!(matches!(
+            policy.decide("install_app", "device.write", "device-A", "second", 120, 50),
+            ApprovalDecision::Approved { .. }
+        ));
+    }
 
     #[test]
     fn allowlist_skips_approval() {

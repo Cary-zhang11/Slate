@@ -1,6 +1,8 @@
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use serde::Serialize;
+use tauri::{Emitter, Manager};
 
 use device_console_domain::identity::SessionId;
 use device_console_session::approval::{ApprovalDecision, ApprovalPolicy, ApprovalRequest};
@@ -10,6 +12,7 @@ use device_console_session::permission::CallerGrant;
 
 const CONTROL_LEASE_SECONDS: u64 = 15 * 60;
 const GUI_HOLDER: &str = "gui";
+const MCP_STATUS_EVENT: &str = "device-console://mcp-status";
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
@@ -27,6 +30,82 @@ pub struct ControlStatus {
     now: u64,
 }
 
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpStatus {
+    revision: u64,
+    pending_revision: u64,
+    pending_count: usize,
+    mcp_enabled: bool,
+    approval_enabled: bool,
+    last_agent_request_at: Option<u64>,
+}
+
+#[derive(Default)]
+struct McpApproval {
+    policy: ApprovalPolicy,
+    status: McpStatus,
+    pending_ids: Vec<String>,
+    next_expiry: Option<u64>,
+}
+
+impl McpApproval {
+    fn status(&mut self, now: u64) -> McpStatus {
+        let pending = self.policy.pending(now);
+        self.next_expiry = pending.iter().map(|request| request.expires_at).min();
+        let ids: Vec<_> = pending.into_iter().map(|request| request.request_id).collect();
+        if self.pending_ids != ids {
+            self.status.pending_count = ids.len();
+            self.pending_ids = ids;
+            self.status.pending_revision += 1;
+            self.status.revision += 1;
+        }
+        let mcp_enabled = crate::mcp_ipc::mcp_enabled();
+        let approval_enabled = self.policy.enabled();
+        if self.status.mcp_enabled != mcp_enabled || self.status.approval_enabled != approval_enabled {
+            self.status.revision += 1;
+            self.status.mcp_enabled = mcp_enabled;
+            self.status.approval_enabled = approval_enabled;
+        }
+        self.status.clone()
+    }
+}
+
+/// This is the only approval representation serialized to the WebView. The
+/// exact binding (including the legacy argument digest) never leaves policy.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalCard {
+    request_id: String,
+    tool: &'static str,
+    scope: &'static str,
+    summary: &'static str,
+    expires_at: u64,
+    matches_selection: Option<bool>,
+}
+
+impl ApprovalCard {
+    fn new(request: ApprovalRequest, selected_serial: Option<&str>) -> Self {
+        let (tool, summary) = match request.tool.as_str() {
+            "install_app" => ("slate_install_app", "安装应用 · APK 路径已隐藏"),
+            "uninstall_app" => ("slate_uninstall_app", "卸载应用 · 包名已隐藏，可能删除应用数据"),
+            "open_url" => ("slate_open_url", "打开网页 · 地址已隐藏"),
+            "open_settings" => ("slate_open_settings", "打开设备设置"),
+            "set_setting" => ("slate_set_setting", "更改设备设置 · 设置项和值已隐藏"),
+            "set_appearance" => ("slate_set_appearance", "更改设备外观 · 参数已隐藏"),
+            _ => ("MCP", "请求执行风险操作 · 参数已隐藏"),
+        };
+        Self {
+            request_id: request.request_id,
+            tool,
+            scope: "device.write",
+            summary,
+            expires_at: request.expires_at,
+            matches_selection: selected_serial.map(|serial| serial == request.device),
+        }
+    }
+}
+
 /// Product-side command service state.
 ///
 /// Stage 02 delivers an automated-testable session library (`device-console-session`);
@@ -40,7 +119,8 @@ pub struct CommandServiceState {
     lease: Mutex<Option<ControlLease>>,
     /// MCP approval policy. Read tools are allowlisted; mutating tools require
     /// a pending human decision bound to the exact argument digest.
-    approval: Mutex<ApprovalPolicy>,
+    approval: Mutex<McpApproval>,
+    mcp_changed: Condvar,
 }
 
 impl CommandServiceState {
@@ -80,33 +160,66 @@ impl CommandServiceState {
         digest: &str,
     ) -> Result<ApprovalDecision, String> {
         let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        Ok(approval.decide(tool, scope, device, digest, 120, now_secs()))
+        let decision = approval.policy.decide(tool, scope, device, digest, 120, now_secs());
+        if matches!(decision, ApprovalDecision::Pending { .. }) {
+            self.mcp_changed.notify_one();
+        }
+        Ok(decision)
     }
 
-    pub fn pending_approvals(&self) -> Result<Vec<ApprovalRequest>, String> {
+    pub fn pending_approvals(&self, selected_serial: Option<&str>) -> Result<Vec<ApprovalCard>, String> {
         let approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        Ok(approval.pending(now_secs()))
+        Ok(approval.policy.pending(now_secs()).into_iter()
+            .map(|request| ApprovalCard::new(request, selected_serial)).collect())
     }
 
-    pub fn approve_request(&self, request_id: &str) -> Result<String, String> {
+    pub fn approve_request(&self, request_id: &str) -> Result<(), String> {
         let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        approval.approve(request_id, now_secs()).map_err(|e| e.to_string())
+        let result = approval.policy.approve(request_id, now_secs()).map(drop);
+        self.mcp_changed.notify_one();
+        result.map_err(str::to_string)
     }
 
     pub fn deny_request(&self, request_id: &str) -> Result<(), String> {
         let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        approval.deny(request_id).map_err(|e| e.to_string())
+        let result = approval.policy.deny(request_id);
+        self.mcp_changed.notify_one();
+        result.map_err(str::to_string)
     }
 
     pub fn approval_enabled(&self) -> Result<bool, String> {
         let approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        Ok(approval.enabled())
+        Ok(approval.policy.enabled())
     }
 
     pub fn set_approval_enabled(&self, enabled: bool) -> Result<(), String> {
         let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
-        approval.set_enabled(enabled);
+        approval.policy.set_enabled(enabled);
+        self.mcp_changed.notify_one();
         Ok(())
+    }
+
+    pub fn notify_mcp_switch_changed(&self) {
+        if let Ok(_guard) = self.approval.lock() {
+            self.mcp_changed.notify_one();
+        }
+    }
+
+    pub fn record_agent_request(&self) {
+        if let Ok(mut approval) = self.approval.lock() {
+            let now = now_secs();
+            // Coalesce frequent gestures: the UI only displays seconds.
+            if approval.status.last_agent_request_at != Some(now) {
+                approval.status.last_agent_request_at = Some(now);
+                approval.status.revision += 1;
+                self.mcp_changed.notify_one();
+            }
+        }
+    }
+
+    fn mcp_status(&self) -> Result<McpStatus, String> {
+        let mut approval = self.approval.lock().map_err(|_| "approval mutex poisoned")?;
+        Ok(approval.status(now_secs()))
     }
 
     fn snapshot(&self) -> ControlStatus {
@@ -183,7 +296,8 @@ impl Default for CommandServiceState {
             service: Mutex::new(service),
             session: SessionId::new("default").expect("static session id"),
             lease: Mutex::new(None),
-            approval: Mutex::new(approval),
+            approval: Mutex::new(McpApproval { policy: approval, ..Default::default() }),
+            mcp_changed: Condvar::new(),
         }
     }
 }
@@ -249,15 +363,54 @@ pub fn device_console_invoke_command(
 #[tauri::command]
 pub fn device_console_pending_approvals(
     state: tauri::State<'_, CommandServiceState>,
-) -> Result<Vec<ApprovalRequest>, String> {
-    state.pending_approvals()
+    selected_serial: Option<String>,
+) -> Result<Vec<ApprovalCard>, String> {
+    state.pending_approvals(selected_serial.as_deref())
+}
+
+#[tauri::command]
+pub fn device_console_mcp_status(
+    state: tauri::State<'_, CommandServiceState>,
+) -> Result<McpStatus, String> {
+    state.mcp_status()
+}
+
+/// One process-lifetime emitter: sleep until state changes or the next request
+/// expires. Neither a hidden webview nor an idle desktop polls the queue.
+pub fn start_mcp_status_emitter(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let state = app.state::<CommandServiceState>();
+        let mut last_revision = None;
+        let Ok(mut approval) = state.approval.lock() else { return };
+        loop {
+            let now = now_secs();
+            let status = approval.status(now);
+            if last_revision != Some(status.revision) {
+                last_revision = Some(status.revision);
+                drop(approval);
+                let _ = app.emit(MCP_STATUS_EVENT, status);
+                let Ok(next) = state.approval.lock() else { return };
+                approval = next;
+                continue;
+            }
+            let next = match approval.next_expiry {
+                Some(expiry) => state.mcp_changed
+                    .wait_timeout(approval, Duration::from_secs(expiry.saturating_sub(now)))
+                    .map(|(approval, _)| approval)
+                    .ok(),
+                None => state.mcp_changed.wait(approval).ok(),
+            };
+            let Some(next) = next else { return };
+            approval = next;
+        }
+    });
 }
 
 #[tauri::command]
 pub fn device_console_approve_request(
     state: tauri::State<'_, CommandServiceState>,
     request_id: String,
-) -> Result<String, String> {
+) -> Result<(), String> {
     state.approve_request(&request_id)
 }
 
@@ -290,6 +443,50 @@ pub fn device_console_set_approval_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_approval_view_redacts_private_fields_without_changing_exact_binding() {
+        let state = CommandServiceState::default();
+        state.set_approval_enabled(true).unwrap();
+        let ApprovalDecision::Pending { request_id, .. } = state
+            .decide_mcp("open_url", "device.write", "private-serial", "private-url-with-token")
+            .unwrap()
+        else {
+            panic!("risky request must remain pending");
+        };
+        assert_eq!(state.mcp_status().unwrap().pending_count, 1);
+        let view = serde_json::to_value(&state.pending_approvals(Some("different-device")).unwrap()).unwrap();
+        assert_eq!(view[0]["matchesSelection"], false);
+        let card = view[0].as_object().unwrap();
+        assert_eq!(card.len(), 6);
+        assert_eq!(card["tool"], "slate_open_url");
+        assert_eq!(card["summary"], "打开网页 · 地址已隐藏");
+        assert!(!view.to_string().contains("private-"));
+        state.approve_request(&request_id).unwrap();
+        assert_eq!(state.mcp_status().unwrap().pending_count, 0);
+        assert!(matches!(
+            state.decide_mcp("open_url", "device.write", "private-serial", "private-url-with-token").unwrap(),
+            ApprovalDecision::Approved { .. }
+        ));
+        assert!(matches!(
+            state.decide_mcp("open_url", "device.write", "private-serial", "private-url-with-token").unwrap(),
+            ApprovalDecision::Pending { .. }
+        ));
+    }
+
+    #[test]
+    fn mcp_status_tracks_queue_membership_and_expires_without_reads_of_approval_details() {
+        let mut mcp = McpApproval::default();
+        mcp.policy.set_enabled(true);
+        assert_eq!(mcp.status(1).pending_count, 0);
+        mcp.policy.decide("open_url", "device.write", "private-serial", "secret", 3, 1);
+        let pending = mcp.status(1);
+        assert_eq!(pending.pending_count, 1);
+        let expired = mcp.status(4);
+        assert_eq!(expired.pending_count, 0);
+        assert!(expired.pending_revision > pending.pending_revision);
+        assert!(expired.revision > pending.revision);
+    }
 
     #[test]
     fn default_state_registers_standard_commands() {

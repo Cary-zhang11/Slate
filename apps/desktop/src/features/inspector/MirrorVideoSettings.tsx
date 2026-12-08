@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { Icon } from "../../components/Icon";
-import { getVideoProfile, saveVideoProfile, type VideoProfile, type VideoProfileScope } from "../../hooks/useMedia";
+import { getVideoProfile, saveVideoProfile, type VideoProfile, type VideoProfileScope, type VideoProfileView } from "../../hooks/useMedia";
 
 type VideoField = {
   key: keyof VideoProfile;
@@ -42,6 +42,12 @@ type Draft = Record<keyof VideoProfile, string>;
 const toDraft = ({ maxSize, maxFps, bitRate }: VideoProfile): Draft => ({
   maxSize: String(maxSize), maxFps: String(maxFps), bitRate: String(bitRate / 1_000_000)
 });
+
+export function formatVideoProfile(profile: VideoProfile | null | undefined): string {
+  if (!profile) return "未知";
+  const { maxSize, maxFps, bitRate } = profile;
+  return `${maxSize === 0 ? "长边不限" : `${maxSize} px`} · ${maxFps === 0 ? "帧率不限" : `${maxFps} FPS`} · ${bitRate / 1_000_000} Mbps`;
+}
 
 // Match the Rust profile limits. Check Mbps before rounding it to bits per second.
 function isValidDraftValue(field: VideoField, raw: string): boolean {
@@ -137,7 +143,7 @@ export function MirrorVideoSettings({ scope, active, selected }: {
   active: boolean;
   selected: boolean;
 }) {
-  const [saved, setSaved] = useState<Draft | null>(null);
+  const [nextProfile, setNextProfile] = useState<VideoProfileView | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [activeHelp, setHelp] = useState<ActiveHelp>(null);
   const [busy, setBusy] = useState(false);
@@ -153,9 +159,8 @@ export function MirrorVideoSettings({ scope, active, selected }: {
     let cancelled = false;
     void getVideoProfile(scope).then(profile => {
       if (cancelled) return;
-      const initial = toDraft(profile);
-      setSaved(profile.persisted ? initial : null);
-      setDraft(initial);
+      setNextProfile(profile);
+      setDraft(toDraft(profile));
       setWarning(profile.warning ?? "");
     }, reason => {
       if (!cancelled) setError(`读取画质设置失败：${String(reason)}`);
@@ -163,6 +168,7 @@ export function MirrorVideoSettings({ scope, active, selected }: {
     return () => { cancelled = true; };
   }, [scope]);
 
+  const saved = nextProfile?.persisted ? toDraft(nextProfile) : null;
   const changed = draft !== null && (saved === null || fields.some(({ key }) => draft[key] !== saved[key]));
   const entries = draft ? fields.map(field => ({
     field,
@@ -181,9 +187,8 @@ export function MirrorVideoSettings({ scope, active, selected }: {
     setBusy(true);
     try {
       await saveVideoProfile(scope, profile);
-      const next = toDraft(profile);
-      setSaved(next);
-      setDraft(next);
+      setNextProfile({ ...profile, persisted: true });
+      setDraft(toDraft(profile));
       setWarning("");
       setNotice("已保存，下次启动投屏时生效。");
     } catch (reason) {
@@ -239,6 +244,12 @@ export function MirrorVideoSettings({ scope, active, selected }: {
             </div>
           );
         })}
+        <div className="dc-row">
+          <span>下次投屏画质</span>
+          <span className="dc-value">
+            {formatVideoProfile(nextProfile)}{nextProfile && !nextProfile.persisted ? (warning ? "（备用值）" : "（默认）") : ""}
+          </span>
+        </div>
         {draft && (
           <div className="dc-row">
             <span className="dc-hint">长边或帧率填 0 为不限。</span>

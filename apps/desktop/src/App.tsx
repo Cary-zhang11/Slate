@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { DeviceList } from "./features/devices/DeviceList";
 import { Inspector } from "./features/inspector/Inspector";
 import { MirrorPanel } from "./features/mirror/MirrorPanel";
+import type { MirrorWorkspaceStatus } from "./features/mirror/workspaceStatus";
+import { readWorkspacePreferences, WORKSPACE_PREFERENCES_KEY } from "./workspacePreferences";
 import { readAppStatus, type AppStatus } from "./hooks/useAppStatus";
 import { consoleReducer, initialState, type ConsoleAction, type ConsoleState } from "./consoleState";
 import { readDeviceInfo, type DiscoveredDeviceView } from "./hooks/useDevices";
@@ -80,12 +82,20 @@ const toggleMaximizeFromTitlebar = (event: MouseEvent<HTMLElement>) => {
 };
 
 export default function App() {
-  const [state, dispatch] = useReducer(consoleReducer, initialState);
+  const [preferences] = useState(() => {
+    try { return readWorkspacePreferences(window.localStorage); } catch { return {}; }
+  });
+  const [state, dispatch] = useReducer(consoleReducer, preferences, ({ sidebarWidth: _width, ...layout }) => ({
+    ...initialState, ...layout
+  }));
   const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredDeviceView[]>([]);
   const [status, setStatus] = useState<AppStatus>(FALLBACK_STATUS);
   // 启动提示只在读状态时显示，不以固定延时阻塞已就绪的界面。
   const [booting, setBooting] = useState(true);
-  const [sidebarWidth, setSidebarWidth] = useState<number | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(preferences.sidebarWidth ?? null);
+  const [mirrorStatus, setMirrorStatus] = useState<MirrorWorkspaceStatus | undefined>();
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const toggleDiagnostics = useCallback(() => setDiagnosticsOpen(open => !open), []);
   const [videoOnly, setVideoOnly] = useState<VideoOnlyCapture | null>(null);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureError, setCaptureError] = useState("");
@@ -99,6 +109,19 @@ export default function App() {
   const [systemDark, setSystemDark] = useState(
     () => window.matchMedia("(prefers-color-scheme: dark)").matches
   );
+
+  useEffect(() => {
+    // Resize can emit continuously; persist once layout has settled.
+    const save = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(WORKSPACE_PREFERENCES_KEY, JSON.stringify({
+          viewMode: state.viewMode, tab: state.tab, sideHidden: state.sideHidden,
+          inspectorHidden: state.inspectorHidden, compactRailHidden: state.compactRailHidden, sidebarWidth
+        }));
+      } catch { /* unavailable storage does not affect the workspace */ }
+    }, 180);
+    return () => window.clearTimeout(save);
+  }, [state.viewMode, state.tab, state.sideHidden, state.inspectorHidden, state.compactRailHidden, sidebarWidth]);
 
   // 跟随系统：监听系统深浅色切换。
   useEffect(() => {
@@ -220,7 +243,7 @@ export default function App() {
       const previous = capturePreviousFocus.current;
       capturePreviousFocus.current = null;
       const focusTarget = previous && previous !== document.body && previous.isConnected
-        && previous.getClientRects().length > 0
+        && !previous.matches(":disabled") && previous.getClientRects().length > 0
         ? previous : document.querySelector<HTMLElement>(".dc-view-toggle:not(:disabled)");
       focusTarget?.focus({ preventScroll: true });
     }
@@ -458,8 +481,10 @@ export default function App() {
         <DeviceList state={state} dispatch={dispatch} onResizeStart={handleResizeStart}
           onDevicesChange={setDiscoveredDevices} />
         <MirrorPanel state={state} dispatch={dispatch} videoOnly={videoOnly !== null}
-          liveMirrorSupported={status.liveMirrorSupported} />
-        <Inspector state={state} dispatch={dispatch} />
+          liveMirrorSupported={status.liveMirrorSupported} onWorkspaceStatus={setMirrorStatus}
+          diagnosticsOpen={diagnosticsOpen} onToggleDiagnostics={toggleDiagnostics} />
+        <Inspector state={state} dispatch={dispatch} mirrorStatus={mirrorStatus}
+          selectedDeviceState={discoveredDevices.find(device => device.serial === state.selectedSerial)?.state} />
       </div>
 
       <div className="dc-feedback">
