@@ -1425,6 +1425,8 @@ export function MirrorPanel({ state, dispatch, videoOnly, liveMirrorSupported, o
                   </>
                 ) : videoStats && (
                   <>
+                    {videoStats.decoderPath === "gpu-d3d11" && "原生 D3D11 解码 · "}
+                    {videoStats.decoderPath === "cpu-nv12" && "原生 NV12 上传 · "}
                     帧距 p95 {videoStats.renderFrameIntervalP95Ms.toFixed(1)}ms
                     {" · "}解码 {(videoStats.nativeDecodeWorkP95Ms ?? 0).toFixed(1)}ms
                     {" · "}提交呈现 {(videoStats.nativePresentWorkP95Ms ?? 0).toFixed(1)}ms

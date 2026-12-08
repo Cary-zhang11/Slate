@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use crate::video_packet_queue::{self, Limits as VideoQueueLimits, Packet as PacketMessage};
 use crate::video_profile::{effective_video_profile, VideoProfile};
 use device_console_host_windows::d3d11_presenter::D3d11Presenter;
+use device_console_host_windows::gpu_video::VideoCom;
 use device_console_host_windows::h264_decoder::{DecodedFrame, H264Decoder};
 use device_console_host_windows::presenter::{PresenterKind, VideoPresenter};
 use device_console_host_windows::scrcpy_control::{
@@ -499,6 +500,9 @@ pub struct NativeVideoStats {
     pub host_video_queue_p95_ms: f64,
     pub native_decode_work_p95_ms: f64,
     pub native_present_work_p95_ms: f64,
+    /// Path of the last submitted native frame; absent before first frame and in Web mode.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoder_path: Option<&'static str>,
     pub control_queue_p95_ms: f64,
     pub control_job_p95_ms: f64,
     /// 本统计窗口内每秒读到的包数，用于和 JS 侧 `包/秒` 对照判断是否有积压。
@@ -536,6 +540,106 @@ impl RecentMillis {
             .map(|mut samples| samples.drain(..).collect::<Vec<_>>())
             .unwrap_or_default();
         p95_of(&mut samples)
+    }
+}
+
+const NATIVE_CPU_NV12: &str = "cpu-nv12";
+const NATIVE_GPU_D3D11: &str = "gpu-d3d11";
+
+#[derive(Default)]
+struct NativePresentation {
+    frames: AtomicU64,
+    intervals: RecentMillis,
+    state: Mutex<NativePresentationState>,
+}
+
+#[derive(Default)]
+struct NativePresentationState {
+    first_frame_at: Option<Instant>,
+    last_frame_at: Option<Instant>,
+    stable_reported: bool,
+    decoder_path: Option<&'static str>,
+}
+
+impl NativePresentation {
+    fn decoder_path(&self) -> Option<&'static str> {
+        self.state.lock().ok().and_then(|state| state.decoder_path)
+    }
+
+    fn record(&self, app: &AppHandle, session: &NativeStreamHandle, path: &'static str) {
+        let now = Instant::now();
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        let (event, changed) = {
+            let Ok(mut state) = self.state.lock() else { return };
+            if let Some(previous) = state.last_frame_at.replace(now) {
+                self.intervals.record(now.duration_since(previous));
+            }
+            let changed = state.decoder_path.replace(path) != Some(path);
+            let event = if let Some(first) = state.first_frame_at {
+                // Match WebCodecs: require another submitted frame after the grace period.
+                if !state.stable_reported && now.duration_since(first) >= Duration::from_secs(8) {
+                    state.stable_reported = true;
+                    Some("native-video-playback-stable")
+                } else {
+                    None
+                }
+            } else {
+                state.first_frame_at = Some(now);
+                Some("native-video-first-frame")
+            };
+            (event, changed)
+        };
+        if changed {
+            diag_log(&format!("NATIVE presented decoder_path={path}"));
+        }
+        if let Some(event) = event.filter(|_| !session.is_cancelled()) {
+            // Don't open the transparent hole until a frame has been submitted.
+            if event == "native-video-first-frame" {
+                session.native_frame_presented.store(true, Ordering::Release);
+            }
+            let _ = app.emit(event, session.id.clone());
+        }
+    }
+}
+
+#[derive(Default)]
+struct GpuVideoRecovery {
+    header: Option<Vec<u8>>,
+    waiting_for_key: bool,
+    active_wait: Option<(Instant, Instant)>,
+}
+
+impl GpuVideoRecovery {
+    fn remember_header(&mut self, header: &[u8]) {
+        self.header = Some(header.to_vec());
+    }
+
+    fn header(&self) -> Option<&[u8]> {
+        self.header.as_deref()
+    }
+
+    fn wait_for_key(&mut self) {
+        self.waiting_for_key = true;
+        self.active_wait = None;
+    }
+
+    fn accepts_packet(&mut self, key: bool, queued_at: Instant) -> Result<bool, &'static str> {
+        if key {
+            self.waiting_for_key = false;
+            self.active_wait = None;
+        }
+        if !self.waiting_for_key {
+            return Ok(true);
+        }
+        // Match queue recovery: only time out while fresh deltas keep arriving.
+        let start = self.active_wait
+            .filter(|&(_, last)| queued_at.saturating_duration_since(last) < video_packet_queue::MEDIA_IDLE)
+            .map_or(queued_at, |(start, _)| start);
+        self.active_wait = Some((start, queued_at));
+        if queued_at.saturating_duration_since(start) >= video_packet_queue::MAX_ACTIVE_RECOVERY {
+            return Err("continuous video input without a CPU fallback keyframe");
+        }
+        Ok(false)
     }
 }
 
@@ -1997,12 +2101,13 @@ fn run_native_stream(
     let mut last_read_at: Option<Instant> = None;
     let mut window_reads: u64 = 0;
     // 原生渲染管线：解码与呈递移出 socket 读循环。读循环只把包推进有界
-    // 队列；解码线程解每一包（保住 H.264 参考链），呈递线程只画最新帧。
+    // 队列；默认解码线程保住 H.264 参考链，独立呈递线程只画最新 CPU 帧。
+    // 实验 GPU 路径在解码线程内提交 DXGI sample，避免经 COM 跨线程传递。
     // 否则 Present 的 vsync 阻塞 + CPU NV12→BGRA 转换会拖住 socket 读取，
     // 形成 TCP 背压，延迟单调增长（可感的"越用越卡"），每帧纹理分配抖动
     // 还会顶死 server。
     let decoded_frames = Arc::new(AtomicU64::new(0));
-    let presented_frames = Arc::new(AtomicU64::new(0));
+    let native_presentation = Arc::new(NativePresentation::default());
     // 最新帧槽：seq 单调递增；呈递线程条件等待新帧，100ms 超时轮询退出信号。
     let latest_frame: Arc<(Mutex<Option<(u64, DecodedFrame)>>, Condvar)> =
         Arc::new((Mutex::new(None), Condvar::new()));
@@ -2043,7 +2148,6 @@ fn run_native_stream(
         }
     }
     let _close_control_first = CloseControlFirst(session);
-    let render_intervals = Arc::new(RecentMillis::default());
     let queue_delays = Arc::new(RecentMillis::default());
     let decode_work = Arc::new(RecentMillis::default());
     let present_work = Arc::new(RecentMillis::default());
@@ -2051,17 +2155,13 @@ fn run_native_stream(
         let present_latest = latest_frame.clone();
         let present_presenter = presenter.clone();
         let present_session = session.clone();
-        let present_intervals = render_intervals.clone();
+        let cpu_presentation = native_presentation.clone();
         let present_cost = present_work.clone();
         let present_stop = pipeline_stop.clone();
         let present_fatal = pipeline_fatal.clone();
-        let present_presented = presented_frames.clone();
         let present_app = app.clone();
         pipeline.presenter.0 = Some(thread::spawn(move || {
-            let mut last_frame_at = None;
             let mut last_seq = 0u64;
-            let mut first_frame_at: Option<Instant> = None;
-            let mut stable_reported = false;
             loop {
                 let frame = {
                     let (lock, cvar) = &*present_latest;
@@ -2107,33 +2207,7 @@ fn run_native_stream(
                 };
                 present_cost.record(started.elapsed());
                 match result {
-                    Ok(()) => {
-                        let now = Instant::now();
-                        if let Some(previous) = last_frame_at.replace(now) {
-                            present_intervals.record(now.duration_since(previous));
-                        }
-                        present_presented.fetch_add(1, Ordering::Relaxed);
-                        // 第一帧进了交换链才打开页面透明洞：此前洞后面是桌面，
-                        // 启动瞬间会闪出终端/桌面内容。
-                        if !present_session.is_cancelled() {
-                            if let Some(first) = first_frame_at {
-                                // Match WebCodecs: require another successful
-                                // present after the grace period, not a timer.
-                                if !stable_reported && now.duration_since(first) >= Duration::from_secs(8) {
-                                    stable_reported = true;
-                                    let _ = present_app.emit(
-                                        "native-video-playback-stable",
-                                        present_session.id.clone(),
-                                    );
-                                }
-                            } else {
-                                first_frame_at = Some(now);
-                                present_session.native_frame_presented.store(true, Ordering::Release);
-                                let _ = present_app
-                                    .emit("native-video-first-frame", present_session.id.clone());
-                            }
-                        }
-                    }
+                    Ok(()) => cpu_presentation.record(&present_app, &present_session, NATIVE_CPU_NV12),
                     Err(error) => {
                         present_session.control.close();
                         diag_log(&format!("PRESENT failed: {error}"));
@@ -2152,14 +2226,78 @@ fn run_native_stream(
         let delays = queue_delays.clone();
         let decode_cost = decode_work.clone();
         let decode_session = session.clone();
+        let gpu_presenter = presenter.clone();
+        let gpu_presentation = native_presentation.clone();
+        let gpu_present_cost = present_work.clone();
+        let gpu_app = app.clone();
         pipeline.consumer.0 = Some(thread::spawn(move || {
+            // App windows may come and go. Obtain the device actually used by
+            // the presenter, not a second adapter from an independent factory.
+            let com = if std::env::var("SLATE_NATIVE_GPU_DECODE").as_deref() == Ok("1") {
+                match VideoCom::enter() {
+                    Ok(guard) => Some(guard),
+                    Err(error) => {
+                        diag_log(&format!("NATIVE GPU unavailable; using CPU: {error}"));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let mut gpu = if com.is_some() {
+                let setup = (|| {
+                    let slot = gpu_presenter.lock().map_err(|_| "presenter lock failed")?;
+                    slot.as_ref().and_then(|active| active.gpu_decode_device())
+                        .ok_or("native presenter has no D3D11 device")
+                })();
+                match setup {
+                    Ok(device) => Some(device),
+                    Err(error) => {
+                        diag_log(&format!("NATIVE GPU unavailable; using CPU: {error}"));
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            // Declared after the COM guard so MF objects are released first on every exit.
             let mut decoder: Option<H264Decoder> = None;
+            let mut recovery = GpuVideoRecovery::default();
             let mut seq = 0u64;
+            let fail_cpu_pipeline = |error| {
+                decode_session.control.close();
+                if let Ok(mut fatal) = decode_fatal.lock() {
+                    *fatal = Some(error);
+                }
+            };
             while let Some(message) = packet_rx.recv() {
                 if decode_session.is_cancelled() || decode_stop.load(Ordering::Relaxed) {
                     break;
                 }
                 if message.config {
+                    if let Some(device) = gpu.as_ref() {
+                        recovery.remember_header(&message.data);
+                        let result = match decoder.as_mut() {
+                            Some(active) => active.restart_from_header(&message.data),
+                            None => H264Decoder::new_gpu(width, height, &message.data, device)
+                                .map(|value| decoder = Some(value)),
+                        };
+                        match result {
+                            Ok(()) => continue,
+                            Err(error) => {
+                                if let Err(removed) = unsafe { device.GetDeviceRemovedReason() } {
+                                    fail_cpu_pipeline(format!("native D3D11 device lost: {removed}"));
+                                    return;
+                                }
+                                diag_log(&format!("NATIVE GPU decoder setup failed; using CPU: {error}"));
+                                decoder = None;
+                                gpu = None;
+                                recovery.wait_for_key();
+                            }
+                        }
+                    } else if recovery.header().is_some() {
+                        recovery.remember_header(&message.data);
+                    }
                     // Initial/config change/overload all start a clean reference chain.
                     let result = if let Some(active) = decoder.as_mut() {
                         active.restart_from_header(&message.data)
@@ -2168,13 +2306,75 @@ fn run_native_stream(
                             .map(|value| decoder = Some(value))
                     };
                     if let Err(error) = result {
-                        decode_session.control.close();
-                        if let Ok(mut fatal) = decode_fatal.lock() {
-                            *fatal = Some(format!("native decoder setup failed: {error}"));
-                        }
+                        fail_cpu_pipeline(format!("native decoder setup failed: {error}"));
                         return;
                     }
                     continue;
+                }
+                if let Some(device) = gpu.as_ref() {
+                    let Some(active) = decoder.as_mut() else { continue };
+                    delays.record(message.queued_at.elapsed());
+                    let started = Instant::now();
+                    let decoded = active.decode_surface(&message.data);
+                    decode_cost.record(started.elapsed());
+                    let result = match decoded {
+                        Ok(Some(frame)) => {
+                            decode_decoded.fetch_add(1, Ordering::Relaxed);
+                            let started = Instant::now();
+                            let present = match gpu_presenter.lock() {
+                                Ok(mut slot) => {
+                                    if decode_session.is_cancelled() || decode_stop.load(Ordering::Relaxed) {
+                                        return;
+                                    }
+                                    if let Some(active) = slot.as_mut() {
+                                        active.present_gpu_nv12(&frame)
+                                    } else {
+                                        continue;
+                                    }
+                                }
+                                Err(_) => Err("presenter lock failed".into()),
+                            };
+                            gpu_present_cost.record(started.elapsed());
+                            present.map(|submitted| {
+                                if submitted {
+                                    gpu_presentation.record(&gpu_app, &decode_session, NATIVE_GPU_D3D11);
+                                }
+                            })
+                        }
+                        Ok(None) => Ok(()),
+                        Err(error) => Err(error),
+                    };
+                    match result {
+                        Ok(()) => continue,
+                        Err(error) => {
+                            if let Err(removed) = unsafe { device.GetDeviceRemovedReason() } {
+                                fail_cpu_pipeline(format!("native D3D11 device lost: {removed}"));
+                                return;
+                            }
+                            diag_log(&format!("NATIVE GPU video failed; waiting for a keyframe to use CPU: {error}"));
+                            decoder = None;
+                            gpu = None;
+                            recovery.wait_for_key();
+                        }
+                    }
+                }
+                match recovery.accepts_packet(message.key, message.queued_at) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        fail_cpu_pipeline(error.to_string());
+                        return;
+                    }
+                }
+                if decoder.is_none() {
+                    let Some(header) = recovery.header() else { continue };
+                    match H264Decoder::new(width, height, header) {
+                        Ok(active) => decoder = Some(active),
+                        Err(error) => {
+                            fail_cpu_pipeline(format!("native CPU fallback setup failed: {error}"));
+                            return;
+                        }
+                    }
                 }
                 let Some(active) = decoder.as_mut() else {
                     continue;
@@ -2195,10 +2395,7 @@ fn run_native_stream(
                     }
                     Ok(None) => {}
                     Err(error) => {
-                        decode_session.control.close();
-                        if let Ok(mut fatal) = decode_fatal.lock() {
-                            *fatal = Some(format!("native decode failed: {error}"));
-                        }
+                        fail_cpu_pipeline(format!("native decode failed: {error}"));
                         return;
                     }
                 }
@@ -2261,7 +2458,7 @@ fn run_native_stream(
                       read_p95_ms: f64,
                       emit_avg_ms: f64,
                       read_per_sec: f64| {
-        let render_frame_interval_p95_ms = render_intervals.take_p95();
+        let render_frame_interval_p95_ms = native_presentation.intervals.take_p95();
         let host_queue_resyncs = packet_tx.resyncs();
         let host_video_queue_p95_ms = if session.web_reader.get().is_some() {
             session.web_queue_delay.take_p95()
@@ -2279,6 +2476,7 @@ fn run_native_stream(
         }
         let native_decode_work_p95_ms = decode_work.take_p95();
         let native_present_work_p95_ms = present_work.take_p95();
+        let decoder_path = native_presentation.decoder_path();
         let (mut queue_samples, mut job_samples) = session.control.take_timing();
         let control_queue_p95_ms = p95_of(&mut queue_samples);
         let control_job_p95_ms = p95_of(&mut job_samples);
@@ -2303,15 +2501,17 @@ fn run_native_stream(
                 host_video_queue_p95_ms,
                 native_decode_work_p95_ms,
                 native_present_work_p95_ms,
+                decoder_path,
                 control_queue_p95_ms,
                 control_job_p95_ms,
                 read_per_sec,
             },
         );
         diag_log(&format!(
-            "STATS packets={packets} decoded={} presented={} host_resync={host_queue_resyncs} read_p95={read_p95_ms:.1}ms emit_avg={emit_avg_ms:.1}ms host_queue_p95={host_video_queue_p95_ms:.1}ms decode_p95={native_decode_work_p95_ms:.1}ms present_p95={native_present_work_p95_ms:.1}ms render_interval_p95={render_frame_interval_p95_ms:.1}ms ui_lock_p95={ui_presenter_lock_wait_p95_ms:.1}ms control_queue_p95={control_queue_p95_ms:.1}ms control_job_p95={control_job_p95_ms:.1}ms reads/s={read_per_sec:.1}",
+            "STATS packets={packets} decoded={} presented={} decoder_path={path} host_resync={host_queue_resyncs} read_p95={read_p95_ms:.1}ms emit_avg={emit_avg_ms:.1}ms host_queue_p95={host_video_queue_p95_ms:.1}ms decode_p95={native_decode_work_p95_ms:.1}ms present_p95={native_present_work_p95_ms:.1}ms render_interval_p95={render_frame_interval_p95_ms:.1}ms ui_lock_p95={ui_presenter_lock_wait_p95_ms:.1}ms control_queue_p95={control_queue_p95_ms:.1}ms control_job_p95={control_job_p95_ms:.1}ms reads/s={read_per_sec:.1}",
             decoded_frames.load(Ordering::Relaxed),
-            presented_frames.load(Ordering::Relaxed)
+            native_presentation.frames.load(Ordering::Relaxed),
+            path = decoder_path.unwrap_or("-"),
         ));
     };
 
@@ -4272,6 +4472,38 @@ mod tests {
     }
 
     #[test]
+    fn gpu_fallback_waits_for_a_fresh_key_and_keeps_the_latest_header() {
+        let mut recovery = GpuVideoRecovery::default();
+        let now = Instant::now();
+        recovery.remember_header(&[1, 2]);
+        assert_eq!(recovery.accepts_packet(false, now), Ok(true));
+        recovery.wait_for_key();
+        assert_eq!(recovery.accepts_packet(false, now), Ok(false));
+        recovery.remember_header(&[3, 4]);
+        assert_eq!(recovery.accepts_packet(false, now), Ok(false));
+        assert_eq!(recovery.accepts_packet(true, now), Ok(true));
+        assert_eq!(recovery.header().unwrap(), &[3, 4]);
+        assert_eq!(recovery.accepts_packet(false, now), Ok(true));
+    }
+
+    #[test]
+    fn gpu_fallback_does_not_let_active_delta_input_freeze_forever() {
+        let mut recovery = GpuVideoRecovery::default();
+        recovery.wait_for_key();
+        let now = Instant::now();
+        let resume = now + Duration::from_secs(60);
+        assert_eq!(recovery.accepts_packet(false, now), Ok(false));
+        assert_eq!(recovery.accepts_packet(false, resume), Ok(false));
+        for delta_ms in (300..12_000).step_by(300) {
+            assert_eq!(
+                recovery.accepts_packet(false, resume + Duration::from_millis(delta_ms)),
+                Ok(false)
+            );
+        }
+        assert!(recovery.accepts_packet(false, resume + Duration::from_secs(12)).is_err());
+    }
+
+    #[test]
     fn stats_use_the_frontend_json_field_names() {
         let stats = NativeVideoStats {
             id: NativeSessionId {
@@ -4296,6 +4528,7 @@ mod tests {
             host_video_queue_p95_ms: 8.0,
             native_decode_work_p95_ms: 9.0,
             native_present_work_p95_ms: 10.0,
+            decoder_path: Some(NATIVE_GPU_D3D11),
             control_queue_p95_ms: 11.0,
             control_job_p95_ms: 12.0,
         };
@@ -4304,6 +4537,7 @@ mod tests {
         assert_eq!(json["scid"], "01234567");
         assert_eq!(json["queueFull"], 2);
         assert_eq!(json["hostQueueResyncs"], 7);
+        assert_eq!(json["decoderPath"], "gpu-d3d11");
         for (name, expected) in [
             ("readP95Ms", 1.0),
             ("emitAvgMs", 2.0),

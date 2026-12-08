@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 
+use crate::gpu_video::{GpuNv12Frame, Nv12Blitter};
 use crate::presenter::{Nv12Color, Nv12Frame, PresenterKind};
 
 use windows::core::{Interface as _, PCSTR};
@@ -24,7 +25,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIAdapter, IDXGIFactory2, IDXGIOutput, IDXGISwapChain,
-    IDXGISwapChain1, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT, DXGI_SCALING_STRETCH,
+    IDXGISwapChain1, DXGI_CREATE_FACTORY_FLAGS, DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT,
+    DXGI_PRESENT_DO_NOT_WAIT, DXGI_SCALING_STRETCH,
     DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FULLSCREEN_DESC,
     DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
@@ -49,6 +51,7 @@ pub struct D3d11Presenter {
     y_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
     uv_plane: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
     plane_size: (u32, u32),
+    gpu_blitter: Option<Nv12Blitter>,
     /// 合成路径的目标显示矩形（客户区物理像素）。缓冲尺寸 = 视频帧尺寸，
     /// 由 visual 缩放变换映射到这里。
     display_rect: Option<(i32, i32, u32, u32)>,
@@ -147,6 +150,7 @@ impl D3d11Presenter {
             y_plane: None,
             uv_plane: None,
             plane_size: (0, 0),
+            gpu_blitter: None,
             display_rect: None,
         })
     }
@@ -480,6 +484,29 @@ impl crate::presenter::VideoPresenter for D3d11Presenter {
 
     fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String> {
         D3d11Presenter::present_nv12(self, frame)
+    }
+
+    fn gpu_decode_device(&self) -> Option<ID3D11Device> {
+        Some(self.device.clone())
+    }
+
+    fn present_gpu_nv12(&mut self, frame: &GpuNv12Frame) -> Result<bool, String> {
+        let (width, height) = frame.size();
+        if self.kind == PresenterKind::Composition && (self.width, self.height) != (width, height) {
+            self.resize_buffers(width, height)?;
+            self.apply_display_transform()?;
+            composition_shared::commit()?;
+        }
+        let output = unsafe { self.swap_chain.GetBuffer::<ID3D11Texture2D>(0) }
+            .map_err(|error| format!("get GPU swap chain buffer: {error}"))?;
+        Nv12Blitter::blit(&mut self.gpu_blitter, &self.device, &self.context, &output, frame)?;
+        // Decode and present share an MTA worker. Never wait on DXGI's present
+        // queue here: drop only this decoded output, not compressed reference packets.
+        let result = unsafe { self.swap_chain.Present(0, DXGI_PRESENT_DO_NOT_WAIT) };
+        if result == DXGI_ERROR_WAS_STILL_DRAWING {
+            return Ok(false);
+        }
+        result.ok().map(|()| true).map_err(|error| format!("GPU NV12 Present failed: {error}"))
     }
 
     fn attach(&mut self) -> Result<(), String> {

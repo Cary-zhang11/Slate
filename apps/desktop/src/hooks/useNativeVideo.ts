@@ -41,6 +41,7 @@ export interface NativeVideoStats {
   hostVideoQueueP95Ms: number;
   nativeDecodeWorkP95Ms: number;
   nativePresentWorkP95Ms: number;
+  decoderPath?: "cpu-nv12" | "gpu-d3d11";
   controlQueueP95Ms: number;
   controlJobP95Ms: number;
   /** Rust 侧本窗口每秒读包数，与前端 packetsPerSec 对照可判断 IPC 积压 */

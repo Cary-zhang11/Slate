@@ -80,6 +80,15 @@ pub trait VideoPresenter: Send {
     fn kind(&self) -> PresenterKind;
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String>;
     fn present_nv12(&mut self, frame: Nv12Frame<'_>) -> Result<(), String>;
+    #[cfg(target_os = "windows")]
+    fn gpu_decode_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
+        None
+    }
+    #[cfg(target_os = "windows")]
+    /// Returns false when the swap chain is busy and this decoded frame was skipped.
+    fn present_gpu_nv12(&mut self, _frame: &crate::gpu_video::GpuNv12Frame) -> Result<bool, String> {
+        Err("presenter does not accept D3D11 decoder surfaces".into())
+    }
 
     /// 把呈现内容挂到宿主（合成模式：`SetContent` 交换链到视频 visual）。
     /// popup 的绑定在窗口创建时完成，默认空实现。

@@ -1,6 +1,8 @@
 #[cfg(target_os = "windows")]
 pub mod d3d11_presenter;
 #[cfg(target_os = "windows")]
+pub mod gpu_video;
+#[cfg(target_os = "windows")]
 pub mod h264_decoder;
 pub mod presenter;
 pub mod readiness;

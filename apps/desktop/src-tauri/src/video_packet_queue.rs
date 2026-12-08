@@ -89,10 +89,10 @@ pub(crate) fn channel(limits: Limits) -> (Sender, Receiver) {
     (Sender(queue.clone()), Receiver(queue))
 }
 
-const MEDIA_IDLE: Duration = Duration::from_millis(500);
+pub(crate) const MEDIA_IDLE: Duration = Duration::from_millis(500);
 // The pinned scrcpy encoder defaults to a 10s I-frame interval. Give natural
 // recovery a chance without restarting an otherwise healthy control session.
-const MAX_ACTIVE_RECOVERY: Duration = Duration::from_secs(12);
+pub(crate) const MAX_ACTIVE_RECOVERY: Duration = Duration::from_secs(12);
 
 impl Sender {
     pub(crate) fn push(&self, packet: Packet) -> Result<(), &'static str> {
