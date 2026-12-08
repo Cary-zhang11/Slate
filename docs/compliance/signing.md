@@ -1,4 +1,4 @@
-# Device Console — Windows 签名与发布核对
+# Slate — Windows 签名与发布核对
 
 最后核对：2026-11-25
 

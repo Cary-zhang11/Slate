@@ -52,7 +52,7 @@ function CompactDevicePicker({ state, dispatch, devices }: {
 }
 
 const FALLBACK_STATUS: AppStatus = {
-  name: "Device Console",
+  name: "Slate",
   phase: "skeleton",
   devicesReady: false
 };

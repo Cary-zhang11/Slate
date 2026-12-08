@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Device Console",
+  "productName": "Slate",
   "version": "0.1.0",
   "identifier": "com.local.deviceconsole",
   "build": {
@@ -13,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Device Console",
+        "title": "Slate",
         "width": 1440,
         "height": 900,
         "resizable": true,

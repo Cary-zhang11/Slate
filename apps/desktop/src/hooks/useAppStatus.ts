@@ -8,7 +8,7 @@ export interface AppStatus {
 }
 
 const FALLBACK: AppStatus = {
-  name: "Device Console",
+  name: "Slate",
   phase: "skeleton",
   devicesReady: false
 };

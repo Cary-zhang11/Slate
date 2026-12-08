@@ -13,7 +13,7 @@
     ],
     "component": {
       "type": "application",
-      "name": "Device Console",
+      "name": "Slate",
       "version": "0.1.0",
       "purl": "pkg:generic/device-console@0.1.0"
     }

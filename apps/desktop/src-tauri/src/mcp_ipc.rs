@@ -45,7 +45,7 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
 /// is rejected with a readable reason — the bridge stays spawnable so hosts
 /// get a proper error instead of a connection timeout.
 static MCP_ENABLED: AtomicBool = AtomicBool::new(true);
-const MCP_DISABLED: &str = "MCP is disabled in Device Console (toggle it in the MCP pane)";
+const MCP_DISABLED: &str = "MCP is disabled in Slate (toggle it in the MCP pane)";
 const SELF_TEST_TOOL: &str = "__slate_desktop_self_test";
 const SELF_TEST_ACK: &str = "\"slate-ipc-ok\"";
 

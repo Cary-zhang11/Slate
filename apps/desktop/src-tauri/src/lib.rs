@@ -121,7 +121,7 @@ fn host_capability_views() -> Vec<CapabilityView> {
 #[tauri::command]
 fn device_console_status() -> AppStatus {
     AppStatus {
-        name: "Device Console".to_string(),
+        name: "Slate".to_string(),
         phase: if cfg!(windows) {
             "live-preview-controlled"
         } else {
@@ -502,5 +502,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Device Console");
+        .expect("error while running Slate");
 }

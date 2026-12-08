@@ -13,7 +13,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const APP_NAME = "Device Console";
+const APP_NAME = "Slate";
 const APP_VERSION = "0.1.0";
 
 function runCapture(file, args, { cwd = process.cwd(), timeoutMs = 120_000 } = {}) {

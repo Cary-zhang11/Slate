@@ -127,7 +127,7 @@ fn collect_bundle(
     serde_json::json!({
         "schema": "slate.diagnostics/1",
         "app": {
-            "name": "Device Console",
+            "name": "Slate",
             "version": app_version,
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
