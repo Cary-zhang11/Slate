@@ -1,0 +1,28 @@
+{
+  // 保存时不再运行 cargo check：避免每次保存额外拉起 cargo 进程。
+  "rust-analyzer.checkOnSave": false,
+
+  // 关闭启动时的全量缓存预热。这是大 workspace 内存峰值的主要来源，
+  // 代价只是首次补全稍慢（按需计算），换来启动时间和内存占用明显下降。
+  "rust-analyzer.cachePriming.enable": false,
+
+  // 只分析当前目标，不把 tests/benches/examples 全部纳入索引。
+  "rust-analyzer.cargo.allTargets": false,
+
+  // 不扫描与 Rust 源码无关、但体积很大的目录。
+  // 注意：vendor/wry 是 Cargo.toml 里 [patch.crates-io] 的补丁依赖，不能排除。
+  "rust-analyzer.files.excludeDirs": [
+    "target",
+    "evidence",
+    "docs",
+    ".git"
+  ],
+
+  // VS Code 侧也别去监视/展示编译产物，降低文件监视开销。
+  "files.watcherExclude": {
+    "**/target/**": true
+  },
+  "files.exclude": {
+    "**/target": true
+  }
+}
